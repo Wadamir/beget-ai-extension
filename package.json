@@ -12,13 +12,18 @@
 	],
 	"main": "./out/extension.js",
 	"activationEvents": [
-		"onCommand:beget-ai.askCode"
+		"onCommand:beget-ai.askCode",
+		"onCommand:beget-ai.testConnection"
 	],
 	"contributes": {
 		"commands": [
 			{
 				"command": "beget-ai.askCode",
 				"title": "Объяснить с Beget AI"
+			},
+			{
+				"command": "beget-ai.testConnection",
+				"title": "Beget AI: Test Connection"
 			}
 		],
 		"menus": {

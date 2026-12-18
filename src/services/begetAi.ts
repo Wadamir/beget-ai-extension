@@ -13,12 +13,22 @@ export class BegetAiService {
 		this.client = new OpenAI({
 			apiKey: config.apiKey,
 			baseURL: config.apiUrl.replace(/\/$/, ""),
-			timeout: 30_000,
+			timeout: 10_000,
 		});
 	}
 
+	async testConnection(): Promise<string> {
+		console.log("[Beget AI] Testing connection and authorization");
+		return this.ask([{ role: "user", content: "Reply with exactly: OK" }]);
+	}
+
 	async ask(messages: ChatMessage[]): Promise<string> {
+		console.log("[Beget AI] Preparing chat completion request");
+		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
+		console.log(`[Beget AI] Model: ${this.config.model}`);
+		console.log(`[Beget AI] Timeout: 10 seconds`);
 		try {
+			console.log("[Beget AI] Sending request");
 			const response = await this.client.chat.completions.create({
 				model: this.config.model,
 				messages: messages.map((message) => ({
@@ -27,11 +37,14 @@ export class BegetAiService {
 				})),
 				max_tokens: this.config.maxTokens,
 			});
+			console.log("[Beget AI] Response received");
 
 			const answer = response.choices[0]?.message?.content?.trim();
 			if (!answer) {
+				console.error("[Beget AI] Response has no message content");
 				throw new Error("Beget AI returned an empty response.");
 			}
+			console.log("[Beget AI] Message content parsed successfully");
 			return answer;
 		} catch (error) {
 			if (
@@ -41,11 +54,16 @@ export class BegetAiService {
 				typeof error.status === "number"
 			) {
 				const apiError = error as { status: number; message?: string };
+				console.error(
+					`[Beget AI] API error ${apiError.status}: ${apiError.message ?? "Unknown API error"}`,
+				);
 				throw new Error(apiError.message ?? `Beget AI request failed (${apiError.status})`);
 			}
 			if (error instanceof Error) {
+				console.error(`[Beget AI] Request failed: ${error.name}: ${error.message}`);
 				throw error;
 			}
+			console.error("[Beget AI] Unknown request failure", error);
 			throw new Error("Unknown Beget AI error");
 		}
 	}

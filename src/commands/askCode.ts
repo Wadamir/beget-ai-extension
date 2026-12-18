@@ -9,6 +9,29 @@ export function registerAskCodeCommand(
 	output: OutputChannel,
 ): void {
 	const service = new BegetAiService(config);
+	const testConnectionDisposable = vscode.commands.registerCommand(
+		"beget-ai.testConnection",
+		async () => {
+			const startedAt = Date.now();
+			console.log("[Beget AI] Test connection command started");
+			output.start(`[${new Date().toISOString()}] Checking Beget AI authorization...`);
+			try {
+				const answer = await service.testConnection();
+				console.log(`[Beget AI] Test connection completed in ${Date.now() - startedAt} ms`);
+				output.appendLine(
+					`[${new Date().toISOString()}] Authorization and connection OK in ${Date.now() - startedAt} ms`,
+				);
+				output.show(answer);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "Unknown Beget AI error";
+				console.error(`[Beget AI] Test connection failed: ${message}`);
+				output.fail(
+					`[${new Date().toISOString()}] Authorization or connection check failed after ${Date.now() - startedAt} ms: ${message}`,
+				);
+				void vscode.window.showErrorMessage(message);
+			}
+		},
+	);
 
 	const disposable = vscode.commands.registerCommand("beget-ai.askCode", async () => {
 		const editor = vscode.window.activeTextEditor;
@@ -41,8 +64,11 @@ export function registerAskCodeCommand(
 			},
 			async () => {
 				const startedAt = Date.now();
+				console.log("[Beget AI] Code request command started");
 				try {
 					const language = editor.document.languageId;
+					console.log(`[Beget AI] Language: ${language}`);
+					console.log(`[Beget AI] Code length: ${code.length} characters`);
 					output.start(
 						`[${new Date().toISOString()}] Sending ${code.length} characters to Beget AI (${language})`,
 					);
@@ -73,4 +99,5 @@ export function registerAskCodeCommand(
 	});
 
 	context.subscriptions.push(disposable);
+	context.subscriptions.push(testConnectionDisposable);
 }
