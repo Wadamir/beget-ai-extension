@@ -50,22 +50,6 @@ Configure settings under **Settings → Extensions → Beget AI**:
 
 The API key is stored securely by running **Beget AI: Set API Key** from the Command Palette.
 
-For local development, copy `.env.example` to `.env`:
-
-```bash
-cp .env.example .env
-```
-
-Supported local fallback variables:
-
-- `BEGET_AI_API_KEY`
-- `BEGET_AI_API_URL`
-- `BEGET_AI_MODEL`
-- `BEGET_AI_MAX_TOKENS`
-- `BEGET_AI_TIMEOUT_SECONDS`
-
-The `.env` file is excluded from Git.
-
 ## Usage
 
 1. Open the Beget AI view from the Activity Bar or run **Beget AI: Open Chat**.

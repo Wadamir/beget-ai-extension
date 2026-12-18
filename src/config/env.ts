@@ -1,13 +1,5 @@
-import * as dotenv from "dotenv";
-import * as path from "path";
 import * as vscode from "vscode";
-import {
-	getApiKey as getStoredApiKey,
-	getApiUrl,
-	getMaxTokens,
-	getModel,
-	getTimeoutSeconds,
-} from "./settings";
+import { getApiKey, getApiUrl, getMaxTokens, getModel, getTimeoutSeconds } from "./settings";
 
 export interface EnvironmentConfig {
 	apiKey: string;
@@ -20,24 +12,21 @@ export interface EnvironmentConfig {
 export async function loadEnvironment(
 	context: vscode.ExtensionContext,
 ): Promise<EnvironmentConfig | undefined> {
-	dotenv.config({ path: path.join(context.extensionPath, ".env") });
-
-	const apiKey = (await getStoredApiKey(context))?.trim() || process.env.BEGET_AI_API_KEY?.trim();
+	const apiKey = await getApiKey(context);
 	if (!apiKey) {
 		return undefined;
 	}
 
-	const apiUrl = getApiUrl().trim() || process.env.BEGET_AI_API_URL?.trim();
-	const model = getModel().trim() || process.env.BEGET_AI_MODEL?.trim();
-	const maxTokens = getMaxTokens() || Number(process.env.BEGET_AI_MAX_TOKENS ?? "2000");
-	const timeoutSeconds =
-		getTimeoutSeconds() || Number(process.env.BEGET_AI_TIMEOUT_SECONDS ?? "300");
+	const apiUrl = getApiUrl();
+	const model = getModel();
+	const maxTokens = getMaxTokens();
+	const timeoutSeconds = getTimeoutSeconds();
 
 	if (!apiUrl) {
-		throw new Error("BEGET_AI_API_URL is not set.");
+		throw new Error("begetAi.apiUrl is not set.");
 	}
 	if (!model) {
-		throw new Error("BEGET_AI_MODEL is not set.");
+		throw new Error("begetAi.model is not set.");
 	}
 	if (!Number.isInteger(maxTokens) || maxTokens < 1) {
 		throw new Error("begetAi.maxTokens must be a positive integer.");

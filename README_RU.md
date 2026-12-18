@@ -50,22 +50,6 @@ npm run package
 
 API-ключ сохраняется безопасно через команду **Beget AI: Set API Key** в палитре команд.
 
-Для локальной разработки можно скопировать шаблон:
-
-```bash
-cp .env.example .env
-```
-
-Поддерживаемые переменные fallback:
-
-- `BEGET_AI_API_KEY`
-- `BEGET_AI_API_URL`
-- `BEGET_AI_MODEL`
-- `BEGET_AI_MAX_TOKENS`
-- `BEGET_AI_TIMEOUT_SECONDS`
-
-Файл `.env` исключён из Git.
-
 ## Использование
 
 1. Откройте панель Beget AI в Activity Bar или выполните **Beget AI: Open Chat**.
