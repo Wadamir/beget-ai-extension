@@ -64,17 +64,21 @@ export function registerAskCodeCommand(
 							content: `Language: ${language}\n\nCode:\n${code}`,
 						},
 					]);
+					const codeToInsert = answer
+						.replace(/^```[a-zA-Z0]*\s*/, "")
+						.replace(/\s*```$/, "")
+						.trim();
 					output.appendLine(
 						`[${new Date().toISOString()}] Fix received in ${Date.now() - startedAt} ms`,
 					);
-					output.show(answer);
+					output.show(codeToInsert);
 
 					const choice = await vscode.window.showQuickPick(["Replace selection", "Cancel"], {
 						title: "Apply Beget AI fix?",
 					});
 					if (choice === "Replace selection") {
 						await editor.edit((editBuilder) => {
-							editBuilder.replace(editor.selection, answer);
+							editBuilder.replace(editor.selection, codeToInsert);
 						});
 					}
 				} catch (error) {
