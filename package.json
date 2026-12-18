@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"publisher": "beget",
 	"repository": {
 		"type": "git",
@@ -42,6 +42,13 @@
 				}
 			]
 		},
+		"viewsWelcome": [
+			{
+				"view": "begetAi.chatView",
+				"contents": "Open the Beget AI chat to send code questions.\n\n[Open Beget AI Chat](command:beget-ai.openChat)",
+				"when": "true"
+			}
+		],
 		"configuration": {
 			"title": "Beget AI",
 			"properties": {
