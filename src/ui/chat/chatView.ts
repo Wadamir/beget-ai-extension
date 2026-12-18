@@ -1,0 +1,163 @@
+import * as vscode from "vscode";
+import { loadEnvironment } from "../../config/env";
+import { getApiUrl, getModels, getModel, setActiveModel, setApiKey } from "../../config/settings";
+import { BegetAiService, ChatMessage } from "../../services/begetAi";
+import { buildChatHtml } from "./chatHtmlBuilder";
+
+export interface ChatRequest {
+	question: string;
+	includeSelection: boolean;
+}
+
+export function getChatConfiguration(): {
+	fontSize: number;
+	fontFamily: string;
+	width: number;
+	models: Array<{ name: string; code: string }>;
+	activeModel: string;
+} {
+	const settings = vscode.workspace.getConfiguration("begetAi");
+	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
+	return {
+		fontSize: settings.get<number>("chatFontSize", 13),
+		fontFamily: configuredFontFamily
+			? `${configuredFontFamily}, var(--vscode-font-family)`
+			: "var(--vscode-font-family)",
+		width: settings.get<number>("chatWidth", 420),
+		models: getModels(),
+		activeModel: getModel(),
+	};
+}
+
+export class BegetChatViewProvider implements vscode.WebviewViewProvider {
+	public static readonly viewType = "begetAi.chatView";
+	private view?: vscode.WebviewView;
+	private readonly history: ChatMessage[] = [];
+
+	constructor(private readonly context: vscode.ExtensionContext) {}
+
+	resolveWebviewView(
+		view: vscode.WebviewView,
+		_context: vscode.WebviewViewResolveContext,
+		_token: vscode.CancellationToken,
+	): void {
+		this.view = view;
+		view.webview.options = {
+			enableScripts: true,
+			localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")],
+		};
+		view.webview.html = buildChatHtml(this.context, view.webview);
+		view.webview.onDidReceiveMessage(
+			(message: { type: string; request?: ChatRequest; text?: string; code?: string }) =>
+				this.handleMessage(message),
+			undefined,
+			this.context.subscriptions,
+		);
+	}
+
+	async open(): Promise<void> {
+		await vscode.commands.executeCommand(`${BegetChatViewProvider.viewType}.focus`);
+	}
+
+	async refresh(): Promise<void> {
+		if (this.view) {
+			this.view.webview.html = buildChatHtml(this.context, this.view.webview);
+		}
+	}
+
+	private async handleMessage(message: {
+		type: string;
+		request?: ChatRequest;
+		text?: string;
+		code?: string;
+	}): Promise<void> {
+		if (message.type === "send" && message.request) {
+			await this.sendMessage(message.request);
+		} else if (message.type === "clear") {
+			this.history.length = 0;
+			this.post({ type: "history", messages: [] });
+		} else if (message.type === "insert" && message.text) {
+			await this.insertText(message.text);
+		} else if (message.type === "setApiKey") {
+			await setApiKey(this.context);
+		} else if (message.type === "switchModel" && message.code) {
+			await setActiveModel(message.code);
+			this.post({ type: "modelSelected", code: message.code });
+		}
+	}
+
+	private async sendMessage(request: ChatRequest): Promise<void> {
+		const question = request.question.trim();
+		if (!question) {
+			return;
+		}
+
+		let config = await loadEnvironment(this.context);
+		if (!config) {
+			const choice = await vscode.window.showWarningMessage(
+				"Beget AI API key is not configured.",
+				"Set API key",
+			);
+			if (choice !== "Set API key" || !(await setApiKey(this.context))) {
+				this.post({ type: "error", text: "API key is not configured." });
+				return;
+			}
+			config = await loadEnvironment(this.context);
+		}
+		if (!config) {
+			return;
+		}
+
+		let codeContext = "";
+		if (request.includeSelection) {
+			const editor = vscode.window.activeTextEditor;
+			if (editor) {
+				const code = editor.selection.isEmpty
+					? editor.document.getText()
+					: editor.document.getText(editor.selection);
+				if (code.trim()) {
+					codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
+				}
+			}
+		}
+
+		this.history.push({ role: "user", content: `${question}${codeContext}` });
+		this.post({ type: "message", role: "user", text: question, loading: false });
+		this.post({ type: "loading", loading: true });
+
+		try {
+			const service = new BegetAiService(config);
+			const answer = await service.ask([
+				{
+					role: "system",
+					content:
+						"You are a senior software engineer. Give clear, concise answers and include code when useful.",
+				},
+				...this.history,
+			]);
+			this.history.push({ role: "assistant", content: answer });
+			this.post({ type: "loading", loading: false });
+			this.post({ type: "message", role: "assistant", text: answer, loading: false });
+		} catch (error) {
+			this.history.pop();
+			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
+			this.post({ type: "loading", loading: false });
+			this.post({ type: "error", text });
+		}
+	}
+
+	private async insertText(text: string): Promise<void> {
+		const editor = vscode.window.activeTextEditor;
+		if (!editor) {
+			void vscode.window.showWarningMessage("Open a text editor to insert the answer.");
+			return;
+		}
+		await editor.edit((builder) => {
+			builder.replace(editor.selection, text);
+		});
+	}
+
+	private post(message: unknown): void {
+		void this.view?.webview.postMessage(message);
+	}
+}

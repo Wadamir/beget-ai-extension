@@ -1,0 +1,67 @@
+import * as vscode from "vscode";
+
+export interface ModelDefinition {
+	name: string;
+	code: string;
+}
+
+export const API_KEY_SECRET = "begetAi.apiKey";
+
+export function getApiUrl(): string {
+	return (
+		vscode.workspace.getConfiguration("begetAi").get<string>("apiUrl")?.trim() ||
+		"https://api-llm.beget.com/v1"
+	);
+}
+
+export function getModel(): string {
+	return (
+		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
+		"deepseek-v4.1-flash-1017"
+	);
+}
+
+export function getMaxTokens(): number {
+	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
+}
+
+export function getTimeoutSeconds(): number {
+	return vscode.workspace.getConfiguration("begetAi").get<number>("timeoutSeconds", 300);
+}
+
+export function getModels(): ModelDefinition[] {
+	return vscode.workspace
+		.getConfiguration("begetAi")
+		.get<ModelDefinition[]>("models", [
+			{ name: "DeepSeek V4.1 Flash", code: "deepseek-v4.1-flash-1017" },
+		]);
+}
+
+export async function getApiKey(context: vscode.ExtensionContext): Promise<string | undefined> {
+	return (await context.secrets.get(API_KEY_SECRET))?.trim();
+}
+
+export async function setApiKey(context: vscode.ExtensionContext): Promise<boolean> {
+	const apiKey = await vscode.window.showInputBox({
+		prompt: "Enter your Beget AI API key",
+		password: true,
+		ignoreFocusOut: true,
+	});
+	if (apiKey === undefined) {
+		return false;
+	}
+	const trimmed = apiKey.trim();
+	if (!trimmed) {
+		void vscode.window.showWarningMessage("API key cannot be empty.");
+		return false;
+	}
+	await context.secrets.store(API_KEY_SECRET, trimmed);
+	void vscode.window.showInformationMessage("Beget AI API key saved securely.");
+	return true;
+}
+
+export async function setActiveModel(modelCode: string): Promise<void> {
+	await vscode.workspace
+		.getConfiguration("begetAi")
+		.update("model", modelCode, vscode.ConfigurationTarget.Global);
+}

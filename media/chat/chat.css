@@ -1,0 +1,184 @@
+:root {
+	color-scheme: light dark;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	height: 100vh;
+	max-width: 100%;
+	display: flex;
+	flex-direction: column;
+	font-family: var(--vscode-font-family);
+	color: var(--vscode-foreground);
+	background: var(--vscode-sideBar-background);
+}
+
+header {
+	height: 38px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0 12px;
+}
+
+header strong {
+	font-size: var(--beget-chat-font-size);
+	font-weight: 600;
+}
+
+#messages {
+	flex: 1;
+	overflow-y: auto;
+	padding: 8px 10px 12px;
+}
+
+.message {
+	margin: 0 0 12px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: var(--beget-chat-font-size);
+	line-height: 1.55;
+}
+
+.user {
+	background: var(--vscode-textBlockQuote-background);
+	border-left: 2px solid var(--vscode-focusBorder);
+}
+
+.assistant {
+	background: var(--vscode-editor-background);
+	border: 1px solid var(--vscode-panel-border);
+}
+
+.error {
+	background: var(--vscode-inputValidation-errorBackground);
+	border: 1px solid var(--vscode-inputValidation-errorBorder);
+}
+
+.actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 6px;
+}
+
+button {
+	border: 0;
+	border-radius: 6px;
+	padding: 6px 9px;
+	color: var(--vscode-button-foreground);
+	background: var(--vscode-button-background);
+	cursor: pointer;
+	font-size: var(--beget-chat-font-size);
+}
+
+button.secondary {
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+}
+
+.loading {
+	display: none;
+	padding: 4px 10px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.composer {
+	margin: 0 10px 10px;
+	border: 1px solid var(--vscode-input-border);
+	border-radius: 9px;
+	background: var(--vscode-input-background);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.composer:focus-within {
+	border-color: var(--vscode-focusBorder);
+}
+
+textarea {
+	width: 100%;
+	min-height: 62px;
+	max-height: 180px;
+	resize: vertical;
+	padding: 10px 12px 6px;
+	border: 0;
+	outline: 0;
+	color: var(--vscode-input-foreground);
+	background: transparent;
+	font-family: var(--beget-chat-font-family);
+	font-size: var(--beget-chat-font-size);
+	line-height: 1.45;
+}
+
+textarea::placeholder {
+	color: var(--vscode-input-placeholderForeground);
+}
+
+.toolbar {
+	min-height: 38px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 5px 7px;
+}
+
+.left-actions,
+.right-actions {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+}
+
+.chip {
+	height: 28px;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: 0;
+	border-radius: 14px;
+	padding: 0 9px;
+	color: var(--vscode-descriptionForeground);
+	background: transparent;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.chip:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.plus {
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	padding: 0;
+	color: var(--vscode-descriptionForeground);
+	background: transparent;
+	font-size: 18px;
+}
+
+.send {
+	min-width: 34px;
+	height: 28px;
+	border-radius: 14px;
+	padding: 0 10px;
+}
+
+.model-select {
+	max-width: 150px;
+	height: 28px;
+	border: 0;
+	border-radius: 14px;
+	padding: 0 24px 0 9px;
+	color: var(--vscode-descriptionForeground);
+	background: var(--vscode-toolbar-hoverBackground);
+	font-size: 12px;
+}

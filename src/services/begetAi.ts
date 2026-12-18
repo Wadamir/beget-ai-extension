@@ -8,6 +8,7 @@ export interface ChatMessage {
 
 export class BegetAiService {
 	private readonly client: OpenAI;
+	private lastUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 
 	constructor(private readonly config: EnvironmentConfig) {
 		this.client = new OpenAI({
@@ -38,6 +39,11 @@ export class BegetAiService {
 				max_tokens: this.config.maxTokens,
 			});
 			console.log("[Beget AI] Response received");
+			this.lastUsage = {
+				promptTokens: response.usage?.prompt_tokens ?? 0,
+				completionTokens: response.usage?.completion_tokens ?? 0,
+				totalTokens: response.usage?.total_tokens ?? 0,
+			};
 
 			const answer = response.choices[0]?.message?.content?.trim();
 			if (!answer) {
@@ -66,5 +72,17 @@ export class BegetAiService {
 			console.error("[Beget AI] Unknown request failure", error);
 			throw new Error("Unknown Beget AI error");
 		}
+	}
+
+	getLastUsage():
+		{ promptTokens: number; completionTokens: number; totalTokens: number } | undefined {
+		return this.lastUsage;
+	}
+
+	static estimateTokens(text: string): number {
+		if (!text) {
+			return 0;
+		}
+		return Math.max(1, Math.ceil(text.length / 4));
 	}
 }
