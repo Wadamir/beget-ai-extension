@@ -35,11 +35,11 @@ export class BegetAiService {
           messages,
           max_tokens: this.config.maxTokens,
         }),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(30_000),
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === "TimeoutError") {
-        throw new Error("Beget AI did not respond within 60 seconds.");
+        throw new Error("Beget AI did not respond within 30 seconds.");
       }
       throw error;
     }
