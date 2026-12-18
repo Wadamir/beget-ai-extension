@@ -39,7 +39,8 @@
 				{
 					"type": "webview",
 					"id": "begetAi.chatView",
-					"name": "Chat"
+					"name": "Chat",
+					"icon": "media/icon.svg"
 				}
 			]
 		},

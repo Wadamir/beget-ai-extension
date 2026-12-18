@@ -177,7 +177,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	<style>
 		:root { color-scheme: light dark; }
 		* { box-sizing: border-box; }
-		body { margin: 0; height: 100vh; max-width: ${preferredWidth}px; display: flex; flex-direction: column; font-family: ${fontFamily}; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); }
+		body { margin: 0; height: 100vh; max-width: 100%; display: flex; flex-direction: column; font-family: ${fontFamily}; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); }
 		header { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
 		header strong { font-size: ${fontSize}px; font-weight: 600; }
 		#messages { flex: 1; overflow-y: auto; padding: 8px 10px 12px; }
@@ -219,7 +219,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			</div>
 			<div class="right-actions">
 				<select id="modelSelect" class="model-select" title="Beget AI model"></select>
-				<button id="send" class="send" title="Send">Send</button>
+				<button id="send" class="send" title="Send"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-up-circle-fill" viewBox="0 0 16 16">
+  <path d="M16 8A8 8 0 1 0 0 8a8 8 0 0 0 16 0m-7.5 3.5a.5.5 0 0 1-1 0V5.707L5.354 7.854a.5.5 0 1 1-.708-.708l3-3a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 5.707z"/>
+</svg></button>
 			</div>
 		</div>
 	</div>
