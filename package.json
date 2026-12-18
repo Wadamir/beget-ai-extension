@@ -74,6 +74,25 @@
 					"maximum": 300,
 					"default": 300,
 					"description": "Beget AI request timeout in seconds"
+				},
+				"begetAi.chatFontSize": {
+					"type": "integer",
+					"minimum": 10,
+					"maximum": 24,
+					"default": 13,
+					"description": "Font size in the Beget AI chat panel"
+				},
+				"begetAi.chatFontFamily": {
+					"type": "string",
+					"default": "",
+					"description": "Font family in the Beget AI chat panel. Leave empty to use the VS Code font."
+				},
+				"begetAi.chatWidth": {
+					"type": "integer",
+					"minimum": 280,
+					"maximum": 1200,
+					"default": 420,
+					"description": "Maximum content width of the Beget AI chat Webview in pixels"
 				}
 			}
 		},

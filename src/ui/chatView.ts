@@ -140,6 +140,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private getHtml(_webview: vscode.Webview): string {
 		const nonce = this.createNonce();
+		const settings = vscode.workspace.getConfiguration("begetAi");
+		const fontSize = settings.get<number>("chatFontSize", 13);
+		const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
+		const fontFamily = configuredFontFamily
+			? `${JSON.stringify(configuredFontFamily)}, var(--vscode-font-family)`
+			: "var(--vscode-font-family)";
+		const preferredWidth = settings.get<number>("chatWidth", 420);
 		return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -150,37 +157,50 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	<style>
 		:root { color-scheme: light dark; }
 		* { box-sizing: border-box; }
-		body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-sideBar-background); }
-		header { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; border-bottom: 1px solid var(--vscode-panel-border); }
-		header strong { font-size: 12px; }
-		#messages { flex: 1; overflow-y: auto; padding: 12px 10px; }
-		.message { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.45; }
+		body { margin: 0; height: 100vh; max-width: ${preferredWidth}px; display: flex; flex-direction: column; font-family: ${fontFamily}; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); }
+		header { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+		header strong { font-size: ${fontSize}px; font-weight: 600; }
+		#messages { flex: 1; overflow-y: auto; padding: 8px 10px 12px; }
+		.message { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: ${fontSize}px; line-height: 1.55; }
 		.user { background: var(--vscode-textBlockQuote-background); border-left: 2px solid var(--vscode-focusBorder); }
 		.assistant { background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); }
 		.error { background: var(--vscode-inputValidation-errorBackground); border: 1px solid var(--vscode-inputValidation-errorBorder); }
 		.actions { display: flex; justify-content: flex-end; margin-top: 6px; }
-		button { border: 0; border-radius: 3px; padding: 6px 9px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
+		button { border: 0; border-radius: 6px; padding: 6px 9px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; font-size: ${fontSize}px; }
 		button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
 		.loading { color: var(--vscode-descriptionForeground); font-size: 12px; display: none; padding: 4px 10px; }
-		.composer { border-top: 1px solid var(--vscode-panel-border); padding: 8px; }
-		.options { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 12px; }
-		.input-row { display: flex; gap: 6px; }
-		textarea { flex: 1; min-height: 58px; resize: vertical; padding: 7px; border: 1px solid var(--vscode-input-border); color: var(--vscode-input-foreground); background: var(--vscode-input-background); font-family: var(--vscode-editor-font-family); }
-		textarea:focus { outline: 1px solid var(--vscode-focusBorder); }
+		.composer { margin: 0 10px 10px; border: 1px solid var(--vscode-input-border); border-radius: 9px; background: var(--vscode-input-background); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); }
+		.composer:focus-within { border-color: var(--vscode-focusBorder); }
+		textarea { width: 100%; min-height: 62px; max-height: 180px; resize: vertical; padding: 10px 12px 6px; border: 0; outline: 0; color: var(--vscode-input-foreground); background: transparent; font-family: ${fontFamily}; font-size: ${fontSize}px; line-height: 1.45; }
+		textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
+		.toolbar { min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 7px; }
+		.left-actions, .right-actions { display: flex; align-items: center; gap: 5px; min-width: 0; }
+		.chip { height: 28px; display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 14px; padding: 0 9px; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; white-space: nowrap; }
+		.chip:hover { background: var(--vscode-toolbar-hoverBackground); }
+		.plus { width: 28px; height: 28px; border-radius: 50%; padding: 0; color: var(--vscode-descriptionForeground); background: transparent; font-size: 18px; }
+		.send { min-width: 34px; height: 28px; border-radius: 14px; padding: 0 10px; }
+		.model-chip { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 	</style>
 </head>
 <body>
 	<header>
-		<strong>Beget AI</strong>
+		<strong>Beget AI Chat</strong>
 		<button id="clear" class="secondary" title="Clear chat">Clear</button>
 	</header>
 	<div id="messages"></div>
 	<div id="loading" class="loading">Thinking...</div>
 	<div class="composer">
-		<div class="options"><label><input id="selection" type="checkbox" checked> Include selected code</label></div>
-		<div class="input-row">
-			<textarea id="question" placeholder="Ask about the code..."></textarea>
-			<button id="send">Send</button>
+		<textarea id="question" placeholder="Поручите что угодно"></textarea>
+		<div class="toolbar">
+			<div class="left-actions">
+				<button id="add" class="plus" title="Include selected code" aria-label="Include selected code">+</button>
+				<label class="chip" title="Include selected code"><input id="selection" type="checkbox" checked> Selected code</label>
+				<button class="chip" title="Current editor context">IDE Context</button>
+			</div>
+			<div class="right-actions">
+				<button class="chip model-chip" title="Beget AI model">${settings.get<string>("model", "deepseek-v4.1-flash-1017")}</button>
+				<button id="send" class="send" title="Send">Send</button>
+			</div>
 		</div>
 	</div>
 	<script nonce="${nonce}">
@@ -218,6 +238,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			question.value = '';
 		}
 		document.getElementById('send').onclick = send;
+		document.getElementById('add').onclick = () => {
+			const selection = document.getElementById('selection');
+			selection.checked = !selection.checked;
+		};
 		document.getElementById('clear').onclick = () => {
 			messages.replaceChildren();
 			vscode.postMessage({ type: 'clear' });
