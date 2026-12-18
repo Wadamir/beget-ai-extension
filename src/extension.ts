@@ -8,6 +8,9 @@ export function activate(context: vscode.ExtensionContext): void {
     const config = loadEnvironment(context);
     const output = new OutputChannel();
     context.subscriptions.push(output);
+    output.start(
+      `[${new Date().toISOString()}] Beget AI extension activated`,
+    );
     registerAskCodeCommand(context, config, output);
   } catch (error) {
     const message =

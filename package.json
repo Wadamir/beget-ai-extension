@@ -11,12 +11,14 @@
     "Other"
   ],
   "main": "./out/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onCommand:beget-ai.askCode"
+  ],
   "contributes": {
     "commands": [
       {
         "command": "beget-ai.askCode",
-        "title": "Beget AI: Ask About Selected Code"
+        "title": "Объяснить с Beget AI"
       }
     ],
     "menus": {
