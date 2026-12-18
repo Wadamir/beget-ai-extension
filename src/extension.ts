@@ -19,6 +19,33 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 				await chatProvider.open();
 			}),
 		);
+		context.subscriptions.push(
+			vscode.commands.registerCommand("beget-ai.selectModel", async () => {
+				const settings = vscode.workspace.getConfiguration("begetAi");
+				const models = settings.get<Array<{ name: string; code: string }>>("models", []);
+				const activeModel = settings.get<string>("model", "");
+				const selected = await vscode.window.showQuickPick(
+					models.map((model) => ({
+						label: model.name,
+						description: model.code,
+						code: model.code,
+					})),
+					{
+						placeHolder: "Select Beget AI model",
+						title: "Beget AI Model",
+						matchOnDescription: true,
+					},
+				);
+				if (!selected) {
+					return;
+				}
+				await settings.update("model", selected.code, vscode.ConfigurationTarget.Global);
+				void vscode.window.showInformationMessage(`Beget AI model: ${selected.label}`);
+				if (activeModel !== selected.code) {
+					await chatProvider.refresh();
+				}
+			}),
+		);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "Failed to activate Beget AI";
 		output.fail(`[${new Date().toISOString()}] Activation failed: ${message}`);

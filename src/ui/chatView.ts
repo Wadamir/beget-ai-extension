@@ -36,10 +36,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		await vscode.commands.executeCommand(`${BegetChatViewProvider.viewType}.focus`);
 	}
 
+	async refresh(): Promise<void> {
+		if (this.view) {
+			this.view.webview.html = this.getHtml(this.view.webview);
+		}
+	}
+
 	private async handleMessage(message: {
 		type: string;
 		request?: ChatRequest;
 		text?: string;
+		code?: string;
 	}): Promise<void> {
 		if (message.type === "send" && message.request) {
 			await this.sendMessage(message.request);
@@ -56,6 +63,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		}
 		if (message.type === "setApiKey") {
 			await setApiKey(this.context);
+			return;
+		}
+		if (message.type === "switchModel" && message.code) {
+			await vscode.workspace
+				.getConfiguration("begetAi")
+				.update("model", message.code, vscode.ConfigurationTarget.Global);
+			this.post({ type: "modelSelected", code: message.code });
 		}
 	}
 
@@ -147,6 +161,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			? `${JSON.stringify(configuredFontFamily)}, var(--vscode-font-family)`
 			: "var(--vscode-font-family)";
 		const preferredWidth = settings.get<number>("chatWidth", 420);
+		const modelCatalog = settings.get<Array<{ name: string; code: string }>>("models", [
+			{ name: "DeepSeek V4.1 Flash", code: "deepseek-v4.1-flash-1017" },
+		]);
+		const activeModel = settings.get<string>("model", "deepseek-v4.1-flash-1017");
+		const modelsJson = JSON.stringify(modelCatalog).replace(/</g, "\\u003c");
+		const activeModelJson = JSON.stringify(activeModel);
 		return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -179,7 +199,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		.chip:hover { background: var(--vscode-toolbar-hoverBackground); }
 		.plus { width: 28px; height: 28px; border-radius: 50%; padding: 0; color: var(--vscode-descriptionForeground); background: transparent; font-size: 18px; }
 		.send { min-width: 34px; height: 28px; border-radius: 14px; padding: 0 10px; }
-		.model-chip { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+		.model-select { max-width: 150px; height: 28px; border: 0; border-radius: 14px; padding: 0 24px 0 9px; color: var(--vscode-descriptionForeground); background: var(--vscode-toolbar-hoverBackground); font-size: 12px; }
 	</style>
 </head>
 <body>
@@ -198,13 +218,27 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				<button class="chip" title="Current editor context">IDE Context</button>
 			</div>
 			<div class="right-actions">
-				<button class="chip model-chip" title="Beget AI model">${settings.get<string>("model", "deepseek-v4.1-flash-1017")}</button>
+				<select id="modelSelect" class="model-select" title="Beget AI model"></select>
 				<button id="send" class="send" title="Send">Send</button>
 			</div>
 		</div>
 	</div>
 	<script nonce="${nonce}">
 		const vscode = acquireVsCodeApi();
+		const models = ${modelsJson};
+		const modelSelect = document.getElementById('modelSelect');
+		let activeModel = ${activeModelJson};
+		for (const model of models) {
+			const option = document.createElement('option');
+			option.value = model.code;
+			option.textContent = model.name;
+			option.selected = model.code === activeModel;
+			modelSelect.appendChild(option);
+		}
+		modelSelect.addEventListener('change', () => {
+			activeModel = modelSelect.value;
+			vscode.postMessage({ type: 'switchModel', code: activeModel });
+		});
 		const messages = document.getElementById('messages');
 		const question = document.getElementById('question');
 		const loading = document.getElementById('loading');

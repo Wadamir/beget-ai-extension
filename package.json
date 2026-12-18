@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"publisher": "beget",
 	"repository": {
 		"type": "git",
@@ -21,6 +21,7 @@
 		"onCommand:beget-ai.setApiKey",
 		"onCommand:beget-ai.testConnection",
 		"onCommand:beget-ai.openChat",
+		"onCommand:beget-ai.selectModel",
 		"onView:begetAi.chatView"
 	],
 	"contributes": {
@@ -61,6 +62,32 @@
 					"type": "string",
 					"default": "deepseek-v4.1-flash-1017",
 					"description": "Beget AI model identifier"
+				},
+				"begetAi.models": {
+					"type": "array",
+					"default": [
+						{
+							"name": "DeepSeek V4.1 Flash",
+							"code": "deepseek-v4.1-flash-1017"
+						}
+					],
+					"description": "Available Beget AI models. Each item has a display name and model code.",
+					"items": {
+						"type": "object",
+						"required": [
+							"name",
+							"code"
+						],
+						"properties": {
+							"name": {
+								"type": "string"
+							},
+							"code": {
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					}
 				},
 				"begetAi.maxTokens": {
 					"type": "integer",
@@ -116,6 +143,10 @@
 			{
 				"command": "beget-ai.openChat",
 				"title": "Beget AI: Open Chat"
+			},
+			{
+				"command": "beget-ai.selectModel",
+				"title": "Beget AI: Select Model"
 			}
 		],
 		"menus": {
