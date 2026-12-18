@@ -13,6 +13,7 @@
 	"main": "./out/extension.js",
 	"activationEvents": [
 		"onCommand:beget-ai.askCode",
+		"onCommand:beget-ai.fixCode",
 		"onCommand:beget-ai.testConnection"
 	],
 	"contributes": {
@@ -20,6 +21,10 @@
 			{
 				"command": "beget-ai.askCode",
 				"title": "Объяснить с Beget AI"
+			},
+			{
+				"command": "beget-ai.fixCode",
+				"title": "Fix with Beget"
 			},
 			{
 				"command": "beget-ai.testConnection",
@@ -30,6 +35,11 @@
 			"editor/context": [
 				{
 					"command": "beget-ai.askCode",
+					"when": "editorHasSelection",
+					"group": "navigation"
+				},
+				{
+					"command": "beget-ai.fixCode",
 					"when": "editorHasSelection",
 					"group": "navigation"
 				}

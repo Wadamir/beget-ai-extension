@@ -32,6 +32,61 @@ export function registerAskCodeCommand(
 			}
 		},
 	);
+	const fixCodeDisposable = vscode.commands.registerCommand("beget-ai.fixCode", async () => {
+		const editor = vscode.window.activeTextEditor;
+		if (!editor || editor.selection.isEmpty) {
+			void vscode.window.showWarningMessage("Select code to fix first.");
+			return;
+		}
+
+		const code = editor.document.getText(editor.selection);
+		await vscode.window.withProgress(
+			{
+				location: vscode.ProgressLocation.Notification,
+				title: "Fixing code with Beget...",
+				cancellable: false,
+			},
+			async () => {
+				const startedAt = Date.now();
+				try {
+					const language = editor.document.languageId;
+					output.start(
+						`[${new Date().toISOString()}] Fixing ${code.length} characters with Beget AI (${language})`,
+					);
+					const answer = await service.ask([
+						{
+							role: "system",
+							content:
+								"Fix the selected code. Return only the corrected code without explanations or Markdown fences.",
+						},
+						{
+							role: "user",
+							content: `Language: ${language}\n\nCode:\n${code}`,
+						},
+					]);
+					output.appendLine(
+						`[${new Date().toISOString()}] Fix received in ${Date.now() - startedAt} ms`,
+					);
+					output.show(answer);
+
+					const choice = await vscode.window.showQuickPick(["Replace selection", "Cancel"], {
+						title: "Apply Beget AI fix?",
+					});
+					if (choice === "Replace selection") {
+						await editor.edit((editBuilder) => {
+							editBuilder.replace(editor.selection, answer);
+						});
+					}
+				} catch (error) {
+					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
+					output.fail(
+						`[${new Date().toISOString()}] Fix failed after ${Date.now() - startedAt} ms: ${message}`,
+					);
+					void vscode.window.showErrorMessage(message);
+				}
+			},
+		);
+	});
 
 	const disposable = vscode.commands.registerCommand("beget-ai.askCode", async () => {
 		const editor = vscode.window.activeTextEditor;
@@ -100,4 +155,5 @@ export function registerAskCodeCommand(
 
 	context.subscriptions.push(disposable);
 	context.subscriptions.push(testConnectionDisposable);
+	context.subscriptions.push(fixCodeDisposable);
 }
