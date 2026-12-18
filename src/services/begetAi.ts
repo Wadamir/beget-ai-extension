@@ -20,7 +20,8 @@ export class BegetAiService {
   constructor(private readonly config: EnvironmentConfig) {}
 
   async ask(messages: ChatMessage[]): Promise<string> {
-    const response = await fetch(this.config.apiUrl, {
+    const url = `${this.config.apiUrl.replace(/\/$/, "")}/chat/completions`;
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
