@@ -1,44 +1,46 @@
 # Beget AI Extension
 
-Расширение VS Code для отправки выделенного кода или содержимого открытого файла в ИИ-шлюз Beget.
+**English** | [Русский](README_RU.md)
 
-## Возможности
+A VS Code extension that sends selected code or the contents of the active editor to the Beget AI gateway.
 
-- Команда в контекстном меню редактора
-- Горячая клавиша `Cmd+Alt+A` на macOS или `Ctrl+Alt+A` на Windows/Linux
-- Панель вывода ответов **Beget AI**
-- Настройка ключа API, адреса, модели и лимита токенов через `.env`
+## Features
 
-## Установка
+- Command in the editor context menu
+- Keyboard shortcut: `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux
+- **Beget AI** output panel
+- API key, endpoint, model, and token limit configuration through `.env`
+
+## Installation
 
 ```bash
 npm install
 npm run compile
 ```
 
-Откройте папку проекта в VS Code и запустите расширение командой **Run Extension** в режиме отладки (`F5`).
+Open the project folder in VS Code and launch the extension in debug mode with **Run Extension** (`F5`).
 
-## Настройка
+## Configuration
 
-Скопируйте шаблон и укажите параметры подключения:
+Copy the template and provide the connection settings:
 
 ```bash
 cp .env.example .env
 ```
 
-Переменные в `.env`:
+Variables in `.env`:
 
-- `BEGET_AI_API_KEY` — ключ доступа к API
-- `BEGET_AI_API_URL` — URL endpoint для chat completions
-- `BEGET_AI_MODEL` — идентификатор модели
-- `BEGET_AI_MAX_TOKENS` — максимальное количество токенов ответа
+- `BEGET_AI_API_KEY` - API access key
+- `BEGET_AI_API_URL` - Chat completions endpoint URL
+- `BEGET_AI_MODEL` - Model identifier
+- `BEGET_AI_MAX_TOKENS` - Maximum number of tokens in the response
 
-Файл `.env` исключён из Git через `.gitignore`.
+The `.env` file is excluded from Git by `.gitignore`.
 
-## Использование
+## Usage
 
-1. Откройте файл с кодом.
-2. Выделите фрагмент или оставьте выделение пустым, чтобы отправить весь файл.
-3. Вызовите **Beget AI: Ask About Selected Code** через контекстное меню или горячую клавишу.
-4. Введите вопрос.
-5. Ответ появится в панели **Beget AI**.
+1. Open a code file.
+2. Select a code fragment, or leave the selection empty to send the entire file.
+3. Run **Beget AI: Ask About Selected Code** from the context menu or with the keyboard shortcut.
+4. Enter your question.
+5. The response appears in the **Beget AI** output panel.
