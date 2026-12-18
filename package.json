@@ -1,0 +1,52 @@
+{
+  "name": "beget-ai-extension",
+  "displayName": "Beget AI Extension",
+  "description": "VS Code commands for asking Beget AI about selected code",
+  "version": "0.1.0",
+  "publisher": "beget",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "beget-ai.askCode",
+        "title": "Beget AI: Ask About Selected Code"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "beget-ai.askCode",
+          "when": "editorHasSelection",
+          "group": "navigation"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "beget-ai.askCode",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.2"
+  }
+}
