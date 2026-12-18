@@ -7,6 +7,16 @@ export class OutputChannel {
     this.channel.appendLine(text);
   }
 
+  start(text: string): void {
+    this.channel.appendLine(text);
+    this.channel.show(true);
+  }
+
+  fail(text: string): void {
+    this.channel.appendLine(text);
+    this.channel.show(true);
+  }
+
   show(answer: string): void {
     this.channel.appendLine(answer);
     this.channel.appendLine("");

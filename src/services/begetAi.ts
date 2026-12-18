@@ -38,7 +38,10 @@ export class BegetAiService {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (error) {
-      if (error instanceof DOMException && error.name === "TimeoutError") {
+      if (
+        error instanceof DOMException &&
+        (error.name === "TimeoutError" || error.name === "AbortError")
+      ) {
         throw new Error("Beget AI did not respond within 30 seconds.");
       }
       throw error;
