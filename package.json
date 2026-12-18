@@ -19,9 +19,29 @@
 		"onCommand:beget-ai.askCode",
 		"onCommand:beget-ai.fixCode",
 		"onCommand:beget-ai.setApiKey",
-		"onCommand:beget-ai.testConnection"
+		"onCommand:beget-ai.testConnection",
+		"onCommand:beget-ai.openChat",
+		"onView:begetAi.chatView"
 	],
 	"contributes": {
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "begetAi",
+					"title": "Beget AI",
+					"icon": "media/beget.svg"
+				}
+			]
+		},
+		"views": {
+			"begetAi": [
+				{
+					"type": "webview",
+					"id": "begetAi.chatView",
+					"name": "Chat"
+				}
+			]
+		},
 		"configuration": {
 			"title": "Beget AI",
 			"properties": {
@@ -66,6 +86,10 @@
 			{
 				"command": "beget-ai.setApiKey",
 				"title": "Beget AI: Set API Key"
+			},
+			{
+				"command": "beget-ai.openChat",
+				"title": "Beget AI: Open Chat"
 			}
 		],
 		"menus": {

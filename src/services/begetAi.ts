@@ -2,7 +2,7 @@ import { EnvironmentConfig } from "../config/env";
 import OpenAI from "openai";
 
 export interface ChatMessage {
-	role: "system" | "user";
+	role: "system" | "user" | "assistant";
 	content: string;
 }
 
