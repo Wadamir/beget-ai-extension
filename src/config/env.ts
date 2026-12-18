@@ -30,7 +30,8 @@ export async function loadEnvironment(
 		"deepseek-v4.1-flash-1017";
 	const maxTokens =
 		settings.get<number>("maxTokens") ?? Number(process.env.BEGET_AI_MAX_TOKENS ?? "2000");
-	const timeoutSeconds = settings.get<number>("timeoutSeconds") ?? 10;
+	const timeoutSeconds =
+		settings.get<number>("timeoutSeconds") ?? Number(process.env.BEGET_AI_TIMEOUT_SECONDS ?? "300");
 	if (!apiKey) {
 		return undefined;
 	}
@@ -43,8 +44,8 @@ export async function loadEnvironment(
 	if (!Number.isInteger(maxTokens) || maxTokens < 1) {
 		throw new Error("BEGET_AI_MAX_TOKENS must be a positive integer.");
 	}
-	if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1) {
-		throw new Error("begetAi.timeoutSeconds must be a positive integer.");
+	if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 300) {
+		throw new Error("begetAi.timeoutSeconds must be an integer from 1 to 300.");
 	}
 
 	return { apiKey, apiUrl, model, maxTokens, timeoutSeconds };
