@@ -1,31 +1,31 @@
 import * as vscode from "vscode";
 
 export class OutputChannel {
-  private readonly channel = vscode.window.createOutputChannel("Beget AI");
+	private readonly channel = vscode.window.createOutputChannel("Beget AI");
 
-  appendLine(text: string): void {
-    this.channel.appendLine(text);
-  }
+	appendLine(text: string): void {
+		this.channel.appendLine(text);
+	}
 
-  start(text: string): void {
-    this.channel.appendLine(text);
-    this.channel.show(true);
-  }
+	start(text: string): void {
+		this.channel.appendLine(text);
+		this.channel.show(true);
+	}
 
-  fail(text: string): void {
-    this.channel.appendLine(text);
-    this.channel.show(true);
-  }
+	fail(text: string): void {
+		this.channel.appendLine(text);
+		this.channel.show(true);
+	}
 
-  show(answer: string): void {
-    this.channel.appendLine(answer);
-    this.channel.appendLine("");
-    this.channel.appendLine("=".repeat(80));
-    this.channel.appendLine("");
-    this.channel.show(true);
-  }
+	show(answer: string): void {
+		this.channel.appendLine(answer);
+		this.channel.appendLine("");
+		this.channel.appendLine("=".repeat(80));
+		this.channel.appendLine("");
+		this.channel.show(true);
+	}
 
-  dispose(): void {
-    this.channel.dispose();
-  }
+	dispose(): void {
+		this.channel.dispose();
+	}
 }
