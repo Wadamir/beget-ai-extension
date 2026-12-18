@@ -8,13 +8,10 @@ export function activate(context: vscode.ExtensionContext): void {
     const config = loadEnvironment(context);
     const output = new OutputChannel();
     context.subscriptions.push(output);
-    output.start(
-      `[${new Date().toISOString()}] Beget AI extension activated`,
-    );
+    output.start(`[${new Date().toISOString()}] Beget AI extension activated`);
     registerAskCodeCommand(context, config, output);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to activate Beget AI";
+    const message = error instanceof Error ? error.message : "Failed to activate Beget AI";
     void vscode.window.showErrorMessage(message);
   }
 }

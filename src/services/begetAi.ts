@@ -41,9 +41,7 @@ export class BegetAiService {
         typeof error.status === "number"
       ) {
         const apiError = error as { status: number; message?: string };
-        throw new Error(
-          apiError.message ?? `Beget AI request failed (${apiError.status})`,
-        );
+        throw new Error(apiError.message ?? `Beget AI request failed (${apiError.status})`);
       }
       if (error instanceof Error) {
         throw error;

@@ -41,7 +41,9 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "format": "prettier --write \"src/**/*.ts\" \"*.json\" \".vscode/*.json\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"*.json\" \".vscode/*.json\""
   },
   "dependencies": {
     "dotenv": "^16.4.7",
@@ -50,6 +52,7 @@
   "devDependencies": {
     "@types/node": "^20.17.0",
     "@types/vscode": "^1.85.0",
+    "prettier": "^3.10.3",
     "typescript": "^5.7.2"
   }
 }

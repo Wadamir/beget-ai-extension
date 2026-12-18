@@ -18,9 +18,7 @@ export function loadEnvironment(context: vscode.ExtensionContext): EnvironmentCo
   const maxTokens = Number(process.env.BEGET_AI_MAX_TOKENS ?? "2000");
 
   if (!apiKey) {
-    throw new Error(
-      "BEGET_AI_API_KEY is not set. Copy .env.example to .env and add your API key.",
-    );
+    throw new Error("BEGET_AI_API_KEY is not set. Copy .env.example to .env and add your API key.");
   }
   if (!apiUrl) {
     throw new Error("BEGET_AI_API_URL is not set.");
