@@ -1,0 +1,10 @@
+.env
+.env.example
+.git/
+.github/
+src/
+tsconfig.json
+.prettierrc.json
+.prettierignore
+Pasted Graphic.png
+*.map

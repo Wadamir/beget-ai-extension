@@ -13,7 +13,7 @@ export class BegetAiService {
 		this.client = new OpenAI({
 			apiKey: config.apiKey,
 			baseURL: config.apiUrl.replace(/\/$/, ""),
-			timeout: 10_000,
+			timeout: config.timeoutSeconds * 1000,
 		});
 	}
 
@@ -26,7 +26,7 @@ export class BegetAiService {
 		console.log("[Beget AI] Preparing chat completion request");
 		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
 		console.log(`[Beget AI] Model: ${this.config.model}`);
-		console.log(`[Beget AI] Timeout: 10 seconds`);
+		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
 			console.log("[Beget AI] Sending request");
 			const response = await this.client.chat.completions.create({

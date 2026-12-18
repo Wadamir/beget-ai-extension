@@ -1,14 +1,29 @@
 import * as vscode from "vscode";
 import { BegetAiService } from "../services/begetAi";
-import { EnvironmentConfig } from "../config/env";
+import { loadEnvironment, setApiKey } from "../config/env";
 import { OutputChannel } from "../ui/output";
 
 export function registerAskCodeCommand(
 	context: vscode.ExtensionContext,
-	config: EnvironmentConfig,
 	output: OutputChannel,
 ): void {
-	const service = new BegetAiService(config);
+	const createService = async (): Promise<BegetAiService | undefined> => {
+		let config = await loadEnvironment(context);
+		if (!config) {
+			const choice = await vscode.window.showWarningMessage(
+				"Beget AI API key is not configured.",
+				"Set API key",
+			);
+			if (choice !== "Set API key" || !(await setApiKey(context))) {
+				return undefined;
+			}
+			config = await loadEnvironment(context);
+		}
+		return config ? new BegetAiService(config) : undefined;
+	};
+	const setApiKeyDisposable = vscode.commands.registerCommand("beget-ai.setApiKey", async () => {
+		await setApiKey(context);
+	});
 	const testConnectionDisposable = vscode.commands.registerCommand(
 		"beget-ai.testConnection",
 		async () => {
@@ -16,6 +31,10 @@ export function registerAskCodeCommand(
 			console.log("[Beget AI] Test connection command started");
 			output.start(`[${new Date().toISOString()}] Checking Beget AI authorization...`);
 			try {
+				const service = await createService();
+				if (!service) {
+					return;
+				}
 				const answer = await service.testConnection();
 				console.log(`[Beget AI] Test connection completed in ${Date.now() - startedAt} ms`);
 				output.appendLine(
@@ -49,6 +68,10 @@ export function registerAskCodeCommand(
 			async () => {
 				const startedAt = Date.now();
 				try {
+					const service = await createService();
+					if (!service) {
+						return;
+					}
 					const language = editor.document.languageId;
 					output.start(
 						`[${new Date().toISOString()}] Fixing ${code.length} characters with Beget AI (${language})`,
@@ -125,6 +148,10 @@ export function registerAskCodeCommand(
 				const startedAt = Date.now();
 				console.log("[Beget AI] Code request command started");
 				try {
+					const service = await createService();
+					if (!service) {
+						return;
+					}
 					const language = editor.document.languageId;
 					console.log(`[Beget AI] Language: ${language}`);
 					console.log(`[Beget AI] Code length: ${code.length} characters`);
@@ -158,6 +185,7 @@ export function registerAskCodeCommand(
 	});
 
 	context.subscriptions.push(disposable);
+	context.subscriptions.push(setApiKeyDisposable);
 	context.subscriptions.push(testConnectionDisposable);
 	context.subscriptions.push(fixCodeDisposable);
 }
