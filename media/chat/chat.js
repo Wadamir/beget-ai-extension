@@ -24,28 +24,65 @@
     const loading = document.getElementById("loading");
     const contextBadge = document.getElementById("contextBadge");
 
-    function escapeHtml(value) {
-        return value.replace(/[&<>"']/g, (char) =>
-            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char],
-        );
-    }
-
     function addMessage(role, text, error) {
         const block = document.createElement("div");
         block.className = "message " + (error ? "error" : role);
-        block.innerHTML = escapeHtml(text);
-        if (role === "assistant" && !error) {
-            const actions = document.createElement("div");
-            actions.className = "actions";
-            const insert = document.createElement("button");
-            insert.className = "secondary";
-            insert.textContent = "Insert";
-            insert.title = "Insert answer into the current editor";
-            insert.setAttribute("aria-label", "Insert answer into the current editor");
-            insert.onclick = () => vscode.postMessage({ type: "insert", text });
-            actions.appendChild(insert);
-            block.appendChild(actions);
+
+        if (role !== "assistant" || error) {
+            block.textContent = text;
+            messages.appendChild(block);
+            messages.scrollTop = messages.scrollHeight;
+            return;
         }
+
+        const codePattern = /```(?:[^\n]*\r?\n)?([\s\S]*?)```/g;
+        let lastIndex = 0;
+        let match;
+
+        while ((match = codePattern.exec(text)) !== null) {
+            const prose = text.slice(lastIndex, match.index);
+            if (prose.trim()) {
+                const p = document.createElement("div");
+                p.textContent = prose.trim();
+                block.appendChild(p);
+            }
+
+            const cleanCode = match[1].replace(/\r?\n$/, "");
+            const wrapper = document.createElement("div");
+            wrapper.className = "code-block";
+
+            const toolbar = document.createElement("div");
+            toolbar.className = "code-actions";
+
+            const diffBtn = document.createElement("button");
+            diffBtn.textContent = "Apply (Diff)";
+            diffBtn.title = "Preview and apply changes to the saved editor selection";
+            diffBtn.setAttribute("aria-label", "Preview and apply changes");
+            diffBtn.onclick = () => vscode.postMessage({ type: "applyDiff", text: cleanCode });
+
+            const insertBtn = document.createElement("button");
+            insertBtn.className = "secondary";
+            insertBtn.textContent = "Insert";
+            insertBtn.title = "Insert snippet at the cursor";
+            insertBtn.setAttribute("aria-label", "Insert code snippet");
+            insertBtn.onclick = () => vscode.postMessage({ type: "insert", text: cleanCode });
+
+            const pre = document.createElement("pre");
+            pre.textContent = cleanCode;
+
+            toolbar.append(diffBtn, insertBtn);
+            wrapper.append(toolbar, pre);
+            block.appendChild(wrapper);
+            lastIndex = codePattern.lastIndex;
+        }
+
+        const remainingText = text.slice(lastIndex);
+        if (remainingText.trim()) {
+            const p = document.createElement("div");
+            p.textContent = remainingText.trim();
+            block.appendChild(p);
+        }
+
         messages.appendChild(block);
         messages.scrollTop = messages.scrollHeight;
     }
@@ -73,10 +110,7 @@
         }
         vscode.postMessage({
             type: "send",
-            request: {
-                question: value,
-                includeSelection: document.getElementById("selection").checked,
-            },
+            request: { question: value },
         });
         questionEl.value = "";
         syncSendState();

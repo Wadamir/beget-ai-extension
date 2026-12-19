@@ -3,10 +3,10 @@ import { loadEnvironment } from "../../config/env";
 import { getApiUrl, getModels, getModel, setActiveModel, setApiKey } from "../../config/settings";
 import { BegetAiService, ChatMessage } from "../../services/begetAi";
 import { buildChatHtml } from "./chatHtmlBuilder";
+import { DiffPreviewProvider, EditTarget } from "../diffPreview";
 
 export interface ChatRequest {
 	question: string;
-	includeSelection: boolean;
 }
 
 export function getChatConfiguration(): {
@@ -35,8 +35,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private readonly history: ChatMessage[] = [];
 	private activeRequestController?: AbortController;
 	private requestWasCancelled = false;
+	private lastTarget?: EditTarget;
 
-	constructor(private readonly context: vscode.ExtensionContext) {}
+	constructor(
+		private readonly context: vscode.ExtensionContext,
+		private readonly diffPreview: DiffPreviewProvider,
+	) {}
 
 	resolveWebviewView(
 		view: vscode.WebviewView,
@@ -93,6 +97,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.requestWasCancelled = true;
 		} else if (message.type === "insert" && message.text) {
 			await this.insertText(message.text);
+		} else if (message.type === "applyDiff" && message.text) {
+			await this.applyDiff(message.text);
 		} else if (message.type === "setApiKey") {
 			await setApiKey(this.context);
 		} else if (message.type === "switchModel" && message.code) {
@@ -124,16 +130,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		}
 
 		let codeContext = "";
-		if (request.includeSelection) {
-			const editor = vscode.window.activeTextEditor;
-			if (editor && editor.document.uri.scheme === "file") {
-				const code = editor.selection.isEmpty
-					? editor.document.getText()
-					: editor.document.getText(editor.selection);
-				if (code.trim()) {
-					codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
-				}
+		const editor = vscode.window.activeTextEditor;
+		if (editor && editor.document.uri.scheme === "file") {
+			this.lastTarget = {
+				document: editor.document,
+				selection: editor.selection,
+			};
+			const code = editor.selection.isEmpty
+				? editor.document.getText()
+				: editor.document.getText(editor.selection);
+			if (code.trim()) {
+				codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
 			}
+		} else {
+			this.lastTarget = undefined;
 		}
 
 		this.history.push({ role: "user", content: question });
@@ -156,7 +166,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					{
 						role: "system",
 						content:
-							"You are a senior software engineer. Give clear, concise answers and include code when useful.",
+							"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.",
 					},
 					...messagesForRequest,
 				],
@@ -191,6 +201,23 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		await editor.edit((builder) => {
 			builder.replace(editor.selection, text);
 		});
+	}
+
+	private async applyDiff(code: string): Promise<void> {
+		if (this.lastTarget && !this.lastTarget.document.isClosed) {
+			await this.diffPreview.openDiff(this.lastTarget, code);
+			return;
+		}
+
+		const editor = vscode.window.activeTextEditor;
+		if (!editor || editor.document.uri.scheme !== "file") {
+			void vscode.window.showWarningMessage("Open a file in the editor to apply changes.");
+			return;
+		}
+		await this.diffPreview.openDiff(
+			{ document: editor.document, selection: editor.selection },
+			code,
+		);
 	}
 
 	private post(message: unknown): void {

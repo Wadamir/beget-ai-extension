@@ -228,3 +228,34 @@ textarea::placeholder {
 .send:disabled:hover {
     background: transparent;
 }
+
+.code-block {
+    margin: 8px 0;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    background: var(--vscode-sideBar-background);
+    overflow: hidden;
+}
+
+.code-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--vscode-editorGroupHeader-tabsBackground);
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.code-actions button {
+    padding: 3px 8px;
+    font-size: 11px;
+}
+
+.code-block pre {
+    margin: 0;
+    padding: 8px 10px;
+    overflow-x: auto;
+    white-space: pre;
+    font-family: var(--vscode-editor-font-family);
+    font-size: 12px;
+}
