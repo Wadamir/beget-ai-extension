@@ -91,12 +91,33 @@ button.secondary {
 }
 
 .context-badge {
-    display: inline-block;
-    max-width: 100%;
-    margin: 8px 12px 0;
-    overflow: hidden;
+    height: 28px;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 14px;
+    padding: 0 9px 0 7px;
     color: var(--vscode-descriptionForeground);
+    background: transparent;
     font-size: 12px;
+}
+
+.context-badge:not([hidden]):hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.context-badge-icon {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 13px;
+    fill: var(--vscode-charts-blue);
+}
+
+#contextBadgeLabel {
+    max-width: 100%;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }

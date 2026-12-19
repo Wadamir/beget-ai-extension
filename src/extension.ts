@@ -13,7 +13,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			vscode.workspace.registerTextDocumentContentProvider(DiffPreviewProvider.scheme, diffPreview),
 		);
 		output.start(`[${new Date().toISOString()}] Beget AI extension activated`);
-		const chatProvider = new BegetChatViewProvider(context, diffPreview);
+		const chatProvider = new BegetChatViewProvider(context, diffPreview, output);
 		context.subscriptions.push(
 			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
 		);

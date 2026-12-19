@@ -23,6 +23,7 @@
     const messages = document.getElementById("messages");
     const loading = document.getElementById("loading");
     const contextBadge = document.getElementById("contextBadge");
+    const contextBadgeLabel = document.getElementById("contextBadgeLabel");
 
     function addMessage(role, text, error) {
         const block = document.createElement("div");
@@ -177,7 +178,7 @@
         }
         if (message.type === "contextUpdate") {
             const label = (message.label || "").trim();
-            contextBadge.textContent = label ? `📌 ${label}` : "";
+            contextBadgeLabel.textContent = label;
             contextBadge.hidden = !label;
         }
     });

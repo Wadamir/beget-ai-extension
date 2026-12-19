@@ -4,6 +4,7 @@ import { getApiUrl, getModels, getModel, setActiveModel, setApiKey } from "../..
 import { BegetAiService, ChatMessage } from "../../services/begetAi";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
+import { OutputChannel } from "../output";
 
 export interface ChatRequest {
 	question: string;
@@ -40,6 +41,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	constructor(
 		private readonly context: vscode.ExtensionContext,
 		private readonly diffPreview: DiffPreviewProvider,
+		private readonly output: OutputChannel,
 	) {}
 
 	resolveWebviewView(
@@ -92,6 +94,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.requestWasCancelled = true;
 			this.history.length = 0;
 			this.post({ type: "history", messages: [] });
+			this.post({ type: "loading", loading: false });
 		} else if (message.type === "cancel") {
 			this.activeRequestController?.abort();
 			this.requestWasCancelled = true;
@@ -113,44 +116,52 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
-		let config = await loadEnvironment(this.context);
-		if (!config) {
-			const choice = await vscode.window.showWarningMessage(
-				"Beget AI API key is not configured.",
-				"Set API key",
-			);
-			if (choice !== "Set API key" || !(await setApiKey(this.context))) {
-				this.post({ type: "error", text: "API key is not configured." });
+		try {
+			let config = await loadEnvironment(this.context);
+			if (!config) {
+				const choice = await vscode.window.showWarningMessage(
+					"Beget AI API key is not configured.",
+					"Set API key",
+				);
+				if (choice !== "Set API key" || !(await setApiKey(this.context))) {
+					const text = "API key is not configured.";
+					this.post({ type: "error", text });
+					this.output.fail(`[${new Date().toISOString()}] ${text}`);
+					return;
+				}
+				config = await loadEnvironment(this.context);
+			}
+			if (!config) {
+				const text = "API key could not be loaded.";
+				this.post({ type: "error", text });
+				this.output.fail(`[${new Date().toISOString()}] ${text}`);
 				return;
 			}
-			config = await loadEnvironment(this.context);
-		}
-		if (!config) {
-			return;
-		}
 
-		let codeContext = "";
-		const editor = vscode.window.activeTextEditor;
-		if (editor && editor.document.uri.scheme === "file") {
-			this.lastTarget = {
-				document: editor.document,
-				selection: editor.selection,
-			};
-			const code = editor.selection.isEmpty
-				? editor.document.getText()
-				: editor.document.getText(editor.selection);
-			if (code.trim()) {
-				codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
+			let codeContext = "";
+			const editor = vscode.window.activeTextEditor;
+			if (editor && editor.document.uri.scheme === "file") {
+				this.lastTarget = {
+					document: editor.document,
+					selection: editor.selection,
+				};
+				const code = editor.selection.isEmpty
+					? editor.document.getText()
+					: editor.document.getText(editor.selection);
+				if (code.trim()) {
+					codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
+				}
+			} else {
+				this.lastTarget = undefined;
 			}
-		} else {
-			this.lastTarget = undefined;
-		}
 
-		this.history.push({ role: "user", content: question });
-		this.post({ type: "message", role: "user", text: question, loading: false });
-		this.post({ type: "loading", loading: true });
+			this.history.push({ role: "user", content: question });
+			this.post({ type: "message", role: "user", text: question, loading: false });
+			this.post({ type: "loading", loading: true });
+			this.output.start(
+				`[${new Date().toISOString()}] Sending chat request to ${config.model} (${config.apiUrl})`,
+			);
 
-		try {
 			this.requestWasCancelled = false;
 			const service = new BegetAiService(config);
 			this.activeRequestController = new AbortController();
@@ -176,8 +187,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.activeRequestController = undefined;
 			this.post({ type: "loading", loading: false });
 			this.post({ type: "message", role: "assistant", text: answer, loading: false });
+			const usage = service.getLastUsage();
+			this.output.appendLine(
+				`[${new Date().toISOString()}] Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+			);
 		} catch (error) {
-			this.history.pop();
+			if (this.history[this.history.length - 1]?.role === "user") {
+				this.history.pop();
+			}
 			this.activeRequestController = undefined;
 			this.post({ type: "loading", loading: false });
 			if (
@@ -189,6 +206,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			this.post({ type: "error", text });
+			this.output.fail(`[${new Date().toISOString()}] Chat request failed: ${text}`);
 		}
 	}
 
@@ -214,10 +232,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			void vscode.window.showWarningMessage("Open a file in the editor to apply changes.");
 			return;
 		}
-		await this.diffPreview.openDiff(
-			{ document: editor.document, selection: editor.selection },
-			code,
-		);
+		await this.diffPreview.openDiff({ document: editor.document, selection: editor.selection }, code);
 	}
 
 	private post(message: unknown): void {
@@ -232,8 +247,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		}
 		const fileName = editor.document.fileName.split(/[\\/]/).pop() ?? "";
 		const sel = editor.selection;
-		const from = sel.isEmpty ? 1 : sel.start.line + 1;
-		const to = sel.isEmpty ? editor.document.lineCount : sel.end.line + 1;
-		this.post({ type: "contextUpdate", label: `${fileName}:${from}-${to}` });
+		if (sel.isEmpty) {
+			this.post({ type: "contextUpdate", label: fileName });
+			return;
+		}
+		const from = sel.start.line + 1;
+		const to = sel.end.line + 1;
+		const range = from === to ? String(from) : `${from}-${to}`;
+		this.post({ type: "contextUpdate", label: `${fileName}:${range}` });
 	}
 }
