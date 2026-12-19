@@ -646,6 +646,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		if (!displayQuestion) {
 			return;
 		}
+		this.syncLastTextTargetFromActiveEditor();
 		const requestController = new AbortController();
 		this.activeRequestController = requestController;
 		const session = this.sessions.getOrCreateActive();
@@ -851,7 +852,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		codeContext: string;
 		target: EditTarget | undefined;
 	}> {
-		const target = this.getLastTextTarget();
+		const target = this.syncLastTextTargetFromActiveEditor();
 		let codeContext = "";
 
 		if (target) {
@@ -1193,15 +1194,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private pushEditorContext(): void {
-		const editor = vscode.window.activeTextEditor;
-		if (editor && editor.document.uri.scheme === "file") {
-			this.lastTextTarget = {
-				document: editor.document,
-				selection: editor.selection,
-			};
-		}
-
-		const target = this.getLastTextTarget();
+		const target = this.syncLastTextTargetFromActiveEditor();
 		if (!target) {
 			this.post({ type: "contextUpdate", label: "" });
 			return;
@@ -1224,6 +1217,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 		this.lastTextTarget = undefined;
 		return undefined;
+	}
+
+	private syncLastTextTargetFromActiveEditor(): EditTarget | undefined {
+		const editor = vscode.window.activeTextEditor;
+		if (editor && editor.document.uri.scheme === "file") {
+			this.lastTextTarget = {
+				document: editor.document,
+				selection: editor.selection,
+			};
+		}
+		return this.getLastTextTarget();
 	}
 
 	dispose(): void {
