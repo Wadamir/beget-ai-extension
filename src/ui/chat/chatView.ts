@@ -129,10 +129,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			await setApiKey(this.context);
 		} else if (message.type === "switchModel" && message.code) {
 			await setActiveModel(message.code);
+			await this.refresh();
 			this.post({ type: "modelSelected", code: message.code });
 		} else if (message.type === "manageModels") {
 			await runManageModels(this.context, this.output, (models, activeModel) => {
 				this.post({ type: "modelsUpdated", models, activeModel });
+				void this.refresh();
 			});
 		}
 	}

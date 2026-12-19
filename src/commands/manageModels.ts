@@ -124,6 +124,14 @@ export async function runManageModels(
 		});
 
 		await saveModels(updated);
+		output.appendLine(
+			`[${new Date().toISOString()}] Saved chat models: ${updated.length}`,
+		);
+		for (const model of updated) {
+			output.appendLine(
+				`[${new Date().toISOString()}] Saved model: ${model.code}`,
+			);
+		}
 
 		let active = getModel();
 		if (!updated.some((model) => model.code === active)) {

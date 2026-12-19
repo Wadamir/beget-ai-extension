@@ -49,9 +49,13 @@ export function getModels(): ModelDefinition[] {
 }
 
 export async function saveModels(models: ModelDefinition[]): Promise<void> {
-	await vscode.workspace
-		.getConfiguration("begetAi")
-		.update("models", models, vscode.ConfigurationTarget.Global);
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<ModelDefinition[]>("models");
+	const target =
+		inspected?.workspaceValue !== undefined
+			? vscode.ConfigurationTarget.Workspace
+			: vscode.ConfigurationTarget.Global;
+	await configuration.update("models", models, target);
 }
 
 export async function getApiKey(context: vscode.ExtensionContext): Promise<string | undefined> {
@@ -78,7 +82,11 @@ export async function setApiKey(context: vscode.ExtensionContext): Promise<boole
 }
 
 export async function setActiveModel(modelCode: string): Promise<void> {
-	await vscode.workspace
-		.getConfiguration("begetAi")
-		.update("model", modelCode, vscode.ConfigurationTarget.Global);
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<string>("model");
+	const target =
+		inspected?.workspaceValue !== undefined
+			? vscode.ConfigurationTarget.Workspace
+			: vscode.ConfigurationTarget.Global;
+	await configuration.update("model", modelCode, target);
 }
