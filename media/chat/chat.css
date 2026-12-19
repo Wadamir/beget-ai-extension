@@ -236,24 +236,70 @@ button.secondary {
     50% { opacity: 1; }
 }
 
-.context-badge {
-    max-width: calc(100% - 24px);
-    height: 28px;
+.context-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin: 8px 10px 0;
+}
+
+.add-ctx-btn {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.add-ctx-btn:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ctx-pill {
+    max-width: calc(100% - 34px);
+    height: 24px;
     min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    margin: 8px 12px 0;
-    border-radius: 14px;
-    padding: 0 9px 0 7px;
+    border-radius: 6px;
+    padding: 0 7px;
     color: var(--vscode-descriptionForeground);
     background: transparent;
     font-size: 12px;
 }
 
-.context-badge:not([hidden]):hover {
+.ctx-pill:not([hidden]):hover {
     color: var(--vscode-foreground);
     background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ctx-pill[hidden],
+.extra-badges:empty {
+    display: none;
+}
+
+.extra-badges {
+    display: contents;
+}
+
+.ctx-remove {
+    border: 0;
+    padding: 0 2px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
 }
 
 .context-badge-icon {
@@ -289,9 +335,6 @@ button.secondary {
     white-space: nowrap;
 }
 
-.context-badge[hidden] {
-    display: none;
-}
 
 .composer {
     position: relative;

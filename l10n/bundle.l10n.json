@@ -35,6 +35,8 @@
 	"Write unit tests for the selected code or file.": "Write unit tests for the selected code or file.",
 	"Context closed. Starting a new conversation.": "Context closed. Starting a new conversation.",
 	"New chat": "New chat",
+	"Rename chat": "Rename chat",
+	"Chat title": "Chat title",
 	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "Chat history could not be saved. Storage may be full or temporarily unavailable.",
 	"Specify a rule after the /remember command.": "Specify a rule after the /remember command.",
 	"Rule saved.": "Rule saved.",
@@ -55,5 +57,14 @@
 	"Apply Beget AI fix?": "Apply Beget AI fix?",
 	"Apply the proposed Beget AI changes?": "Apply the proposed Beget AI changes?",
 	"Apply": "Apply"
-	,"Thinking process": "Thinking process"
+	,"Thinking process": "Thinking process",
+	"Add attachment": "Add attachment",
+	"Remove attachment": "Remove attachment",
+	"Only the first {0} project files are shown. Some items may be omitted.": "Only the first {0} project files are shown. Some items may be omitted.",
+	"The text is too large to insert.": "The text is too large to insert.",
+	"The proposed code is too large to apply.": "The proposed code is too large to apply.",
+	"$(file) Files...": "$(file) Files...",
+	"$(folder) Files and folders...": "$(folder) Files and folders...",
+	"Select files": "Select files",
+	"Select folders": "Select folders"
 }

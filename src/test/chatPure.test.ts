@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	buildSmartSessionTitle,
 	calculateRequestCostRoubles,
 	formatChatMarkdown,
 	formatRoubles,
@@ -68,6 +69,25 @@ test("parseSlashCommand parses command and argument", () => {
 		command: "исправить",
 		argument: "selected code",
 	});
+});
+
+test("buildSmartSessionTitle combines commands, questions, files and selections", () => {
+	assert.equal(
+		buildSmartSessionTitle("/review", "src/chat/chatView.ts"),
+		"/review · chatView.ts",
+	);
+	assert.equal(
+		buildSmartSessionTitle("/review", "src/chat/chatView.ts", 120, 180, true),
+		"/review · chatView.ts:120-180",
+	);
+	assert.equal(
+		buildSmartSessionTitle("почему падает?", "begetAi.ts"),
+		"begetAi.ts · почему падает?",
+	);
+	assert.equal(
+		buildSmartSessionTitle("/fix исправить ошибку", "C:\\src\\sessionStore.ts"),
+		"sessionStore.ts · /fix исправить ошибку",
+	);
 });
 
 test("normalizeChatRules trims, removes empties and duplicates", () => {

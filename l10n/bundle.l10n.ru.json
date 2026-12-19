@@ -35,6 +35,8 @@
 	"Write unit tests for the selected code or file.": "Напиши unit-тесты для выделенного кода или файла.",
 	"Context closed. Starting a new conversation.": "Контекст закрыт. Начинаем новый диалог.",
 	"New chat": "Новый чат",
+	"Rename chat": "Переименовать чат",
+	"Chat title": "Название чата",
 	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "История чата не сохранена. Возможно переполнено или временно недоступно хранилище.",
 	"Specify a rule after the /remember command.": "Укажите правило после команды /remember.",
 	"Rule saved.": "Правило сохранено.",
@@ -55,5 +57,14 @@
 	"Apply Beget AI fix?": "Применить исправление Beget AI?",
 	"Apply the proposed Beget AI changes?": "Применить предложенные Beget AI изменения?",
 	"Apply": "Применить"
-	,"Thinking process": "Мышление"
+	,"Thinking process": "Мышление",
+	"Add attachment": "Добавить вложение",
+	"Remove attachment": "Удалить вложение",
+	"Only the first {0} project files are shown. Some items may be omitted.": "Показаны только первые {0} файлов проекта. Некоторые элементы могут отсутствовать.",
+	"The text is too large to insert.": "Текст слишком большой для вставки.",
+	"The proposed code is too large to apply.": "Предложенный код слишком большой для применения.",
+	"$(file) Files...": "$(file) Файлы...",
+	"$(folder) Files and folders...": "$(folder) Файлы и папки...",
+	"Select files": "Выберите файлы",
+	"Select folders": "Выберите папки"
 }

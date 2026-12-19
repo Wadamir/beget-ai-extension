@@ -113,6 +113,28 @@ export class SessionStore implements vscode.Disposable {
 		return this.copySession(session);
 	}
 
+	rename(sessionId: string, title: string): ChatSession | undefined {
+		if (this.disposed) {
+			return undefined;
+		}
+		const session = this.state.sessions.find((item) => item.id === sessionId);
+		if (!session) {
+			return undefined;
+		}
+		const normalizedTitle = title.replace(/\s+/g, " ").trim();
+		if (!normalizedTitle) {
+			return this.copySession(session);
+		}
+		const titlePoints = Array.from(normalizedTitle);
+		session.title = titlePoints.length <= 120
+			? normalizedTitle
+			: `${titlePoints.slice(0, 119).join("")}…`;
+		session.titleIsDefault = false;
+		session.updatedAt = Date.now();
+		this.scheduleSave();
+		return this.copySession(session);
+	}
+
 	appendMessage(sessionId: string, message: ChatMessage): void {
 		if (this.disposed) {
 			return;

@@ -19,6 +19,7 @@
             <input id="sessionSearch" class="session-search" type="search" placeholder="Search">
             <select id="sessionSelect" class="session-select"></select>
             <button id="exportSession" class="session-btn" type="button" title="Export">↓</button>
+            <button id="renameSession" class="session-btn" type="button" title="Rename" aria-label="Rename">✏️</button>
             <button id="newSession" class="session-btn" type="button">+</button>
             <button id="deleteSession" class="session-btn" type="button" aria-label="Delete">
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
@@ -32,9 +33,13 @@
     <div id="loading" class="loading"></div>
     <div class="composer">
         <div id="slashMenu" class="slash-menu" role="listbox" hidden></div>
-        <div id="contextBadge" class="context-badge" hidden>
-            <span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
-            <span id="contextBadgeLabel"></span>
+        <div class="context-bar">
+            <button id="addContextBtn" class="add-ctx-btn" type="button">+</button>
+            <div id="activeBadge" class="ctx-pill" hidden>
+                <span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
+                <span id="contextBadgeLabel"></span>
+            </div>
+            <div id="extraBadges" class="extra-badges"></div>
         </div>
         <textarea id="question"></textarea>
         <div class="toolbar">

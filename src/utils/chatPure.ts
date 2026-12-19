@@ -8,6 +8,41 @@ export interface ThinkTagSplit {
 	readonly reasoning: string;
 }
 
+export function buildSmartSessionTitle(
+	displayQuestion: string,
+	filePath?: string,
+	startLine?: number,
+	endLine?: number,
+	isSelection = false,
+): string {
+	const question = displayQuestion.replace(/\s+/g, " ").trim();
+	if (!filePath) {
+		return question;
+	}
+	const normalizedPath = filePath.replace(/\\/g, "/");
+	let fileLabel = normalizedPath.split("/").pop()?.trim() || "";
+	if (!fileLabel) {
+		return question;
+	}
+	if (
+		isSelection &&
+		typeof startLine === "number" &&
+		typeof endLine === "number" &&
+		startLine > 0 &&
+		endLine >= startLine
+	) {
+		fileLabel += startLine === endLine
+			? `:${startLine}`
+			: `:${startLine}-${endLine}`;
+	}
+
+	const slashCommand = parseSlashCommand(question);
+	if (slashCommand && !slashCommand.argument) {
+		return `${question} · ${fileLabel}`;
+	}
+	return `${fileLabel} · ${question}`;
+}
+
 const THINK_TAG_NAMES = [
 	"think",
 	"thinking",

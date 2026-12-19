@@ -19,6 +19,7 @@
     const sessionSelect = document.getElementById("sessionSelect");
     const newSessionBtn = document.getElementById("newSession");
     const deleteSessionBtn = document.getElementById("deleteSession");
+    const renameSessionBtn = document.getElementById("renameSession");
     const sessionSearch = document.getElementById("sessionSearch");
     const exportSessionBtn = document.getElementById("exportSession");
     const resizeQuestion = () => {
@@ -56,6 +57,8 @@
     newSessionBtn.setAttribute("aria-label", i18n.newChat || "New chat");
     deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
     deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
+    renameSessionBtn.title = i18n.renameChat || "Rename chat";
+    renameSessionBtn.setAttribute("aria-label", i18n.renameChat || "Rename chat");
     function formatRoubles(value) {
         const numericValue = Number(value);
         const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
@@ -112,6 +115,11 @@
             vscode.postMessage({ type: "deleteSession", id: activeSessionId });
         }
     });
+    renameSessionBtn.addEventListener("click", () => {
+        if (activeSessionId) {
+            vscode.postMessage({ type: "renameSession" });
+        }
+    });
     let sessionSearchTimer = null;
     sessionSearch.addEventListener("input", () => {
         if (sessionSearchTimer) {
@@ -130,9 +138,16 @@
 
     const messages = document.getElementById("messages");
     const loading = document.getElementById("loading");
-    const contextBadge = document.getElementById("contextBadge");
+    const activeBadge = document.getElementById("activeBadge");
     const contextBadgeLabel = document.getElementById("contextBadgeLabel");
     const contextBadgeIcon = document.getElementById("contextBadgeIcon");
+    const addContextBtn = document.getElementById("addContextBtn");
+    const extraBadges = document.getElementById("extraBadges");
+    addContextBtn.title = i18n.addContext || "Add context";
+    addContextBtn.setAttribute("aria-label", i18n.addContext || "Add context");
+    addContextBtn.onclick = () => {
+        vscode.postMessage({ type: "openAttachmentMenu" });
+    };
     let loadingTimer = null;
     let loadingStartedAt = 0;
     let loadingStatusTimer = null;
@@ -160,6 +175,42 @@
         meta.className = "message-meta";
         meta.textContent = value;
         return meta;
+    }
+
+    function getFileIcon(fileName) {
+        const extension = fileName.includes(".")
+            ? fileName.split(".").pop().toLowerCase()
+            : "";
+        const fileTypes = {
+            js: "JS", jsx: "JSX", mjs: "MJS", cjs: "CJS",
+            ts: "TS", tsx: "TSX", css: "CSS", scss: "SCSS",
+            sass: "SASS", less: "LESS", html: "HTML", htm: "HTML",
+            json: "{}", md: "MD", py: "PY", rb: "RB", php: "PHP",
+            java: "JAVA", c: "C", h: "H", cpp: "C++", cs: "C#",
+            go: "GO", rs: "RS", swift: "SWIFT", kt: "KT",
+            sh: "SH", bash: "SH", zsh: "SH", sql: "SQL",
+            vue: "VUE", svelte: "SV", xml: "XML", yaml: "YML",
+            yml: "YML", toml: "TOML",
+        };
+        return fileTypes[extension] || (extension ? extension.toUpperCase().slice(0, 4) : "FILE");
+    }
+
+    function getFileIconColor(fileName) {
+        const extension = fileName.includes(".")
+            ? fileName.split(".").pop().toLowerCase()
+            : "";
+        const colors = {
+            js: "yellow", jsx: "yellow", mjs: "yellow", cjs: "yellow",
+            ts: "blue", tsx: "blue", c: "blue", h: "blue", cpp: "blue",
+            css: "purple", less: "purple", kt: "purple",
+            scss: "pink", sass: "pink",
+            html: "orange", htm: "orange", rs: "orange", swift: "orange",
+            go: "cyan", sql: "cyan",
+            py: "green", cs: "green", sh: "green", bash: "green",
+            zsh: "green", vue: "green", svelte: "orange",
+            rb: "red", java: "red", php: "indigo", yaml: "red", yml: "red",
+        };
+        return colors[extension] || "gray";
     }
 
     async function copyText(button, text) {
@@ -618,10 +669,41 @@
         if (message.type === "error") {
             addMessage("assistant", message.text, true);
         }
+        if (message.type === "attachmentsUpdated") {
+            extraBadges.replaceChildren();
+            for (const item of message.items || []) {
+                const pill = document.createElement("div");
+                pill.className = "ctx-pill";
+                if (item.kind === "folder") {
+                    const icon = document.createElement("span");
+                    icon.textContent = "📁";
+                    pill.appendChild(icon);
+                } else {
+                    const icon = document.createElement("span");
+                    icon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(item.label)}`;
+                    icon.textContent = getFileIcon(item.label);
+                    pill.appendChild(icon);
+                }
+                const label = document.createElement("span");
+                label.textContent = item.label;
+                pill.appendChild(label);
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "ctx-remove";
+                remove.textContent = "×";
+                remove.title = i18n.removeAttachment || "Remove attachment";
+                remove.setAttribute("aria-label", i18n.removeAttachment || "Remove attachment");
+                remove.onclick = () => {
+                    vscode.postMessage({ type: "removeAttachment", id: item.id });
+                };
+                pill.appendChild(remove);
+                extraBadges.appendChild(pill);
+            }
+        }
         if (message.type === "contextUpdate") {
             const label = (message.label || "").trim();
             contextBadgeLabel.textContent = label;
-            contextBadge.hidden = !label;
+            activeBadge.hidden = !label;
             const fileName = (message.fileName || label).trim();
             const extension = fileName.includes(".")
                 ? fileName.split(".").pop().toLowerCase()

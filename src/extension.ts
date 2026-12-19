@@ -22,6 +22,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		const chatProvider = new BegetChatViewProvider(context, diffPreview, output, sessionStore);
 		context.subscriptions.push(
 			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
+			chatProvider,
 		);
 		registerCommands(context, output, chatProvider);
 	} catch (error) {
