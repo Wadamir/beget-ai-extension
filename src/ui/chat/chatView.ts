@@ -627,6 +627,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 
 		const requestStartedAt = Date.now();
+		let userMessageAdded = false;
 		try {
 			let config = await loadEnvironment(this.context);
 			if (requestController.signal.aborted) {
@@ -696,6 +697,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
 				context: contextReference,
 			});
+			userMessageAdded = true;
 			this.postSessionSummaries();
 			this.post({
 				type: "message",
@@ -738,7 +740,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			);
 			if (answer.trim().length === 0) {
 				const text = vscode.l10n.t("The model returned an empty response.");
-				this.sessions.removeLastMessage(requestSessionId, "user");
+				if (userMessageAdded) {
+					this.sessions.removeLastMessage(requestSessionId, "user");
+				}
 				if (this.sessions.activeSession?.id === requestSessionId) {
 					this.postHydratedState();
 					this.post({ type: "error", text });
@@ -795,7 +799,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.postSessionSummaries();
 				return;
 			}
-			this.sessions.removeLastMessage(requestSessionId, "user");
+			if (userMessageAdded) {
+				this.sessions.removeLastMessage(requestSessionId, "user");
+			}
 			this.postSessionSummaries();
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			if (isActiveRequestSession) {
