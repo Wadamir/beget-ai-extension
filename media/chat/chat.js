@@ -14,6 +14,20 @@
     const slashMenu = document.getElementById("slashMenu");
     const manageModelsBtn = document.getElementById("manageModels");
     const sendBtn = document.getElementById("send");
+    const resizeQuestion = () => {
+        const style = getComputedStyle(questionEl);
+        const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15;
+        const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+        const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
+        const verticalPadding = paddingTop + paddingBottom;
+        const minHeight = lineHeight + verticalPadding;
+        const maxHeight = (lineHeight * 11) + verticalPadding;
+
+        questionEl.style.height = "auto";
+        const nextHeight = Math.min(maxHeight, Math.max(minHeight, questionEl.scrollHeight));
+        questionEl.style.height = `${nextHeight}px`;
+        questionEl.style.overflowY = questionEl.scrollHeight > maxHeight ? "auto" : "hidden";
+    };
     questionEl.placeholder = i18n.messagePlaceholder || "";
     questionEl.title = i18n.message || "";
     questionEl.setAttribute("aria-label", i18n.message || "");
@@ -261,6 +275,7 @@
             request: { question: value },
         });
         questionEl.value = "";
+        resizeQuestion();
         syncSendState();
     }
 
@@ -335,11 +350,13 @@
         slashMenu.hidden = true;
         filteredCommands = [];
         questionEl.value = item.cmd + " ";
+        resizeQuestion();
         questionEl.focus();
         syncSendState();
     }
 
     questionEl.addEventListener('input', () => {
+        resizeQuestion();
         syncSendState();
         const val = questionEl.value;
         if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
@@ -358,9 +375,11 @@
     });
     questionEl.addEventListener('compositionend', () => {
         isComposing = false;
+        resizeQuestion();
         syncSendState();
     });
 
+    resizeQuestion();
     syncSendState(); // Send button disabled initially if blank
 
     document.getElementById("send").onclick = send;

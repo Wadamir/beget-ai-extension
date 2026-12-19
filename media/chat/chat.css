@@ -309,9 +309,9 @@ button.secondary {
 
 textarea {
     width: 100%;
-    min-height: 62px;
-    max-height: 180px;
-    resize: vertical;
+    height: calc(1.15em + 16px);
+    min-height: calc(1.15em + 16px);
+    max-height: none;
     padding: 10px 12px 6px;
     border: 0;
     outline: 0;
