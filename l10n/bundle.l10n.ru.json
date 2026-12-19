@@ -33,6 +33,7 @@
 	"Find and fix errors in the selected code or file.": "Найди и исправь ошибки в выделенном коде или файле.",
 	"Write unit tests for the selected code or file. Additional requirement: {0}": "Напиши unit-тесты для выделенного кода или файла. Дополнительное условие: {0}",
 	"Write unit tests for the selected code or file.": "Напиши unit-тесты для выделенного кода или файла.",
+	"Perform a pragmatic code review": "Провести прагматичное ревью кода",
 	"Context closed. Starting a new conversation.": "Контекст закрыт. Начинаем новый диалог.",
 	"New chat": "Новый чат",
 	"Rename chat": "Переименовать чат",

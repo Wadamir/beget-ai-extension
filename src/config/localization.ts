@@ -27,9 +27,9 @@ const SLASH_PROMPTS: Record<
 		},
 		review: {
 			base:
-				"Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить",
+				"Сделай прагматичное ревью выделенного кода или файла строго на русском языке. НЕ переписывай код целиком и НЕ придумывай гипотетические проблемы, стилистические придирки или экстремальные сценарии. Отмечай ТОЛЬКО реальные баги, которые сломают работу у обычного пользователя, утечки памяти или уязвимости. Ограничь каждый список максимум 3–5 самыми важными пунктами. Если критичных ошибок нет — так и напиши, не выдумывай их для заполнения раздела. Оформи ответ строго в виде трёх разделов:\n1. Что сделано хорошо (кратко)\n2. Реальные баги (только то, что реально сломается или приведёт к потере данных)\n3. Точечные улучшения (только если они заметно упростят код или UX, без переусложнения)",
 			withDetail: (detail) =>
-				`Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить\n\nДополнительное требование: ${detail}`,
+				`Сделай прагматичное ревью выделенного кода или файла строго на русском языке. НЕ переписывай код целиком и НЕ придумывай гипотетические проблемы, стилистические придирки или экстремальные сценарии. Отмечай ТОЛЬКО реальные баги, которые сломают работу у обычного пользователя, утечки памяти или уязвимости. Ограничь каждый список максимум 3–5 самыми важными пунктами. Если критичных ошибок нет — так и напиши, не выдумывай их для заполнения раздела. Оформи ответ строго в виде трёх разделов:\n1. Что сделано хорошо (кратко)\n2. Реальные баги (только то, что реально сломается или приведёт к потере данных)\n3. Точечные улучшения (только если они заметно упростят код или UX, без переусложнения)\n\nДополнительное требование: ${detail}`,
 		},
 	},
 	en: {
@@ -50,9 +50,9 @@ const SLASH_PROMPTS: Record<
 		},
 		review: {
 			base:
-				"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements",
+				"Perform a pragmatic code review of the selected code or file. Do NOT rewrite the full code and do NOT invent hypothetical edge cases, style nitpicks, or extreme scenarios. Report ONLY real bugs that will break normal usage, memory leaks, or security vulnerabilities. Limit each list to at most 3–5 key points. If there are no critical bugs, explicitly state so instead of inventing them. Format your response strictly into three sections:\n1. Done well (briefly)\n2. Real bugs (only what will actually break or cause data loss)\n3. Targeted improvements (only if they noticeably simplify code or UX without over-engineering)",
 			withDetail: (detail) =>
-				`Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements\n\nAdditional requirement: ${detail}`,
+				`Perform a pragmatic code review of the selected code or file. Do NOT rewrite the full code and do NOT invent hypothetical edge cases, style nitpicks, or extreme scenarios. Report ONLY real bugs that will break normal usage, memory leaks, or security vulnerabilities. Limit each list to at most 3–5 key points. If there are no critical bugs, explicitly state so instead of inventing them. Format your response strictly into three sections:\n1. Done well (briefly)\n2. Real bugs (only what will actually break or cause data loss)\n3. Targeted improvements (only if they noticeably simplify code or UX without over-engineering)\n\nAdditional requirement: ${detail}`,
 		},
 	},
 };
@@ -92,7 +92,7 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		explainDesc: "Подробно объяснить выделенный код или файл",
 		fixDesc: "Найти и исправить ошибки в коде",
 		testsDesc: "Написать unit-тесты для текущего кода",
-		reviewDesc: "Провести аналитический review кода",
+		reviewDesc: "Провести прагматичное ревью кода",
 		clearDesc: "Закрыть контекст и начать диалог заново",
 		newChat: "Новый чат",
 		deleteSession: "Удалить текущий чат",
@@ -138,7 +138,7 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		explainDesc: "Explain the selected code or file",
 		fixDesc: "Find and fix errors in the code",
 		testsDesc: "Write unit tests for the current code",
-		reviewDesc: "Perform an analytical code review",
+		reviewDesc: "Perform a pragmatic code review",
 		clearDesc: "Close context and start a new conversation",
 		newChat: "New chat",
 		deleteSession: "Delete current chat",
