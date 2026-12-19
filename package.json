@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.1.10",
+	"version": "0.1.11",
 	"publisher": "wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",

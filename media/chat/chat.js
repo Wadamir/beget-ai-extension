@@ -149,10 +149,6 @@
     syncSendState(); // Send button disabled initially if blank
 
     document.getElementById("send").onclick = send;
-    document.getElementById("add").onclick = () => {
-        const selection = document.getElementById("selection");
-        selection.checked = !selection.checked;
-    };
     document.getElementById("clear").onclick = () => {
         messages.replaceChildren();
         vscode.postMessage({ type: "clear" });
