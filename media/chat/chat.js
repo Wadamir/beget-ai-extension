@@ -479,6 +479,7 @@
             send();
         }
     });
+
     window.addEventListener("message", (event) => {
         const message = event.data;
         if (message.type === "hydrate") {
@@ -525,17 +526,72 @@
                 streamingAssistantRow.className = "message-row assistant";
                 const bubble = document.createElement("div");
                 bubble.className = "message assistant";
-                bubble.innerHTML = `<details class="thinking-box"><summary>${i18n.thinkingTitle || "Thinking process"}</summary><div class="thinking-body"></div></details><div class="stream-text"></div>`;
+                bubble.innerHTML = `<div class="thinking-container"></div><div class="stream-text"></div>`;
                 streamingAssistantRow.appendChild(bubble);
                 messages.appendChild(streamingAssistantRow);
             }
-            const box = streamingAssistantRow.querySelector(".thinking-box");
-            const bodyEl = streamingAssistantRow.querySelector(".thinking-body");
-            const textEl = streamingAssistantRow.querySelector(".stream-text");
 
-            box.hidden = !message.reasoning;
-            bodyEl.textContent = message.reasoning || "";
-            bodyEl.scrollTop = bodyEl.scrollHeight;
+            const container = streamingAssistantRow.querySelector(".thinking-container");
+            const textEl = streamingAssistantRow.querySelector(".stream-text");
+            const reasoningText = (message.reasoning || "").trim();
+
+            if (reasoningText && !message.text) {
+                const steps = reasoningText.split(/\n{2,}/).filter(Boolean);
+                const currentStep = steps[steps.length - 1] || "";
+                const getStepTitle = (step) => {
+                    const firstLine = step.split(/\r?\n/, 1)[0].replace(/^[#*\-\s]+/, "").trim();
+                    if (!firstLine) {
+                        return i18n.thinkingTitle;
+                    }
+
+                    if (firstLine.length <= 60) {
+                        return firstLine;
+                    }
+
+                    let title = "";
+                    for (const word of firstLine.split(/\s+/)) {
+                        const candidate = title ? `${title} ${word}` : word;
+                        if (candidate.length > 59) {
+                            break;
+                        }
+                        title = candidate;
+                    }
+                    return `${title || firstLine.slice(0, 59)}…`;
+                };
+
+                const titleElements = container.querySelectorAll(".thinking-step-title");
+                steps.slice(0, -1).forEach((step, index) => {
+                    let titleElement = titleElements[index];
+                    if (!titleElement) {
+                        titleElement = document.createElement("div");
+                        titleElement.className = "thinking-step-title";
+                        container.insertBefore(titleElement, container.querySelector(".thinking-box"));
+                    }
+                    titleElement.textContent = getStepTitle(step);
+                });
+
+                let titleElementsNow = container.querySelectorAll(".thinking-step-title");
+                while (titleElementsNow.length > steps.length - 1) {
+                    titleElementsNow[titleElementsNow.length - 1].remove();
+                    titleElementsNow = container.querySelectorAll(".thinking-step-title");
+                }
+
+                let box = container.querySelector(".thinking-box");
+                if (!box) {
+                    box = document.createElement("details");
+                    box.className = "thinking-box";
+                    box.innerHTML = `<summary></summary><div class="thinking-body"></div>`;
+                    container.appendChild(box);
+                }
+
+                box.querySelector("summary").textContent = getStepTitle(currentStep);
+                const bodyEl = box.querySelector(".thinking-body");
+                bodyEl.textContent = currentStep;
+                bodyEl.scrollTop = bodyEl.scrollHeight;
+            } else {
+                container.replaceChildren();
+            }
+
             textEl.textContent = message.text || "";
             messages.scrollTop = messages.scrollHeight;
         }

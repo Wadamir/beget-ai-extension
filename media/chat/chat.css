@@ -585,6 +585,10 @@ textarea::placeholder {
     transform: translateY(0);
 }
 
+.thinking-container:empty {
+    display: none;
+}
+
 .thinking-box {
     margin-bottom: 6px;
     border: 1px solid var(--vscode-panel-border);
@@ -596,6 +600,16 @@ textarea::placeholder {
 
 .thinking-box[hidden] {
     display: none;
+}
+
+.thinking-step-title {
+    margin: 0 0 4px;
+    overflow: hidden;
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .thinking-box summary {
