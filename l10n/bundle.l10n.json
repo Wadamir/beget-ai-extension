@@ -33,6 +33,8 @@
 	"Find and fix errors in the selected code or file.": "Find and fix errors in the selected code or file.",
 	"Write unit tests for the selected code or file. Additional requirement: {0}": "Write unit tests for the selected code or file. Additional requirement: {0}",
 	"Write unit tests for the selected code or file.": "Write unit tests for the selected code or file.",
+	"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)": "Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)",
+	"{0}\n\nAdditional requirement: {1}": "{0}\n\nAdditional requirement: {1}",
 	"Context closed. Starting a new conversation.": "Context closed. Starting a new conversation.",
 	"New chat": "New chat",
 	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "Chat history could not be saved. Storage may be full or temporarily unavailable.",

@@ -309,7 +309,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)",
 				);
 				question = detail
-					? `${baseReviewPrompt}\n\nAdditional requirement: ${detail}`
+					? vscode.l10n.t("{0}\n\nAdditional requirement: {1}", baseReviewPrompt, detail)
 					: baseReviewPrompt;
 			}
 		}
