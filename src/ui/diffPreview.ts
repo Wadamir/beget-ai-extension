@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 export interface EditTarget {
 	document: vscode.TextDocument;
 	selection: vscode.Selection;
+	documentVersion: number;
 }
 
 export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
@@ -18,6 +19,16 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 	async openDiff(target: EditTarget, proposedCode: string): Promise<void> {
 		const { document, selection } = target;
 		const fullOriginalText = document.getText();
+		if (document.isClosed) {
+			void vscode.window.showWarningMessage(vscode.l10n.t("The document is no longer open."));
+			return;
+		}
+		if (document.version !== target.documentVersion) {
+			void vscode.window.showWarningMessage(
+				vscode.l10n.t("The document changed while the preview was prepared. Apply the fix again."),
+			);
+			return;
+		}
 
 		// Replace either the saved selection or the entire file.
 		const fullNewText = selection.isEmpty
@@ -26,9 +37,11 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 				proposedCode +
 				fullOriginalText.slice(document.offsetAt(selection.end));
 
-		const previewUri = vscode.Uri.parse(
-			`${DiffPreviewProvider.scheme}:${document.fileName}?ts=${Date.now()}`,
-		);
+		const previewUri = vscode.Uri.from({
+			scheme: DiffPreviewProvider.scheme,
+			path: document.uri.path,
+			query: `ts=${Date.now()}`,
+		});
 		this.contents.set(previewUri.toString(), fullNewText);
 
 		await vscode.commands.executeCommand(
@@ -44,11 +57,16 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			vscode.l10n.t("Cancel"),
 		);
 
-		// Close the preview tab and release its temporary content.
-		await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+		await this.closePreviewTab(previewUri);
 		this.contents.delete(previewUri.toString());
 
 		if (choice === vscode.l10n.t("Apply")) {
+			if (document.isClosed || document.version !== target.documentVersion) {
+				void vscode.window.showWarningMessage(
+					vscode.l10n.t("The document changed during preview. Apply the fix again."),
+				);
+				return;
+			}
 			const edit = new vscode.WorkspaceEdit();
 			const fullRange = new vscode.Range(
 				document.positionAt(0),
@@ -56,6 +74,20 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			);
 			edit.replace(document.uri, fullRange, fullNewText);
 			await vscode.workspace.applyEdit(edit);
+		}
+	}
+
+	private async closePreviewTab(previewUri: vscode.Uri): Promise<void> {
+		for (const tabGroup of vscode.window.tabGroups.all) {
+			const tab = tabGroup.tabs.find(
+				(item) =>
+					item.input instanceof vscode.TabInputTextDiff &&
+					item.input.modified.toString() === previewUri.toString(),
+			);
+			if (tab) {
+				await vscode.window.tabGroups.close(tab);
+				return;
+			}
 		}
 	}
 }

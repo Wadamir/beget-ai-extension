@@ -1,25 +1,18 @@
 import * as vscode from "vscode";
-import { loadEnvironment } from "../config/env";
 import { getModels, setApiKey, setActiveModel } from "../config/settings";
 import { BegetAiService } from "../services/begetAi";
 import { BegetChatViewProvider } from "../ui/chat/chatView";
 import { OutputChannel } from "../ui/output";
+import { ensureConfig } from "../config/ensureConfig";
 
 export async function createBegetService(
 	context: vscode.ExtensionContext,
 	output: OutputChannel,
 ): Promise<BegetAiService | undefined> {
-	let config = await loadEnvironment(context);
+	const config = await ensureConfig(context);
 	if (!config) {
-		const choice = await vscode.window.showWarningMessage(
-			"Beget AI API key is not configured.",
-			"Set API key",
-		);
-		if (choice !== "Set API key" || !(await setApiKey(context))) {
-			output.logError("API key is not configured.");
-			return undefined;
-		}
-		config = await loadEnvironment(context);
+		output.logError("API key is not configured.");
+		return undefined;
 	}
 	return config
 		? new BegetAiService(config, (chunk) => {
@@ -46,9 +39,7 @@ export function registerSystemCommands(
 			try {
 				const answer = await service.testConnection();
 				const usage = service.getLastUsage();
-				output.logInfo(
-					`Authorization OK${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
-				);
+				output.logInfo(`Authorization OK${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`);
 				output.show(answer);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : "Unknown Beget AI error";

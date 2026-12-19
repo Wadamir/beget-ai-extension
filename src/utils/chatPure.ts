@@ -31,9 +31,7 @@ export function buildSmartSessionTitle(
 		startLine > 0 &&
 		endLine >= startLine
 	) {
-		fileLabel += startLine === endLine
-			? `:${startLine}`
-			: `:${startLine}-${endLine}`;
+		fileLabel += startLine === endLine ? `:${startLine}` : `:${startLine}-${endLine}`;
 	}
 
 	const slashCommand = parseSlashCommand(question);
@@ -43,25 +41,12 @@ export function buildSmartSessionTitle(
 	return `${fileLabel} · ${question}`;
 }
 
-const THINK_TAG_NAMES = [
-	"think",
-	"thinking",
-	"analysis",
-	"analysis_channel",
-	"reasoning",
-] as const;
+const THINK_TAG_NAMES = ["think", "thinking", "analysis", "analysis_channel", "reasoning"] as const;
 const META_TAG_NAMES = ["meta", "metadata", "tool_call"] as const;
 const ANSWER_TAG_NAMES = ["final", "answer", "response"] as const;
-const ALL_TAG_NAMES = [
-	...THINK_TAG_NAMES,
-	...META_TAG_NAMES,
-	...ANSWER_TAG_NAMES,
-] as const;
+const ALL_TAG_NAMES = [...THINK_TAG_NAMES, ...META_TAG_NAMES, ...ANSWER_TAG_NAMES] as const;
 
-const TAG_PATTERN = new RegExp(
-	`</?(?:${ALL_TAG_NAMES.join("|")})>`,
-	"gi",
-);
+const TAG_PATTERN = new RegExp(`</?(?:${ALL_TAG_NAMES.join("|")})>`, "gi");
 
 export function splitThinkTags(rawText: string): ThinkTagSplit {
 	const normalizedText = normalizeChannelMarkers(rawText);
@@ -86,9 +71,9 @@ export function splitThinkTags(rawText: string): ThinkTagSplit {
 		if (tag.startsWith("</")) {
 			const name = tag.slice(2, -1);
 			if (
-				(THINK_TAG_NAMES as readonly string[]).includes(name)
-				|| (META_TAG_NAMES as readonly string[]).includes(name)
-				|| (ANSWER_TAG_NAMES as readonly string[]).includes(name)
+				(THINK_TAG_NAMES as readonly string[]).includes(name) ||
+				(META_TAG_NAMES as readonly string[]).includes(name) ||
+				(ANSWER_TAG_NAMES as readonly string[]).includes(name)
 			) {
 				mode = "answer";
 			}
@@ -121,7 +106,10 @@ function normalizeChannelMarkers(text: string): string {
 		.replace(/<\|channel\|>\s*analysis\s*<\|message\|>/gi, "<analysis>")
 		.replace(/<\|channel\|>\s*reasoning\s*<\|message\|>/gi, "<reasoning>")
 		.replace(/<\|channel\|>\s*(?:final|answer|response)\s*<\|message\|>/gi, "<final>")
-		.replace(/<\|(?:begin(?:_|▁)?of(?:_|▁)?sentence|assistant|end(?:_|▁)?of(?:_|▁)?sentence|channel|message)\|>/gi, "");
+		.replace(
+			/<\|(?:begin(?:_|▁)?of(?:_|▁)?sentence|assistant|end(?:_|▁)?of(?:_|▁)?sentence|channel|message)\|>/gi,
+			"",
+		);
 }
 
 function appendVisibleText(
@@ -140,9 +128,7 @@ function appendVisibleText(
 
 export function parseSlashCommand(question: string): SlashCommand | undefined {
 	const match = /^\/([\p{L}][\p{L}\p{N}_-]*)(?:\s+([\s\S]*))?$/u.exec(question.trim());
-	return match
-		? { command: match[1].toLowerCase(), argument: (match[2] || "").trim() }
-		: undefined;
+	return match ? { command: match[1].toLowerCase(), argument: (match[2] || "").trim() } : undefined;
 }
 
 export function normalizeChatRules(value: unknown): string[] {
@@ -193,8 +179,7 @@ export function formatChatMarkdown(
 	const body = messages
 		.filter((message) => message.role === "user" || message.role === "assistant")
 		.map(
-			(message) =>
-				`## ${message.role === "user" ? userLabel : assistantLabel}\n\n${message.content}`,
+			(message) => `## ${message.role === "user" ? userLabel : assistantLabel}\n\n${message.content}`,
 		)
 		.join("\n\n");
 	return body ? `# ${title}\n\n${body}` : `# ${title}`;
@@ -230,7 +215,11 @@ export function calculateRequestCostRoubles(
 	if (!usage || !pricing) {
 		return undefined;
 	}
-	if (pricing.inputPrice === undefined && pricing.outputPrice === undefined && pricing.cachedInputPrice === undefined) {
+	if (
+		pricing.inputPrice === undefined &&
+		pricing.outputPrice === undefined &&
+		pricing.cachedInputPrice === undefined
+	) {
 		return undefined;
 	}
 

@@ -35,6 +35,15 @@ export async function loadEnvironment(
 	if (!apiUrl) {
 		throw new Error("begetAi.apiUrl is not set.");
 	}
+	let apiUrlParsed: URL;
+	try {
+		apiUrlParsed = new URL(apiUrl);
+	} catch {
+		throw new Error("begetAi.apiUrl must be a valid absolute URL.");
+	}
+	if (apiUrlParsed.protocol !== "https:" || apiUrlParsed.username || apiUrlParsed.password) {
+		throw new Error("begetAi.apiUrl must use HTTPS and must not contain credentials.");
+	}
 	if (!model) {
 		throw new Error("begetAi.model is not set.");
 	}

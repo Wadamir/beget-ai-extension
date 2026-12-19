@@ -1,14 +1,14 @@
 import * as fs from "fs";
+import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { getChatConfiguration } from "./chatView";
 
 export function createNonce(): string {
-	let text = "";
-	const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-	for (let i = 0; i < 32; i++) {
-		text += chars.charAt(Math.floor(Math.random() * chars.length));
-	}
-	return text;
+	return crypto
+		.randomBytes(24)
+		.toString("base64")
+		.replace(/[^a-zA-Z0-9]/g, "")
+		.slice(0, 32);
 }
 
 export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.Webview): string {
@@ -33,6 +33,7 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{NONCE}}", nonce)
 		.replaceAll("{{FONT_SIZE}}", String(chat.fontSize))
 		.replaceAll("{{FONT_FAMILY}}", escapeAttribute(chat.fontFamily))
+		.replaceAll("{{CHAT_WIDTH}}", String(chat.width))
 		.replaceAll("{{LOCALE}}", chat.locale)
 		.replaceAll("{{I18N_JSON}}", escapeAttribute(JSON.stringify(chat.i18n).replace(/</g, "\\u003c")))
 		.replaceAll(

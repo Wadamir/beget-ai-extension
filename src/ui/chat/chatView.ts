@@ -33,6 +33,13 @@ import {
 	normalizeChatRules,
 	parseSlashCommand,
 } from "../../utils/chatPure";
+import {
+	GitIgnoreRule,
+	isIgnoredByGitIgnore,
+	isSensitiveContextPath,
+	parseGitIgnoreRules,
+} from "../../utils/contextSecurity";
+import { EXCLUDED_WORKSPACE_GLOB, hasExcludedWorkspaceFolder } from "../../utils/workspaceFiles";
 import { ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 
 export interface ChatRequest {
@@ -46,6 +53,7 @@ const CHAT_LIMITS = {
 	attachmentScanLimit: 300,
 	maxAttachmentChars: 20_000,
 	maxTextChars: 1_000_000,
+	maxHistoryChars: 300_000,
 } as const;
 const BEGET_AI_CONFIG_SECTION = "begetAi";
 
@@ -98,6 +106,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	public static readonly viewType = "begetAi.chatView";
 	private view?: vscode.WebviewView;
 	private activeRequestController?: AbortController;
+	private activeRequestSessionId?: string;
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
 	private viewDisposables: vscode.Disposable[] = [];
@@ -175,8 +184,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					event.affectsConfiguration("begetAi.chatWidth") ||
 					event.affectsConfiguration("begetAi.models") ||
 					event.affectsConfiguration("begetAi.model") ||
-					event.affectsConfiguration("begetAi.reasoningEffort") ||
-					event.affectsConfiguration("begetAi.activeModel");
+					event.affectsConfiguration("begetAi.reasoningEffort");
 				if (affectsChatConfiguration) {
 					void this.refresh();
 				}
@@ -243,25 +251,33 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			case "clear":
 				this.attachments.clear();
 				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.clearActiveMessages(), true);
+				this.resetSessionState(
+					() => this.sessions.clearActiveMessages(),
+					true,
+					this.sessions.activeSession?.id === this.activeRequestSessionId,
+				);
 				this.postAttachmentsUpdated();
 				break;
 			case "newSession":
 				this.attachments.clear();
 				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.createNew(), true);
+				this.resetSessionState(() => this.sessions.createNew(), true, false);
 				this.postAttachmentsUpdated();
 				break;
 			case "switchSession":
 				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.setActive(message.id), true);
+				this.resetSessionState(() => this.sessions.setActive(message.id), true, false);
 				break;
 			case "deleteSession":
 				this.attachments.clear();
-				this.resetSessionState(() => {
-					this.sessions.delete(message.id);
-					this.sessions.getOrCreateActive();
-				}, true);
+				this.resetSessionState(
+					() => {
+						this.sessions.delete(message.id);
+						this.sessions.getOrCreateActive();
+					},
+					true,
+					message.id === this.activeRequestSessionId,
+				);
 				this.postAttachmentsUpdated();
 				break;
 			case "cancel":
@@ -322,6 +338,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private resetActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
+		this.activeRequestSessionId = undefined;
 	}
 
 	private disposeViewDisposables(): void {
@@ -382,109 +399,57 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				return;
 			}
 
-			const files = await vscode.workspace.findFiles(
-				"**/*",
-				"**/{node_modules,.git,out,dist,.vscode}/**",
-				CHAT_LIMITS.attachmentScanLimit + 1,
-			);
-			if (files.length > CHAT_LIMITS.attachmentScanLimit) {
-				void vscode.window.showWarningMessage(
-					vscode.l10n.t(
-						"Only the first {0} project files are shown. Some items may be omitted.",
-						CHAT_LIMITS.attachmentScanLimit,
-					),
-				);
-			}
-			const shownFiles = files.slice(0, CHAT_LIMITS.attachmentScanLimit);
+			const gitIgnoreRules = await this.loadGitIgnoreRules();
 			if (choice.attachmentKind === "file") {
-				const selected = await vscode.window.showQuickPick(
-					shownFiles
-						.map((uri) => {
-							const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
-							return {
-								label: path.posix.basename(relPath),
-								description: relPath,
-								relPath,
-								uri: uri.toString(),
-							};
-						})
-						.sort((a, b) => a.relPath.localeCompare(b.relPath)),
-					{
-						placeHolder: vscode.l10n.t("Select files"),
-						canPickMany: true,
-					},
-				);
+				const selected = await vscode.window.showOpenDialog({
+					canSelectFiles: true,
+					canSelectFolders: false,
+					canSelectMany: true,
+					defaultUri: workspaceFolder.uri,
+					openLabel: vscode.l10n.t("Attach"),
+				});
 				if (!selected) {
 					return;
 				}
-				for (const item of selected) {
-					const uri = vscode.Uri.parse(item.uri);
+				for (const uri of selected) {
 					try {
+						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+						if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
+							continue;
+						}
 						await vscode.workspace.fs.stat(uri);
 						const id = makeAttachmentId("file", uri);
 						this.attachments.set(id, {
 							kind: "file",
-							relPath: item.relPath,
-							label: item.description,
-							uri: item.uri,
+							relPath,
+							label: relPath,
+							uri: uri.toString(),
 						});
 					} catch {
 						continue;
 					}
 				}
 			} else {
-				const directories = new Map<string, vscode.Uri>();
-				for (const uri of shownFiles) {
-					const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
-					const directory = path.posix.dirname(relPath);
-					if (
-						directory !== "." &&
-						!directory
-							.split("/")
-							.some((segment) => ["node_modules", ".git", "out", "dist", ".vscode"].includes(segment))
-					) {
-						const relParts = relPath.split("/");
-						const matchingRoot = (vscode.workspace.workspaceFolders || []).find(
-							(root) => relParts[0] === root.name,
-						);
-						if (matchingRoot) {
-							const directoryParts = directory === relParts[0] ? [] : directory.split("/").slice(1);
-							directories.set(directory, vscode.Uri.joinPath(matchingRoot.uri, ...directoryParts));
-						} else {
-							directories.set(
-								directory,
-								vscode.Uri.joinPath(workspaceFolder.uri, ...directory.split("/")),
-							);
-						}
-					}
-				}
-				const selected = await vscode.window.showQuickPick(
-					Array.from(directories.entries())
-						.sort(([a], [b]) => a.localeCompare(b))
-						.map(([relPath, uri]) => ({
-							label: relPath,
-							description: vscode.l10n.t("$(folder)"),
-							relPath,
-							uri: uri.toString(),
-						})),
-					{
-						placeHolder: vscode.l10n.t("Select folders"),
-						canPickMany: true,
-					},
-				);
+				const selected = await vscode.window.showOpenDialog({
+					canSelectFiles: false,
+					canSelectFolders: true,
+					canSelectMany: true,
+					defaultUri: workspaceFolder.uri,
+					openLabel: vscode.l10n.t("Attach"),
+				});
 				if (!selected) {
 					return;
 				}
-				for (const item of selected) {
-					const uri = vscode.Uri.parse(item.uri);
+				for (const uri of selected) {
 					try {
+						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
 						await vscode.workspace.fs.stat(uri);
 						const id = makeAttachmentId("folder", uri);
 						this.attachments.set(id, {
 							kind: "folder",
-							relPath: item.relPath,
-							label: item.relPath,
-							uri: item.uri,
+							relPath,
+							label: relPath,
+							uri: uri.toString(),
 						});
 					} catch {
 						continue;
@@ -497,14 +462,45 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 	}
 
+	private async loadGitIgnoreRules(): Promise<GitIgnoreRule[]> {
+		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+		if (!workspaceFolder) {
+			return [];
+		}
+		const gitIgnoreFiles = await vscode.workspace.findFiles(
+			"**/.gitignore",
+			EXCLUDED_WORKSPACE_GLOB,
+			300,
+		);
+		const rules: GitIgnoreRule[] = [];
+		for (const uri of gitIgnoreFiles) {
+			try {
+				const bytes = await vscode.workspace.fs.readFile(uri);
+				const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+				const baseDir = path.posix.dirname(relPath) === "." ? "" : path.posix.dirname(relPath);
+				rules.push(...parseGitIgnoreRules(Buffer.from(bytes).toString("utf8"), baseDir));
+			} catch {
+				continue;
+			}
+		}
+		return rules;
+	}
+
 	private cancelActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
+		this.activeRequestSessionId = undefined;
 		this.post({ type: "loading", loading: false });
 	}
 
-	private resetSessionState(operation: () => unknown, resetSearch = false): void {
-		this.resetActiveRequest();
+	private resetSessionState(
+		operation: () => unknown,
+		resetSearch = false,
+		cancelActiveRequest = false,
+	): void {
+		if (cancelActiveRequest) {
+			this.resetActiveRequest();
+		}
 		this.lastTarget = undefined;
 		this.lastTextTarget = undefined;
 		if (resetSearch) {
@@ -610,6 +606,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		if (!displayQuestion) {
 			return;
 		}
+		if (!vscode.workspace.isTrusted) {
+			const text = vscode.l10n.t("Beget AI requires a trusted workspace.");
+			this.post({ type: "error", text });
+			this.output.logError(text);
+			return;
+		}
 		this.syncLastTextTargetFromActiveEditor();
 		const requestController = new AbortController();
 		this.activeRequestController = requestController;
@@ -619,6 +621,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			return;
 		}
 		const requestSessionId = session.id;
+		this.activeRequestSessionId = requestSessionId;
 		let promptQuestion = displayQuestion;
 		const slashCommand = parseSlashCommand(displayQuestion);
 		if (slashCommand && ["explain", "fix", "tests", "review"].includes(slashCommand.command)) {
@@ -806,6 +809,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 			this.postSessionSummaries();
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
+			if (!isActiveRequestSession) {
+				this.output.logError(`Chat request failed in inactive session ${requestSessionId}: ${text}`);
+			}
 			if (isActiveRequestSession) {
 				this.postHydratedState();
 				this.post({ type: "error", text });
@@ -814,6 +820,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		} finally {
 			if (this.activeRequestController === requestController) {
 				this.activeRequestController = undefined;
+				this.activeRequestSessionId = undefined;
 			}
 		}
 	}
@@ -825,11 +832,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const target = this.syncLastTextTargetFromActiveEditor();
 		let codeContext = "";
 
-		if (target) {
+		if (target && !target.selection.isEmpty) {
 			this.lastTarget = target;
-			let code = target.selection.isEmpty
-				? target.document.getText()
-				: target.document.getText(target.selection);
+			let code = target.document.getText(target.selection);
 			const maxCodeContextChars = 12_000;
 			if (Array.from(code).length > maxCodeContextChars) {
 				code = `${Array.from(code).slice(0, maxCodeContextChars).join("")}\n…${vscode.l10n.t(" [code truncated]")}`;
@@ -846,6 +851,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const maxAttachmentChars = CHAT_LIMITS.maxAttachmentChars;
 			let attachmentChars = 0;
 			let truncated = false;
+			const gitIgnoreRules = await this.loadGitIgnoreRules();
 			const binaryExtensions = new Set([
 				".png",
 				".jpg",
@@ -879,8 +885,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				const uris: vscode.Uri[] = [];
 				if (attachment.kind === "file") {
 					try {
-						await vscode.workspace.fs.stat(vscode.Uri.parse(attachment.uri));
-						uris.push(vscode.Uri.parse(attachment.uri));
+						const uri = vscode.Uri.parse(attachment.uri);
+						const stat = await vscode.workspace.fs.stat(uri);
+						if (stat.size <= CHAT_LIMITS.maxTextChars) {
+							uris.push(uri);
+						}
 					} catch {
 						continue;
 					}
@@ -888,17 +897,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					const folderUri = vscode.Uri.parse(attachment.uri);
 					const found = await vscode.workspace.findFiles(
 						new vscode.RelativePattern(folderUri, "**/*"),
-						"{node_modules,.git,out,dist,.vscode}/**",
+						EXCLUDED_WORKSPACE_GLOB,
 						CHAT_LIMITS.attachmentScanLimit + 1,
 					);
 					for (const uri of found) {
 						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
-						if (
-							relPath.startsWith(`${attachment.relPath}/`) &&
-							!relPath
-								.split("/")
-								.some((segment) => ["node_modules", ".git", "out", "dist", ".vscode"].includes(segment))
-						) {
+						if (relPath.startsWith(`${attachment.relPath}/`) && !hasExcludedWorkspaceFolder(relPath)) {
 							uris.push(uri);
 						}
 					}
@@ -910,11 +914,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						continue;
 					}
 					processedFiles.add(relPath);
+					if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
+						continue;
+					}
 					const extension = path.posix.extname(relPath).toLowerCase();
 					if (binaryExtensions.has(extension)) {
 						continue;
 					}
 					try {
+						const stat = await vscode.workspace.fs.stat(uri);
+						if (stat.size > CHAT_LIMITS.maxTextChars) {
+							truncated = true;
+							continue;
+						}
 						const bytes = await vscode.workspace.fs.readFile(uri);
 						let content = Buffer.from(bytes).toString("utf8");
 						if (!content.trim()) {
@@ -950,10 +962,47 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		fallbackSession: ChatSession,
 	): ApiChatMessage[] {
 		const session = this.sessions.sessions.find((item) => item.id === sessionId) ?? fallbackSession;
-		const messages: ApiChatMessage[] = session.messages.map((message) => ({
-			role: message.role,
-			content: message.content,
-		}));
+		const filtered = session.messages.filter((message) => {
+			if (message.metadata?.cancelled) {
+				return false;
+			}
+			const normalized = message.content.trim();
+			if (!normalized) {
+				return false;
+			}
+			if (normalized.startsWith("/remember ") || normalized.startsWith("/rules ")) {
+				return false;
+			}
+			return !["Context closed.", "Context closed. Starting a new conversation."].includes(normalized);
+		});
+
+		const messages: ApiChatMessage[] = [];
+		let historyChars = 0;
+		const historyBudget = vscode.workspace
+			.getConfiguration(BEGET_AI_CONFIG_SECTION)
+			.get<number>("maxChatHistoryChars", CHAT_LIMITS.maxHistoryChars);
+		const safeHistoryBudget = Number.isInteger(historyBudget)
+			? Math.max(1000, Math.min(historyBudget, CHAT_LIMITS.maxHistoryChars))
+			: CHAT_LIMITS.maxHistoryChars;
+		for (let index = filtered.length - 1; index >= 0; index -= 1) {
+			const message = filtered[index];
+			const content = message.content;
+			if (historyChars + Array.from(content).length > safeHistoryBudget) {
+				break;
+			}
+			historyChars += Array.from(content).length;
+			messages.unshift({ role: message.role, content });
+		}
+
+		for (let index = messages.length - 1; index > 0; index -= 1) {
+			if (messages[index].role === "user" && messages[index - 1].role === "user") {
+				messages[index - 1] = {
+					role: "user",
+					content: `${messages[index - 1].content}\n\n${messages[index].content}`,
+				};
+				messages.splice(index, 1);
+			}
+		}
 		const lastIndex = messages.length - 1;
 		if (lastIndex >= 0) {
 			messages[lastIndex] = {
@@ -1176,7 +1225,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
 		const sel = target.selection;
 		if (sel.isEmpty) {
-			this.post({ type: "contextUpdate", label: fileName, fileName });
+			this.post({ type: "contextUpdate", label: "", fileName: "" });
 			return;
 		}
 		const from = sel.start.line + 1;
@@ -1199,6 +1248,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.lastTextTarget = {
 				document: editor.document,
 				selection: editor.selection,
+				documentVersion: editor.document.version,
 			};
 		}
 		return this.getLastTextTarget();

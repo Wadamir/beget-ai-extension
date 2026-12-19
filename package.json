@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.3.22",
+	"version": "0.3.23",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -17,6 +17,12 @@
 		"Other"
 	],
 	"main": "./out/extension.js",
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": false,
+			"description": "Beget AI sends workspace context and API credentials to an external service."
+		}
+	},
 	"contributes": {
 		"viewsContainers": {
 			"activitybar": [
@@ -50,15 +56,18 @@
 				"begetAi.apiUrl": {
 					"type": "string",
 					"default": "https://api-llm.beget.com/v1",
+					"scope": "application",
 					"description": "OpenAI-compatible Beget AI API base URL"
 				},
 				"begetAi.model": {
 					"type": "string",
 					"default": "deepseek-v4.1-flash-1017",
+					"scope": "application",
 					"description": "Beget AI model identifier"
 				},
 				"begetAi.models": {
 					"type": "array",
+					"scope": "application",
 					"default": [
 						{
 							"name": "DeepSeek V4.1 Flash 1017",
@@ -141,9 +150,16 @@
 					"default": 420,
 					"description": "Maximum content width of the Beget AI chat Webview in pixels"
 				},
+				"begetAi.debugNetwork": {
+					"type": "boolean",
+					"scope": "application",
+					"default": false,
+					"description": "Log raw Beget AI network chunks for debugging"
+				},
 				"begetAi.systemPrompt": {
 					"type": "string",
 					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.",
+					"scope": "application",
 					"description": "Base system instruction used for Beget AI chat requests"
 				},
 				"begetAi.maxChatSessions": {

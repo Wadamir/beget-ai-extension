@@ -126,9 +126,8 @@ export class SessionStore implements vscode.Disposable {
 			return this.copySession(session);
 		}
 		const titlePoints = Array.from(normalizedTitle);
-		session.title = titlePoints.length <= 120
-			? normalizedTitle
-			: `${titlePoints.slice(0, 119).join("")}…`;
+		session.title =
+			titlePoints.length <= 120 ? normalizedTitle : `${titlePoints.slice(0, 119).join("")}…`;
 		session.titleIsDefault = false;
 		session.updatedAt = Date.now();
 		this.scheduleSave();
@@ -412,7 +411,10 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	private get maxMessagesPerSession(): number {
-		return this.readPositiveSetting("begetAi.maxMessagesPerSession", DEFAULT_MAX_MESSAGES_PER_SESSION);
+		return this.readPositiveSetting(
+			"begetAi.maxMessagesPerSession",
+			DEFAULT_MAX_MESSAGES_PER_SESSION,
+		);
 	}
 
 	private get maxMessageChars(): number {

@@ -50,6 +50,11 @@
 	const fontFamily = normalizeFontFamily(body.dataset.fontFamily);
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
+	const chatWidth = Number.parseInt(body.dataset.chatWidth || "420", 10);
+	body.style.setProperty(
+		"--beget-chat-width",
+		`${Number.isFinite(chatWidth) ? Math.min(1200, Math.max(280, chatWidth)) : 420}px`,
+	);
 
 	function parseJsonDataset(value, fallback) {
 		try {
@@ -643,6 +648,85 @@
 		return button;
 	}
 
+	function appendInlineMarkdown(parent, text) {
+		const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))/g;
+		let cursor = 0;
+		let match;
+		while ((match = pattern.exec(text)) !== null) {
+			if (match.index > cursor) {
+				parent.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+			}
+			const token = match[0];
+			if (token.startsWith("**")) {
+				const strong = document.createElement("strong");
+				strong.textContent = token.slice(2, -2);
+				parent.appendChild(strong);
+			} else if (token.startsWith("`")) {
+				const code = document.createElement("code");
+				code.textContent = token.slice(1, -1);
+				parent.appendChild(code);
+			} else {
+				const link = document.createElement("a");
+				link.textContent = match[2];
+				link.href = match[3];
+				link.target = "_blank";
+				link.rel = "noopener noreferrer";
+				parent.appendChild(link);
+			}
+			cursor = pattern.lastIndex;
+		}
+		if (cursor < text.length) {
+			parent.appendChild(document.createTextNode(text.slice(cursor)));
+		}
+	}
+
+	function renderMarkdownProse(container, text) {
+		const lines = text.trim().split(/\r?\n/);
+		let list = null;
+		for (const rawLine of lines) {
+			const line = rawLine.trim();
+			if (!line) {
+				list = null;
+				continue;
+			}
+			const heading = line.match(/^#{1,3}\s+(.*)$/);
+			if (heading) {
+				const level = Math.min(3, rawLine.match(/^#+/)?.[0].length || 1);
+				const element = document.createElement(`h${level}`);
+				appendInlineMarkdown(element, heading[1]);
+				container.appendChild(element);
+				list = null;
+				continue;
+			}
+			const unordered = line.match(/^[-*]\s+(.*)$/);
+			if (unordered) {
+				if (!list || list.tagName !== "UL") {
+					list = document.createElement("ul");
+					container.appendChild(list);
+				}
+				const item = document.createElement("li");
+				appendInlineMarkdown(item, unordered[1]);
+				list.appendChild(item);
+				continue;
+			}
+			const ordered = line.match(/^(\d+)[.)]\s+(.*)$/);
+			if (ordered) {
+				if (!list || list.tagName !== "OL") {
+					list = document.createElement("ol");
+					container.appendChild(list);
+				}
+				const item = document.createElement("li");
+				appendInlineMarkdown(item, ordered[2]);
+				list.appendChild(item);
+				continue;
+			}
+			list = null;
+			const paragraph = document.createElement("div");
+			appendInlineMarkdown(paragraph, line);
+			container.appendChild(paragraph);
+		}
+	}
+
 	function addMessage(role, text, error, metadata) {
 		const block = document.createElement("div");
 		block.className = "message-row " + (error ? "error" : role);
@@ -669,9 +753,7 @@
 		while ((match = codePattern.exec(text)) !== null) {
 			const prose = text.slice(lastIndex, match.index);
 			if (prose.trim()) {
-				const p = document.createElement("div");
-				p.textContent = prose.trim();
-				bubble.appendChild(p);
+				renderMarkdownProse(bubble, prose);
 			}
 
 			const cleanCode = match[2].replace(/\r?\n$/, "");
@@ -705,9 +787,7 @@
 
 		const remainingText = text.slice(lastIndex);
 		if (remainingText.trim()) {
-			const p = document.createElement("div");
-			p.textContent = remainingText.trim();
-			bubble.appendChild(p);
+			renderMarkdownProse(bubble, remainingText);
 		}
 
 		const footer = document.createElement("div");
@@ -923,14 +1003,6 @@
 				renderModels(models, message.activeModel);
 			}
 			renderSessions(message.sessions || [], message.activeSessionId || "");
-			messages.replaceChildren();
-			for (const historyMessage of message.messages || []) {
-				if (historyMessage.role === "user" || historyMessage.role === "assistant") {
-					addMessage(historyMessage.role, historyMessage.content, false, historyMessage.metadata);
-				}
-			}
-		}
-		if (message.type === "history") {
 			messages.replaceChildren();
 			for (const historyMessage of message.messages || []) {
 				if (historyMessage.role === "user" || historyMessage.role === "assistant") {

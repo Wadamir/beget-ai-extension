@@ -18,6 +18,14 @@ body {
     background: var(--vscode-sideBar-background);
 }
 
+body > header,
+body > #messages,
+body > #loading,
+body > .composer {
+    width: min(100%, var(--beget-chat-width, 420px));
+    margin-inline: auto;
+}
+
 header {
     height: 38px;
     display: flex;

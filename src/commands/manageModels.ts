@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { loadEnvironment } from "../config/env";
 import {
 	getMaxTokens,
 	getModel,
@@ -7,9 +6,9 @@ import {
 	ModelDefinition,
 	saveModels,
 	setActiveModel,
-	setApiKey,
 	setMaxTokens,
 } from "../config/settings";
+import { ensureConfig } from "../config/ensureConfig";
 import { BegetAiService } from "../services/begetAi";
 import { OutputChannel } from "../ui/output";
 
@@ -52,19 +51,9 @@ export async function runManageModels(
 
 	if (action.id === "sync") {
 		output.logInfo("Loading Beget AI models...");
-		let config = await loadEnvironment(context);
+		const config = await ensureConfig(context);
 		if (!config) {
 			output.logError("API key is not configured.");
-			const choice = await vscode.window.showWarningMessage(
-				vscode.l10n.t("Set a Beget AI API key first."),
-				vscode.l10n.t("Set API key"),
-			);
-			if (choice !== "Set API key" || !(await setApiKey(context))) {
-				return;
-			}
-			config = await loadEnvironment(context);
-		}
-		if (!config) {
 			return;
 		}
 
@@ -76,13 +65,10 @@ export async function runManageModels(
 					location: vscode.ProgressLocation.Notification,
 					title: vscode.l10n.t("Loading models from Beget AI..."),
 				},
-				() => service.fetchAvailableModels((line) =>
-					output.logInfo(line),
-				),
+				() => service.fetchAvailableModels((line) => output.logInfo(line)),
 			);
 		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : vscode.l10n.t("Failed to load models.");
+			const message = error instanceof Error ? error.message : vscode.l10n.t("Failed to load models.");
 			output.logError(`Model loading failed: ${message}`);
 			void vscode.window.showErrorMessage(`Beget AI: ${message}`);
 			return;
@@ -121,7 +107,9 @@ export async function runManageModels(
 			return;
 		}
 		if (!selected.length) {
-			void vscode.window.showWarningMessage(vscode.l10n.t("At least one model must remain in the list."));
+			void vscode.window.showWarningMessage(
+				vscode.l10n.t("At least one model must remain in the list."),
+			);
 			return;
 		}
 

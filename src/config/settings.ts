@@ -12,19 +12,15 @@ export const REASONING_EFFORTS = ["auto", "low", "medium", "high"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 export const API_KEY_SECRET = "begetAi.apiKey";
-export const ACTIVE_MODEL_STATE_KEY = "begetAi.activeModel";
-export const REASONING_EFFORT_STATE_KEY = "begetAi.reasoningEffort";
 
 export const BASE_SYSTEM_PROMPT =
 	"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
 
 export function getBaseSystemPrompt(): string {
-	return (
-		vscode.workspace
-			.getConfiguration("begetAi")
-			.get<string>("systemPrompt", BASE_SYSTEM_PROMPT)
-			.trim() || BASE_SYSTEM_PROMPT
-	);
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<string>("systemPrompt");
+	const applicationValue = inspected?.globalValue?.trim();
+	return applicationValue || BASE_SYSTEM_PROMPT;
 }
 
 export function getSystemPrompt(baseInstruction: string): string {
@@ -37,19 +33,12 @@ export function getSystemPrompt(baseInstruction: string): string {
 }
 
 export function getApiUrl(): string {
-	return (
-		vscode.workspace.getConfiguration("begetAi").get<string>("apiUrl")?.trim() ||
-		"https://api-llm.beget.com/v1"
-	);
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<string>("apiUrl");
+	return inspected?.globalValue?.trim() || "https://api-llm.beget.com/v1";
 }
 
 export function getModel(context?: vscode.ExtensionContext): string {
-	if (context) {
-		const stored = context.globalState.get<string>(ACTIVE_MODEL_STATE_KEY)?.trim();
-		if (stored) {
-			return stored;
-		}
-	}
 	return (
 		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
 		"deepseek-v4.1-flash-1017"
@@ -61,9 +50,9 @@ export function getMaxTokens(): number {
 }
 
 export function getReasoningEffort(context?: vscode.ExtensionContext): ReasoningEffort {
-	const stored = context?.globalState.get<string>(REASONING_EFFORT_STATE_KEY);
-	const configured =
-		stored ?? vscode.workspace.getConfiguration("begetAi").get<string>("reasoningEffort", "auto");
+	const configured = vscode.workspace
+		.getConfiguration("begetAi")
+		.get<string>("reasoningEffort", "auto");
 	return (REASONING_EFFORTS as readonly string[]).includes(configured)
 		? (configured as ReasoningEffort)
 		: "auto";
@@ -73,26 +62,11 @@ export async function setReasoningEffort(
 	effort: ReasoningEffort,
 	context?: vscode.ExtensionContext,
 ): Promise<void> {
-	if (context) {
-		await context.globalState.update(REASONING_EFFORT_STATE_KEY, effort);
-	}
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<string>("reasoningEffort");
-	const target =
-		inspected?.workspaceValue !== undefined
-			? vscode.ConfigurationTarget.Workspace
-			: vscode.ConfigurationTarget.Global;
-	await configuration.update("reasoningEffort", effort, target);
+	await updateGlobalSetting("reasoningEffort", effort);
 }
 
 export async function setMaxTokens(maxTokens: number): Promise<void> {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<number>("maxTokens");
-	const target =
-		inspected?.workspaceValue !== undefined
-			? vscode.ConfigurationTarget.Workspace
-			: vscode.ConfigurationTarget.Global;
-	await configuration.update("maxTokens", maxTokens, target);
+	await updateGlobalSetting("maxTokens", maxTokens);
 }
 
 export function getTimeoutSeconds(): number {
@@ -100,21 +74,15 @@ export function getTimeoutSeconds(): number {
 }
 
 export function getModels(): ModelDefinition[] {
-	return vscode.workspace
-		.getConfiguration("begetAi")
-		.get<ModelDefinition[]>("models", [
-			{ name: "DeepSeek V4.1 Flash 1017", code: "deepseek-v4.1-flash-1017" },
-		]);
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<ModelDefinition[]>("models");
+	return (
+		inspected?.globalValue ?? [{ name: "DeepSeek V4.1 Flash 1017", code: "deepseek-v4.1-flash-1017" }]
+	);
 }
 
 export async function saveModels(models: ModelDefinition[]): Promise<void> {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<ModelDefinition[]>("models");
-	const target =
-		inspected?.workspaceValue !== undefined
-			? vscode.ConfigurationTarget.Workspace
-			: vscode.ConfigurationTarget.Global;
-	await configuration.update("models", models, target);
+	await updateGlobalSetting("models", models);
 }
 
 export async function getApiKey(context: vscode.ExtensionContext): Promise<string | undefined> {
@@ -144,14 +112,11 @@ export async function setActiveModel(
 	modelCode: string,
 	context?: vscode.ExtensionContext,
 ): Promise<void> {
-	if (context) {
-		await context.globalState.update(ACTIVE_MODEL_STATE_KEY, modelCode);
-	}
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<string>("model");
-	const target =
-		inspected?.workspaceValue !== undefined
-			? vscode.ConfigurationTarget.Workspace
-			: vscode.ConfigurationTarget.Global;
-	await configuration.update("model", modelCode, target);
+	await updateGlobalSetting("model", modelCode);
+}
+
+async function updateGlobalSetting<T>(key: string, value: T): Promise<void> {
+	await vscode.workspace
+		.getConfiguration("begetAi")
+		.update(key, value, vscode.ConfigurationTarget.Global);
 }

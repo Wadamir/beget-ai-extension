@@ -9,6 +9,29 @@ import {
 	parseSlashCommand,
 	splitThinkTags,
 } from "../utils/chatPure";
+import {
+	isIgnoredByGitIgnore,
+	isSensitiveContextPath,
+	parseGitIgnoreRules,
+} from "../utils/contextSecurity";
+
+test("context security rejects secret filenames", () => {
+	assert.equal(isSensitiveContextPath(".env"), true);
+	assert.equal(isSensitiveContextPath("config/.env.production"), true);
+	assert.equal(isSensitiveContextPath("keys/id_rsa"), true);
+	assert.equal(isSensitiveContextPath("certs/server.pem"), true);
+	assert.equal(isSensitiveContextPath("src/index.ts"), false);
+});
+
+test("gitignore rules support negation and nested directories", () => {
+	const rules = parseGitIgnoreRules("dist/\n*.log\n!important.log", "");
+	assert.equal(isIgnoredByGitIgnore("dist/app.js", rules), true);
+	assert.equal(isIgnoredByGitIgnore("logs/debug.log", rules), true);
+	assert.equal(
+		isIgnoredByGitIgnore("important.log", parseGitIgnoreRules("*.log\n!important.log", "")),
+		false,
+	);
+});
 import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
 
 test("parseChatWebviewMessage validates input lengths", () => {

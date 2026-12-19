@@ -34,11 +34,13 @@ export function registerAskCode(
 		await vscode.window.withProgress(
 			{
 				location: vscode.ProgressLocation.Notification,
-				title: "Beget AI is answering...",
-				cancellable: false,
+				title: vscode.l10n.t("Beget AI is answering..."),
+				cancellable: true,
 			},
-			async () => {
+			async (_progress, cancellationToken) => {
 				const startedAt = Date.now();
+				const controller = new AbortController();
+				const subscription = cancellationToken.onCancellationRequested(() => controller.abort());
 				try {
 					const service = await createBegetService(context, output);
 					if (!service) {
@@ -46,18 +48,21 @@ export function registerAskCode(
 					}
 					const language = editor.document.languageId;
 					output.logInfo(`Sending ${code.length} characters to Beget AI (${language})`);
-					const answer = await service.ask([
-						{
-							role: "system",
-							content: getSystemPrompt(
-								"You are a senior software engineer. Explain code clearly and provide precise fixes or improvements.",
-							),
-						},
-						{
-							role: "user",
-							content: `Language: ${language}\n\nCode:\n\`\`\`${language}\n${code}\n\`\`\`\n\nQuestion: ${question.trim() || "Explain this code."}`,
-						},
-					]);
+					const answer = await service.ask(
+						[
+							{
+								role: "system",
+								content: getSystemPrompt(
+									"You are a senior software engineer. Explain code clearly and provide precise fixes or improvements.",
+								),
+							},
+							{
+								role: "user",
+								content: `Language: ${language}\n\nCode:\n\`\`\`${language}\n${code}\n\`\`\`\n\nQuestion: ${question.trim() || "Explain this code."}`,
+							},
+						],
+						controller.signal,
+					);
 					const usage = service.getLastUsage();
 					output.logInfo(
 						`Response received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
@@ -65,10 +70,10 @@ export function registerAskCode(
 					output.show(answer);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
-					output.logError(
-						`Request failed after ${Date.now() - startedAt} ms: ${message}`,
-					);
+					output.logError(`Request failed after ${Date.now() - startedAt} ms: ${message}`);
 					void vscode.window.showErrorMessage(message);
+				} finally {
+					subscription.dispose();
 				}
 			},
 		);

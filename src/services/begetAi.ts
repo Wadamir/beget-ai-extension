@@ -12,23 +12,26 @@ export interface StreamSnapshot {
 	reasoning: string;
 }
 
+export interface TokenUsage {
+	promptTokens: number;
+	completionTokens: number;
+	totalTokens: number;
+	cachedTokens: number;
+}
+
 export class BegetAiService {
 	private readonly client: OpenAI;
 	private readonly onRawChunk?: (chunk: unknown) => void;
-	private lastUsage?: {
-		promptTokens: number;
-		completionTokens: number;
-		totalTokens: number;
-		cachedTokens: number;
-	};
+	private lastUsage?: TokenUsage;
 
 	constructor(
 		private readonly config: EnvironmentConfig,
 		onRawChunk?: (chunk: unknown) => void,
 	) {
+		const baseUrl = this.normalizeApiUrl(config.apiUrl);
 		this.client = new OpenAI({
 			apiKey: config.apiKey,
-			baseURL: config.apiUrl.replace(/\/$/, ""),
+			baseURL: baseUrl,
 			timeout: config.timeoutSeconds * 1000,
 		});
 		this.onRawChunk = onRawChunk;
@@ -40,12 +43,9 @@ export class BegetAiService {
 	}
 
 	async fetchAvailableModels(onLog?: (line: string) => void): Promise<string[]> {
-		const modelsUrl = `${this.config.apiUrl.replace(/\/$/, "")}/models`;
+		const modelsUrl = `${this.normalizeApiUrl(this.config.apiUrl)}/models`;
 		const controller = new AbortController();
-		const timeout = setTimeout(
-			() => controller.abort(),
-			this.config.timeoutSeconds * 1000,
-		);
+		const timeout = setTimeout(() => controller.abort(), this.config.timeoutSeconds * 1000);
 
 		const log = (line: string): void => {
 			console.log(`[Beget AI] ${line}`);
@@ -67,14 +67,14 @@ export class BegetAiService {
 			const responseText = await response.text();
 			log(`Response body length: ${responseText.length}`);
 			log(
-				`Response preview: ${responseText.length > 2000
-					? `${responseText.slice(0, 2000)}...`
-					: responseText || "<empty>"}`,
+				`Response preview: ${
+					responseText.length > 2000 ? `${responseText.slice(0, 2000)}...` : responseText || "<empty>"
+				}`,
 			);
 
 			let payload: unknown;
 			try {
-				payload = responseText ? JSON.parse(responseText) as unknown : {};
+				payload = responseText ? (JSON.parse(responseText) as unknown) : {};
 			} catch {
 				payload = responseText;
 			}
@@ -92,9 +92,7 @@ export class BegetAiService {
 				.filter((id) => id.trim().length > 0)
 				.filter((id) => !id.toLowerCase().includes("embedding"));
 
-			const uniqueIds = [...new Set(ids.map((id) => id.trim()))].sort((a, b) =>
-				a.localeCompare(b),
-			);
+			const uniqueIds = [...new Set(ids.map((id) => id.trim()))].sort((a, b) => a.localeCompare(b));
 			log(`Available chat models: ${uniqueIds.length}`);
 			for (const id of uniqueIds) {
 				log(`Model: ${id}`);
@@ -120,26 +118,28 @@ export class BegetAiService {
 		signal?: AbortSignal,
 		onChunk?: (chunk: string, snapshot: StreamSnapshot) => void,
 	): Promise<string> {
+		this.lastUsage = undefined;
 		console.log("[Beget AI] Preparing chat completion request");
-		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
+		console.log(`[Beget AI] Endpoint: ${this.normalizeApiUrl(this.config.apiUrl)}`);
 		console.log(`[Beget AI] Model: ${this.config.model}`);
 		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
 			console.log("[Beget AI] Sending request");
-			const stream = await this.client.chat.completions.create({
-				model: this.config.model,
-				messages: messages.map((message) => ({
-					role: message.role,
-					content: message.content,
-				})),
-				max_tokens: this.config.maxTokens,
-				reasoning_effort:
-					this.config.reasoningEffort === "auto"
-						? undefined
-						: this.config.reasoningEffort,
-				stream: true,
-				stream_options: { include_usage: true },
-			}, { signal });
+			const stream = await this.client.chat.completions.create(
+				{
+					model: this.config.model,
+					messages: messages.map((message) => ({
+						role: message.role,
+						content: message.content,
+					})),
+					max_tokens: this.config.maxTokens,
+					reasoning_effort:
+						this.config.reasoningEffort === "auto" ? undefined : this.config.reasoningEffort,
+					stream: true,
+					stream_options: { include_usage: true },
+				},
+				{ signal },
+			);
 			let answer = "";
 			let rawContent = "";
 			let rawReasoning = "";
@@ -219,9 +219,7 @@ export class BegetAiService {
 					throw new Error(`Beget AI refused the request: ${refusal}`);
 				}
 				if (finishReason === "length") {
-					throw new Error(
-						"Beget AI returned an empty response because the token limit was reached.",
-					);
+					throw new Error("Beget AI returned an empty response because the token limit was reached.");
 				}
 				throw new Error(`Beget AI returned an empty response (finish_reason: ${finishReason}).`);
 			}
@@ -249,31 +247,26 @@ export class BegetAiService {
 		}
 	}
 
-	getLastUsage():
-		{
-			promptTokens: number;
-			completionTokens: number;
-			totalTokens: number;
-			cachedTokens: number;
-		} | undefined {
+	getLastUsage(): TokenUsage | undefined {
 		return this.lastUsage;
+	}
+
+	private normalizeApiUrl(apiUrl: string): string {
+		return apiUrl.replace(/\/+$/, "");
 	}
 
 	private extractModelsPayload(payload: unknown): Array<{ id?: unknown }> {
 		if (Array.isArray(payload)) {
 			return payload.filter(
-				(item): item is { id?: unknown } =>
-					typeof item === "object" && item !== null,
+				(item): item is { id?: unknown } => typeof item === "object" && item !== null,
 			);
 		}
 		if (
 			typeof payload === "object" &&
 			payload !== null &&
-			(
-				("data" in payload && Array.isArray(payload.data)) ||
+			(("data" in payload && Array.isArray(payload.data)) ||
 				("models" in payload && Array.isArray(payload.models)) ||
-				("items" in payload && Array.isArray(payload.items))
-			)
+				("items" in payload && Array.isArray(payload.items)))
 		) {
 			const items =
 				"data" in payload && Array.isArray(payload.data)
@@ -284,8 +277,7 @@ export class BegetAiService {
 							? payload.items
 							: [];
 			return items.filter(
-				(item): item is { id?: unknown } =>
-					typeof item === "object" && item !== null,
+				(item): item is { id?: unknown } => typeof item === "object" && item !== null,
 			);
 		}
 		return [];
@@ -303,13 +295,6 @@ export class BegetAiService {
 			}
 		}
 		return "Failed to load models.";
-	}
-
-	static estimateTokens(text: string): number {
-		if (!text) {
-			return 0;
-		}
-		return Math.max(1, Math.ceil(text.length / 4));
 	}
 
 	private extractText(value: unknown): string | undefined {
