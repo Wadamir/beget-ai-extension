@@ -23,7 +23,6 @@
     modelSelect.title = i18n.model || "";
     sendBtn.title = i18n.send || "";
     sendBtn.setAttribute("aria-label", i18n.send || "");
-    loading.textContent = i18n.loading || "";
     function renderModels(list, currentCode) {
         modelSelect.replaceChildren();
         for (const model of list) {
