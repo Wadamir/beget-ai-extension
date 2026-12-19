@@ -20,7 +20,7 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chat.js"),
 	);
 	const nonce = createNonce();
-	const chat = getChatConfiguration();
+	const chat = getChatConfiguration(context);
 	const escapeAttribute = (value: string): string =>
 		value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 	let html = fs.readFileSync(templatePath.fsPath, "utf8");

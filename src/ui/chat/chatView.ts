@@ -24,7 +24,7 @@ export interface ChatRequest {
 	question: string;
 }
 
-export function getChatConfiguration(): {
+export function getChatConfiguration(context: vscode.ExtensionContext): {
 	fontSize: number;
 	fontFamily: string;
 	width: number;
@@ -42,7 +42,7 @@ export function getChatConfiguration(): {
 			: "var(--vscode-font-family)",
 		width: settings.get<number>("chatWidth", 420),
 		models: getModels(),
-		activeModel: getModel(),
+		activeModel: getModel(context),
 		locale: getWebviewLocale(),
 		i18n: getWebviewTranslations(),
 	};
@@ -58,7 +58,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private view?: vscode.WebviewView;
 	private activeRequestController?: AbortController;
 	private requestWasCancelled = false;
-	private activeModelCode = getModel();
+	private activeModelCode: string;
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
 	private readonly chatRulesKey = "begetAi.chatRules";
@@ -68,7 +68,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		private readonly diffPreview: DiffPreviewProvider,
 		private readonly output: OutputChannel,
 		private readonly sessions: SessionStore,
-	) {}
+	) {
+		this.activeModelCode = getModel(context);
+	}
 
 	resolveWebviewView(
 		view: vscode.WebviewView,
@@ -99,7 +101,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	async refresh(): Promise<void> {
-		this.activeModelCode = getModel();
+		this.activeModelCode = getModel(this.context);
 		if (this.view) {
 			this.view.webview.html = buildChatHtml(this.context, this.view.webview);
 		}
@@ -159,7 +161,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		} else if (message.type === "setApiKey") {
 			await setApiKey(this.context);
 		} else if (message.type === "switchModel" && message.code) {
-			await setActiveModel(message.code);
+			await setActiveModel(message.code, this.context);
 			this.activeModelCode = message.code;
 			this.post({ type: "modelSelected", code: message.code });
 		} else if (message.type === "manageModels") {
@@ -175,6 +177,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (!question) {
 			return;
 		}
+		this.activeModelCode = getModel(this.context);
 		let requestSessionId: string | undefined;
 		const slashMatch = /^\/(explain|fix|tests)(?:\s+([\s\S]*))?$/i.exec(question);
 		if (slashMatch) {
@@ -464,8 +467,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private postHydratedState(): void {
 		const session = this.sessions.getOrCreateActive();
+		this.activeModelCode = getModel(this.context);
 		this.post({
 			type: "hydrate",
+			activeModel: this.activeModelCode,
 			sessions: this.sessions.sessions.map((item) => ({
 				id: item.id,
 				title: item.title,

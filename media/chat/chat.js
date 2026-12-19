@@ -449,6 +449,9 @@
     window.addEventListener("message", (event) => {
         const message = event.data;
         if (message.type === "hydrate") {
+            if (message.activeModel) {
+                renderModels(models, message.activeModel);
+            }
             renderSessions(message.sessions || [], message.activeSessionId || "");
             messages.replaceChildren();
             for (const historyMessage of message.messages || []) {

@@ -8,6 +8,7 @@ export interface ModelDefinition {
 }
 
 export const API_KEY_SECRET = "begetAi.apiKey";
+export const ACTIVE_MODEL_STATE_KEY = "begetAi.activeModel";
 
 export function getSystemPrompt(baseInstruction: string): string {
 	const uiLang = vscode.env.language || "en";
@@ -25,15 +26,29 @@ export function getApiUrl(): string {
 	);
 }
 
-export function getModel(): string {
-	return (
-		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
-		"deepseek-v4.1-flash-1017"
-	);
+export function getModel(context?: vscode.ExtensionContext): string {
+	if (context) {
+		const stored = context.globalState.get<string>(ACTIVE_MODEL_STATE_KEY)?.trim();
+		if (stored) {
+			return stored;
+		}
+	}
+	return vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
+		"deepseek-v4.1-flash-1017";
 }
 
 export function getMaxTokens(): number {
 	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
+}
+
+export async function setMaxTokens(maxTokens: number): Promise<void> {
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<number>("maxTokens");
+	const target =
+		inspected?.workspaceValue !== undefined
+			? vscode.ConfigurationTarget.Workspace
+			: vscode.ConfigurationTarget.Global;
+	await configuration.update("maxTokens", maxTokens, target);
 }
 
 export function getTimeoutSeconds(): number {
@@ -81,7 +96,13 @@ export async function setApiKey(context: vscode.ExtensionContext): Promise<boole
 	return true;
 }
 
-export async function setActiveModel(modelCode: string): Promise<void> {
+export async function setActiveModel(
+	modelCode: string,
+	context?: vscode.ExtensionContext,
+): Promise<void> {
+	if (context) {
+		await context.globalState.update(ACTIVE_MODEL_STATE_KEY, modelCode);
+	}
 	const configuration = vscode.workspace.getConfiguration("begetAi");
 	const inspected = configuration.inspect<string>("model");
 	const target =

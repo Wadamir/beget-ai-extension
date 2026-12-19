@@ -18,7 +18,7 @@ export async function loadEnvironment(
 	}
 
 	const apiUrl = getApiUrl();
-	const model = getModel();
+	const model = getModel(context);
 	const maxTokens = getMaxTokens();
 	const timeoutSeconds = getTimeoutSeconds();
 

@@ -1,12 +1,14 @@
 import * as vscode from "vscode";
 import { loadEnvironment } from "../config/env";
 import {
+	getMaxTokens,
 	getModel,
 	getModels,
 	ModelDefinition,
 	saveModels,
 	setActiveModel,
 	setApiKey,
+	setMaxTokens,
 } from "../config/settings";
 import { BegetAiService } from "../services/begetAi";
 import { OutputChannel } from "../ui/output";
@@ -33,8 +35,13 @@ export async function runManageModels(
 				label: vscode.l10n.t("$(trash) Remove model"),
 				description: vscode.l10n.t("Remove a model from the chat selector"),
 			},
+			{
+				id: "maxTokens",
+				label: vscode.l10n.t("$(symbol-number) Maximum response length"),
+				description: vscode.l10n.t("Set the maximum number of response tokens"),
+			},
 		],
-		{ placeHolder: vscode.l10n.t("Manage Beget AI models") },
+		{ placeHolder: vscode.l10n.t("Manage Beget AI settings") },
 	);
 
 	if (!action) {
@@ -133,10 +140,10 @@ export async function runManageModels(
 			);
 		}
 
-		let active = getModel();
+		let active = getModel(context);
 		if (!updated.some((model) => model.code === active)) {
 			active = updated[0].code;
-			await setActiveModel(active);
+			await setActiveModel(active, context);
 		}
 
 		onUpdated(updated, active);
@@ -192,7 +199,7 @@ export async function runManageModels(
 		);
 
 		await saveModels(updated);
-		onUpdated(updated, getModel());
+		onUpdated(updated, getModel(context));
 		return;
 	}
 
@@ -212,13 +219,44 @@ export async function runManageModels(
 		const updated = currentModels.filter((model) => model.code !== target.description);
 		await saveModels(updated);
 
-		let active = getModel();
+		let active = getModel(context);
 		if (active === target.description) {
 			active = updated[0].code;
-			await setActiveModel(active);
+			await setActiveModel(active, context);
 		}
 
 		onUpdated(updated, active);
+	}
+
+	if (action.id === "maxTokens") {
+		const currentMaxTokens = getMaxTokens();
+		const input = await vscode.window.showInputBox({
+			prompt: vscode.l10n.t("Maximum response tokens"),
+			value: String(currentMaxTokens),
+			ignoreFocusOut: true,
+			validateInput: (value) => {
+				const parsed = Number(value.trim());
+				return Number.isInteger(parsed) && parsed >= 1
+					? undefined
+					: vscode.l10n.t("Enter a positive integer.");
+			},
+		});
+		if (input === undefined) {
+			return;
+		}
+
+		const maxTokens = Number(input.trim());
+		if (!Number.isInteger(maxTokens) || maxTokens < 1) {
+			return;
+		}
+
+		await setMaxTokens(maxTokens);
+		output.appendLine(
+			`[${new Date().toISOString()}] Maximum response tokens set to ${maxTokens}`,
+		);
+		void vscode.window.showInformationMessage(
+			vscode.l10n.t("Maximum response length set to {0} tokens.", maxTokens),
+		);
 	}
 }
 

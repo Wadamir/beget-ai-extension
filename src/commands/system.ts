@@ -68,7 +68,7 @@ export function registerSystemCommands(
 			if (!selected) {
 				return;
 			}
-			await setActiveModel(selected.code);
+			await setActiveModel(selected.code, context);
 			await chatProvider.refresh();
 			void vscode.window.showInformationMessage(`Beget AI model: ${selected.label}`);
 		}),
