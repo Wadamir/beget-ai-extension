@@ -16,7 +16,7 @@ export async function createBegetService(
 			"Set API key",
 		);
 		if (choice !== "Set API key" || !(await setApiKey(context))) {
-			output.fail(`[${new Date().toISOString()}] API key is not configured.`);
+			output.logError("API key is not configured.");
 			return undefined;
 		}
 		config = await loadEnvironment(context);
@@ -34,7 +34,7 @@ export function registerSystemCommands(
 			await setApiKey(context);
 		}),
 		vscode.commands.registerCommand("beget-ai.testConnection", async () => {
-			output.start(`[${new Date().toISOString()}] Checking Beget AI authorization...`);
+			output.logInfo("Checking Beget AI authorization...");
 			const service = await createBegetService(context, output);
 			if (!service) {
 				return;
@@ -42,13 +42,13 @@ export function registerSystemCommands(
 			try {
 				const answer = await service.testConnection();
 				const usage = service.getLastUsage();
-				output.appendLine(
-					`[${new Date().toISOString()}] Authorization OK${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+				output.logInfo(
+					`Authorization OK${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 				);
 				output.show(answer);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : "Unknown Beget AI error";
-				output.fail(`[${new Date().toISOString()}] Connection failed: ${message}`);
+				output.logError(`Connection failed: ${message}`);
 				void vscode.window.showErrorMessage(message);
 			}
 		}),

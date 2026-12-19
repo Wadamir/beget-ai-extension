@@ -1,9 +1,11 @@
 import * as vscode from "vscode";
+import * as fs from "fs";
 import { loadEnvironment } from "../../config/env";
 import {
 	getModels,
 	getModel,
 	getSystemPrompt,
+	getBaseSystemPrompt,
 	setActiveModel,
 	setApiKey,
 } from "../../config/settings";
@@ -18,6 +20,12 @@ import {
 	getWebviewLocale,
 	getWebviewTranslations,
 } from "../../config/localization";
+import {
+	calculateRequestCostRoubles,
+	formatRoubles,
+	normalizeChatRules,
+	parseSlashCommand,
+} from "../../utils/chatPure";
 
 export interface ChatRequest {
 	question: string;
@@ -45,11 +53,6 @@ export function getChatConfiguration(context: vscode.ExtensionContext): {
 		locale: getWebviewLocale(),
 		i18n: getWebviewTranslations(),
 	};
-}
-
-function formatRoubles(value: number): string {
-	const rounded = Math.round(value * 100) / 100;
-	return rounded.toFixed(2).replace(/\.?0+$/, "");
 }
 
 export class BegetChatViewProvider implements vscode.WebviewViewProvider {
@@ -110,7 +113,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	async open(): Promise<void> {
-		await vscode.commands.executeCommand(`${BegetChatViewProvider.viewType}.focus`);
+		try {
+			await vscode.commands.executeCommand(`${BegetChatViewProvider.viewType}.focus`);
+		} catch (error) {
+			const text = error instanceof Error ? error.message : "Chat command is not registered.";
+			this.output.logError(`Failed to open chat: ${text}`);
+			void vscode.window.showErrorMessage(vscode.l10n.t("Could not open Beget AI chat."));
+		}
 	}
 
 	async refresh(): Promise<void> {
@@ -126,62 +135,139 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		text?: string;
 		code?: string;
 		id?: string;
+		query?: string;
 	}): Promise<void> {
-		if (message.type === "ready") {
-			this.pushEditorContext();
-			this.postHydratedState();
-		} else if (message.type === "send" && message.request) {
-			const handled = await this.handleSlashCommand(message.request.question);
-			if (!handled) {
-				await this.sendMessage(message.request);
-			}
-		} else if (message.type === "clear") {
-			this.activeRequestController?.abort();
-			this.activeRequestController = undefined;
-			this.requestWasCancelled = true;
-			this.sessions.createNew();
-			this.postHydratedState();
-			this.post({ type: "loading", loading: false });
-		} else if (message.type === "newSession") {
-			this.activeRequestController?.abort();
-			this.activeRequestController = undefined;
-			this.requestWasCancelled = true;
-			this.sessions.createNew();
-			this.postHydratedState();
-			this.post({ type: "loading", loading: false });
-		} else if (message.type === "switchSession" && message.id) {
-			this.activeRequestController?.abort();
-			this.activeRequestController = undefined;
-			this.requestWasCancelled = true;
-			this.sessions.setActive(message.id);
-			this.postHydratedState();
-			this.post({ type: "loading", loading: false });
-		} else if (message.type === "deleteSession" && message.id) {
-			this.activeRequestController?.abort();
-			this.activeRequestController = undefined;
-			this.requestWasCancelled = true;
-			this.sessions.delete(message.id);
-			this.sessions.getOrCreateActive();
-			this.postHydratedState();
-			this.post({ type: "loading", loading: false });
-		} else if (message.type === "cancel") {
-			this.activeRequestController?.abort();
-			this.requestWasCancelled = true;
-		} else if (message.type === "insert" && message.text) {
-			await this.insertText(message.text);
-		} else if (message.type === "applyDiff" && message.text) {
-			await this.applyDiff(message.text);
-		} else if (message.type === "setApiKey") {
-			await setApiKey(this.context);
-		} else if (message.type === "switchModel" && message.code) {
-			await setActiveModel(message.code, this.context);
-			this.activeModelCode = message.code;
-			this.post({ type: "modelSelected", code: message.code });
-		} else if (message.type === "manageModels") {
-			await runManageModels(this.context, this.output, (models, activeModel) => {
-				this.activeModelCode = activeModel;
-				this.post({ type: "modelsUpdated", models, activeModel });
-			});
+		switch (message.type) {
+			case "ready":
+				this.pushEditorContext();
+				this.postHydratedState();
+				break;
+			case "send":
+				if (message.request) {
+					await this.routeSend(message.request);
+				}
+				break;
+			case "clear":
+			case "newSession":
+				this.resetActiveRequest();
+				this.sessions.createNew();
+				this.postHydratedState();
+				this.post({ type: "loading", loading: false });
+				break;
+			case "switchSession":
+				if (message.id) {
+					this.resetActiveRequest();
+					this.sessions.setActive(message.id);
+					this.postHydratedState();
+					this.post({ type: "loading", loading: false });
+				}
+				break;
+			case "deleteSession":
+				if (message.id) {
+					this.resetActiveRequest();
+					this.sessions.delete(message.id);
+					this.sessions.getOrCreateActive();
+					this.postHydratedState();
+					this.post({ type: "loading", loading: false });
+				}
+				break;
+			case "cancel":
+				this.cancelActiveRequest();
+				break;
+			case "insert":
+				if (message.text) {
+					await this.insertText(message.text);
+				}
+				break;
+			case "applyDiff":
+				if (message.text) {
+					await this.applyDiff(message.text);
+				}
+				break;
+			case "setApiKey":
+				await setApiKey(this.context);
+				break;
+			case "switchModel":
+				if (message.code) {
+					await setActiveModel(message.code, this.context);
+					this.activeModelCode = message.code;
+					this.post({ type: "modelSelected", code: message.code });
+				}
+				break;
+			case "manageModels":
+				await runManageModels(this.context, this.output, (models, activeModel) => {
+					this.activeModelCode = activeModel;
+					this.post({ type: "modelsUpdated", models, activeModel });
+				});
+				break;
+			case "searchSessions":
+				this.postSessionSearch(message.query ?? "");
+				break;
+			case "exportSession":
+				await this.exportActiveSession();
+				break;
+		}
+	}
+
+	private resetActiveRequest(): void {
+		this.activeRequestController?.abort();
+		this.activeRequestController = undefined;
+		this.requestWasCancelled = true;
+	}
+
+	private cancelActiveRequest(): void {
+		this.activeRequestController?.abort();
+		this.requestWasCancelled = true;
+	}
+
+	private async routeSend(request: ChatRequest): Promise<void> {
+		const handled = await this.handleSlashCommand(request.question);
+		if (!handled) {
+			await this.sendMessage(request);
+		}
+	}
+
+	private postSessionSearch(query: string): void {
+		const normalized = query.trim().toLowerCase();
+		const sessions = this.sessions.sessions
+			.filter((session) =>
+				!normalized ||
+				session.title.toLowerCase().includes(normalized) ||
+				session.messages.some((message) => message.content.toLowerCase().includes(normalized)),
+			)
+			.map((session) => ({
+				id: session.id,
+				title: session.title,
+				updatedAt: session.updatedAt,
+			}));
+		this.post({ type: "sessionsUpdated", sessions, activeSessionId: this.sessions.activeSession?.id });
+	}
+
+	private async exportActiveSession(): Promise<void> {
+		const session = this.sessions.activeSession;
+		if (!session) {
+			return;
+		}
+		const uri = await vscode.window.showSaveDialog({
+			defaultUri: vscode.Uri.file(`beget-chat-${session.id}.md`),
+			filters: { Markdown: ["md"], JSON: ["json"] },
+		});
+		if (!uri) {
+			return;
+		}
+		const content = uri.fsPath.toLowerCase().endsWith(".json")
+			? JSON.stringify(session, null, 2)
+			: `# ${session.title}\n\n` +
+				session.messages
+					.filter((message) => message.role === "user" || message.role === "assistant")
+					.map((message) => `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`)
+					.join("\n\n");
+		try {
+			await fs.promises.writeFile(uri.fsPath, content, "utf8");
+		} catch (error) {
+			const text = error instanceof Error ? error.message : "Unknown export error";
+			this.output.logError(`Chat export failed: ${text}`);
+			void vscode.window.showErrorMessage(vscode.l10n.t("Could not export the chat."));
 		}
 	}
 
@@ -193,10 +279,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		this.activeModelCode = getModel(this.context);
 		let requestSessionId: string | undefined;
 		let requestController: AbortController | undefined;
-		const slashMatch = /^\/(explain|fix|tests|review)(?:\s+([\s\S]*))?$/i.exec(question);
-		if (slashMatch) {
-			const command = slashMatch[1].toLowerCase();
-			const detail = (slashMatch[2] || "").trim();
+		const slashCommand = parseSlashCommand(question);
+		if (slashCommand && ["explain", "fix", "tests", "review"].includes(slashCommand.command)) {
+			const command = slashCommand.command;
+			const detail = slashCommand.argument;
 			if (command === "explain") {
 				question = detail
 					? vscode.l10n.t(
@@ -239,7 +325,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				if (choice !== "Set API key" || !(await setApiKey(this.context))) {
 					const text = "API key is not configured.";
 					this.post({ type: "error", text });
-					this.output.fail(`[${new Date().toISOString()}] ${text}`);
+					this.output.logError(text);
 					return;
 				}
 				config = await loadEnvironment(this.context);
@@ -247,7 +333,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			if (!config) {
 				const text = "API key could not be loaded.";
 				this.post({ type: "error", text });
-				this.output.fail(`[${new Date().toISOString()}] ${text}`);
+				this.output.logError(text);
 				return;
 			}
 			config.model = this.activeModelCode;
@@ -297,9 +383,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
 			});
 			this.post({ type: "loading", loading: true });
-			this.output.start(
-				`[${new Date().toISOString()}] Sending chat request to ${config.model} (${config.apiUrl})`,
-			);
+			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
 			this.requestWasCancelled = false;
 			const service = new BegetAiService(config);
@@ -316,6 +400,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					content: `${question}${codeContext}`,
 				};
 			}
+			let streamedAnswer = "";
 			const answer = await service.ask(
 				[
 					{
@@ -325,6 +410,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					...messagesForRequest,
 				],
 				requestController.signal,
+				(_chunk, completeAnswer) => {
+					streamedAnswer = completeAnswer;
+					if (this.sessions.activeSession?.id === requestSessionId) {
+						this.post({
+							type: "assistantChunk",
+							text: streamedAnswer,
+							loading: true,
+						});
+					}
+				},
 			);
 			if (this.activeRequestController === requestController) {
 				this.activeRequestController = undefined;
@@ -333,14 +428,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
 			let costLabel = "";
-			if (
-				usage &&
-				modelMeta &&
-				(modelMeta.inputPrice !== undefined || modelMeta.outputPrice !== undefined)
-			) {
-				const cost =
-					(usage.promptTokens / 1_000_000) * (modelMeta.inputPrice ?? 0) +
-					(usage.completionTokens / 1_000_000) * (modelMeta.outputPrice ?? 0);
+			const cost = calculateRequestCostRoubles(usage, modelMeta);
+			if (cost !== undefined) {
 				costLabel = `${formatRoubles(cost)} ₽`;
 			}
 			const assistantMetadata = {
@@ -348,7 +437,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				model: modelMeta?.name || config.model,
 				tokens: usage?.totalTokens ?? 0,
 				cost: costLabel,
-				duration: this.formatDuration(durationMilliseconds),
+				duration: formatLocalizedDuration(durationMilliseconds),
 			};
 			this.sessions.appendMessage(requestSessionId, {
 				role: "assistant",
@@ -367,11 +456,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					metadata: assistantMetadata,
 				});
 			}
-			this.output.appendLine(
-				`[${new Date().toISOString()}] Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+			this.output.logInfo(
+				`Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 			);
 		} catch (error) {
-			this.sessions.removeLastMessage(requestSessionId ?? "", "user");
 			if (requestController && this.activeRequestController === requestController) {
 				this.activeRequestController = undefined;
 			}
@@ -386,24 +474,31 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				(error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError"))
 			) {
 				this.requestWasCancelled = false;
+				this.sessions.markLastMessageCancelled(requestSessionId ?? "", "user");
+				this.postSessionSummaries();
+				if (isActiveRequestSession) {
+					this.post({ type: "loading", loading: false });
+				}
 				return;
 			}
+			this.sessions.removeLastMessage(requestSessionId ?? "", "user");
+			this.postSessionSummaries();
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			if (isActiveRequestSession) {
 				this.post({ type: "error", text });
-				this.output.fail(`[${new Date().toISOString()}] Chat request failed: ${text}`);
+				this.output.logError(`Chat request failed: ${text}`);
 			}
 		}
 	}
 
 	private async handleSlashCommand(question: string): Promise<boolean> {
-		const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(question.trim());
-		if (!match) {
+		const slashCommand = parseSlashCommand(question);
+		if (!slashCommand) {
 			return false;
 		}
 
-		const command = match[1].toLowerCase();
-		const argument = (match[2] || "").trim();
+		const command = slashCommand.command;
+		const argument = slashCommand.argument;
 		if (command === "clear") {
 			this.activeRequestController?.abort();
 			this.activeRequestController = undefined;
@@ -469,18 +564,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private getChatRules(): string[] {
 		const rules = this.context.workspaceState.get<unknown>(this.chatRulesKey, []);
-		return Array.isArray(rules)
-			? rules
-					.filter((rule): rule is string => typeof rule === "string")
-					.map((rule) => rule.trim())
-					.filter(Boolean)
-			: [];
+		return normalizeChatRules(rules);
 	}
 
 	private buildSystemPrompt(): string {
 		const rules = this.getChatRules();
-		const base =
-			"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
+		const base = getBaseSystemPrompt();
 		if (!rules.length) {
 			return base;
 		}
@@ -515,7 +604,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private post(message: unknown): void {
-		void this.view?.webview.postMessage(message);
+		if (!this.view) {
+			return;
+		}
+		void this.view.webview.postMessage(message).then(undefined, (error) => {
+			const text = error instanceof Error ? error.message : "Unknown webview postMessage error";
+			this.output.logError(`postMessage failed: ${text}`);
+		});
 	}
 
 	private postHydratedState(): void {
@@ -551,10 +646,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			})),
 			activeSessionId: session.id,
 		});
-	}
-
-	private formatDuration(milliseconds: number): string {
-		return formatLocalizedDuration(milliseconds);
 	}
 
 	private pushEditorContext(): void {

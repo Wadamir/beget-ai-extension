@@ -51,10 +51,10 @@ export async function runManageModels(
 	const currentModels = getModels();
 
 	if (action.id === "sync") {
-		output.start(`[${new Date().toISOString()}] Loading Beget AI models...`);
+		output.logInfo("Loading Beget AI models...");
 		let config = await loadEnvironment(context);
 		if (!config) {
-			output.appendLine(`[${new Date().toISOString()}] API key is not configured.`);
+			output.logError("API key is not configured.");
 			const choice = await vscode.window.showWarningMessage(
 				vscode.l10n.t("Set a Beget AI API key first."),
 				vscode.l10n.t("Set API key"),
@@ -77,19 +77,19 @@ export async function runManageModels(
 					title: vscode.l10n.t("Loading models from Beget AI..."),
 				},
 				() => service.fetchAvailableModels((line) =>
-					output.appendLine(`[${new Date().toISOString()}] ${line}`),
+					output.logInfo(line),
 				),
 			);
 		} catch (error) {
 			const message =
 				error instanceof Error ? error.message : vscode.l10n.t("Failed to load models.");
-			output.appendLine(`[${new Date().toISOString()}] Model loading failed: ${message}`);
+			output.logError(`Model loading failed: ${message}`);
 			void vscode.window.showErrorMessage(`Beget AI: ${message}`);
 			return;
 		}
 
 		if (!remoteIds.length) {
-			output.appendLine(`[${new Date().toISOString()}] Beget AI returned no usable chat models.`);
+			output.logError("Beget AI returned no usable chat models.");
 			void vscode.window.showWarningMessage(vscode.l10n.t("Beget AI returned no available models."));
 			return;
 		}
@@ -131,13 +131,9 @@ export async function runManageModels(
 		});
 
 		await saveModels(updated);
-		output.appendLine(
-			`[${new Date().toISOString()}] Saved chat models: ${updated.length}`,
-		);
+		output.logInfo(`Saved chat models: ${updated.length}`);
 		for (const model of updated) {
-			output.appendLine(
-				`[${new Date().toISOString()}] Saved model: ${model.code}`,
-			);
+			output.logInfo(`Saved model: ${model.code}`);
 		}
 
 		let active = getModel(context);
@@ -251,9 +247,7 @@ export async function runManageModels(
 		}
 
 		await setMaxTokens(maxTokens);
-		output.appendLine(
-			`[${new Date().toISOString()}] Maximum response tokens set to ${maxTokens}`,
-		);
+		output.logInfo(`Maximum response tokens set to ${maxTokens}`);
 		void vscode.window.showInformationMessage(
 			vscode.l10n.t("Maximum response length set to {0} tokens.", maxTokens),
 		);

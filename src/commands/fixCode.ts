@@ -28,9 +28,7 @@ export function registerFixCode(
 						return;
 					}
 					const language = editor.document.languageId;
-					output.start(
-						`[${new Date().toISOString()}] Fixing ${code.length} characters with Beget AI (${language})`,
-					);
+					output.logInfo(`Fixing ${code.length} characters with Beget AI (${language})`);
 					const answer = await service.ask([
 						{
 							role: "system",
@@ -47,8 +45,8 @@ export function registerFixCode(
 						.replace(/\s*```$/, "")
 						.trim();
 					const usage = service.getLastUsage();
-					output.appendLine(
-						`[${new Date().toISOString()}] Fix received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+					output.logInfo(
+						`Fix received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 					);
 					output.show(codeToInsert);
 
@@ -65,8 +63,8 @@ export function registerFixCode(
 					}
 				} catch (error) {
 					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
-					output.fail(
-						`[${new Date().toISOString()}] Fix failed after ${Date.now() - startedAt} ms: ${message}`,
+					output.logError(
+						`Fix failed after ${Date.now() - startedAt} ms: ${message}`,
 					);
 					void vscode.window.showErrorMessage(message);
 				}

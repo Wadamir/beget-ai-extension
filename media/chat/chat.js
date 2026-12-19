@@ -17,6 +17,8 @@
     const sessionSelect = document.getElementById("sessionSelect");
     const newSessionBtn = document.getElementById("newSession");
     const deleteSessionBtn = document.getElementById("deleteSession");
+    const sessionSearch = document.getElementById("sessionSearch");
+    const exportSessionBtn = document.getElementById("exportSession");
     const resizeQuestion = () => {
         const style = getComputedStyle(questionEl);
         const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15;
@@ -93,6 +95,12 @@
             vscode.postMessage({ type: "deleteSession", id: activeSessionId });
         }
     });
+    sessionSearch.addEventListener("input", () => {
+        vscode.postMessage({ type: "searchSessions", query: sessionSearch.value });
+    });
+    exportSessionBtn.addEventListener("click", () => {
+        vscode.postMessage({ type: "exportSession" });
+    });
     document.getElementById("manageModels").onclick = () => {
         vscode.postMessage({ type: "manageModels" });
     };
@@ -105,6 +113,7 @@
     let loadingTimer = null;
     let loadingStartedAt = 0;
     let loadingStatusTimer = null;
+    let streamingAssistantRow = null;
 
     function formatTime(value) {
         const date = value ? new Date(value) : new Date();
@@ -481,7 +490,24 @@
             syncSendState();
         }
         if (message.type === "message") {
+            if (message.role === "assistant" && streamingAssistantRow) {
+                streamingAssistantRow.remove();
+                streamingAssistantRow = null;
+            }
             addMessage(message.role, message.text, false, message.metadata);
+        }
+        if (message.type === "assistantChunk") {
+            if (!streamingAssistantRow) {
+                streamingAssistantRow = document.createElement("div");
+                streamingAssistantRow.className = "message-row assistant";
+                const bubble = document.createElement("div");
+                bubble.className = "message assistant";
+                streamingAssistantRow.appendChild(bubble);
+                messages.appendChild(streamingAssistantRow);
+            }
+            const bubble = streamingAssistantRow.querySelector(".message.assistant");
+            bubble.textContent = message.text || "";
+            messages.scrollTop = messages.scrollHeight;
         }
         if (message.type === "modelsUpdated") {
             models = message.models || [];

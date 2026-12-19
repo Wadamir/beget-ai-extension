@@ -8,7 +8,12 @@ export interface ChatMessage {
 
 export class BegetAiService {
 	private readonly client: OpenAI;
-	private lastUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+	private lastUsage?: {
+		promptTokens: number;
+		completionTokens: number;
+		totalTokens: number;
+		cachedTokens: number;
+	};
 
 	constructor(private readonly config: EnvironmentConfig) {
 		this.client = new OpenAI({
@@ -99,14 +104,18 @@ export class BegetAiService {
 		}
 	}
 
-	async ask(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
+	async ask(
+		messages: ChatMessage[],
+		signal?: AbortSignal,
+		onChunk?: (chunk: string, answer: string) => void,
+	): Promise<string> {
 		console.log("[Beget AI] Preparing chat completion request");
 		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
 		console.log(`[Beget AI] Model: ${this.config.model}`);
 		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
 			console.log("[Beget AI] Sending request");
-			const response = await this.client.chat.completions.create(
+			const stream = await this.client.chat.completions.create(
 				{
 					model: this.config.model,
 					messages: messages.map((message) => ({
@@ -114,39 +123,58 @@ export class BegetAiService {
 						content: message.content,
 					})),
 					max_tokens: this.config.maxTokens,
+					stream: true,
+					stream_options: { include_usage: true },
 				},
 				{ signal },
 			);
+			let answer = "";
+			let finishReason = "unknown";
+			let refusal: string | undefined;
+			for await (const chunk of stream) {
+				const usage = chunk.usage as
+					| {
+							prompt_tokens?: number;
+							completion_tokens?: number;
+							total_tokens?: number;
+							prompt_tokens_details?: { cached_tokens?: number };
+					  }
+					| undefined;
+				if (usage) {
+					this.lastUsage = {
+						promptTokens: usage.prompt_tokens ?? 0,
+						completionTokens: usage.completion_tokens ?? 0,
+						totalTokens: usage.total_tokens ?? 0,
+						cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+					};
+				}
+				const choice = chunk.choices[0];
+				if (choice?.finish_reason) {
+					finishReason = choice.finish_reason;
+				}
+				const delta = choice?.delta as unknown as
+					| ({
+							content?: unknown;
+							reasoning_content?: unknown;
+							reasoning?: unknown;
+							refusal?: unknown;
+					  } & Record<string, unknown>)
+					| undefined;
+				const piece = this.extractAnswer(delta, choice);
+				if (piece) {
+					answer += piece;
+					onChunk?.(piece, answer);
+				}
+				if (typeof delta?.refusal === "string" && delta.refusal.trim()) {
+					refusal = delta.refusal.trim();
+				}
+			}
 			console.log("[Beget AI] Response received");
-			this.lastUsage = {
-				promptTokens: response.usage?.prompt_tokens ?? 0,
-				completionTokens: response.usage?.completion_tokens ?? 0,
-				totalTokens: response.usage?.total_tokens ?? 0,
-			};
-
-			const choice = response.choices[0];
-			const message = choice?.message as unknown as
-				| ({
-						content?: unknown;
-						reasoning_content?: unknown;
-						reasoning?: unknown;
-						refusal?: unknown;
-				  } & Record<string, unknown>)
-				| undefined;
-			const answer = this.extractAnswer(message, choice);
 			if (!answer) {
-				const finishReason =
-					typeof choice?.finish_reason === "string" ? choice.finish_reason : "unknown";
-				const refusal =
-					typeof message?.refusal === "string" && message.refusal.trim()
-						? message.refusal.trim()
-						: undefined;
 				console.error(
 					"[Beget AI] Response has no usable message content",
 					JSON.stringify({
-						choices: response.choices.length,
 						finishReason,
-						contentType: typeof message?.content,
 						refusal: Boolean(refusal),
 					}),
 				);
@@ -185,7 +213,12 @@ export class BegetAiService {
 	}
 
 	getLastUsage():
-		{ promptTokens: number; completionTokens: number; totalTokens: number } | undefined {
+		{
+			promptTokens: number;
+			completionTokens: number;
+			totalTokens: number;
+			cachedTokens: number;
+		} | undefined {
 		return this.lastUsage;
 	}
 

@@ -38,6 +38,19 @@ header strong {
     gap: 4px;
 }
 
+.session-search {
+    width: 92px;
+    height: 26px;
+    box-sizing: border-box;
+    border: 1px solid var(--vscode-dropdown-border);
+    border-radius: 4px;
+    padding: 0 6px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    font: inherit;
+    font-size: 11px;
+}
+
 .session-select {
     max-width: 180px;
     height: 26px;

@@ -18,7 +18,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		const sessionStore = new SessionStore(context.workspaceState);
 		activeSessionStore = sessionStore;
 		context.subscriptions.push(sessionStore);
-		output.start(`[${new Date().toISOString()}] Beget AI extension activated`);
+		output.logInfo("Beget AI extension activated");
 		const chatProvider = new BegetChatViewProvider(context, diffPreview, output, sessionStore);
 		context.subscriptions.push(
 			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
@@ -26,7 +26,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		registerCommands(context, output, chatProvider);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "Failed to activate Beget AI";
-		output.fail(`[${new Date().toISOString()}] Activation failed: ${message}`);
+		output.logError(`Activation failed: ${message}`);
 		void vscode.window.showErrorMessage(message);
 	}
 }

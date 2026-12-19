@@ -5,10 +5,21 @@ export interface ModelDefinition {
 	code: string;
 	inputPrice?: number;
 	outputPrice?: number;
+	cachedInputPrice?: number;
 }
 
 export const API_KEY_SECRET = "begetAi.apiKey";
 export const ACTIVE_MODEL_STATE_KEY = "begetAi.activeModel";
+
+export const BASE_SYSTEM_PROMPT =
+	"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
+
+export function getBaseSystemPrompt(): string {
+	return vscode.workspace
+		.getConfiguration("begetAi")
+		.get<string>("systemPrompt", BASE_SYSTEM_PROMPT)
+		.trim() || BASE_SYSTEM_PROMPT;
+}
 
 export function getSystemPrompt(baseInstruction: string): string {
 	const uiLang = vscode.env.language || "en";

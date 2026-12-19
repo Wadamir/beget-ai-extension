@@ -45,9 +45,7 @@ export function registerAskCode(
 						return;
 					}
 					const language = editor.document.languageId;
-					output.start(
-						`[${new Date().toISOString()}] Sending ${code.length} characters to Beget AI (${language})`,
-					);
+					output.logInfo(`Sending ${code.length} characters to Beget AI (${language})`);
 					const answer = await service.ask([
 						{
 							role: "system",
@@ -61,14 +59,14 @@ export function registerAskCode(
 						},
 					]);
 					const usage = service.getLastUsage();
-					output.appendLine(
-						`[${new Date().toISOString()}] Response received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+					output.logInfo(
+						`Response received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 					);
 					output.show(answer);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
-					output.fail(
-						`[${new Date().toISOString()}] Request failed after ${Date.now() - startedAt} ms: ${message}`,
+					output.logError(
+						`Request failed after ${Date.now() - startedAt} ms: ${message}`,
 					);
 					void vscode.window.showErrorMessage(message);
 				}

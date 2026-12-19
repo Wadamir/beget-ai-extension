@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.3.3",
+	"version": "0.3.4",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -88,6 +88,11 @@
 								"type": "number",
 								"minimum": 0,
 								"description": "Price per 1M output tokens (RUB)"
+							},
+							"cachedInputPrice": {
+								"type": "number",
+								"minimum": 0,
+								"description": "Price per 1M cached input tokens (RUB)"
 							}
 						},
 						"additionalProperties": false
@@ -124,6 +129,35 @@
 					"maximum": 1200,
 					"default": 420,
 					"description": "Maximum content width of the Beget AI chat Webview in pixels"
+				},
+				"begetAi.systemPrompt": {
+					"type": "string",
+					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.",
+					"description": "Base system instruction used for Beget AI chat requests"
+				},
+				"begetAi.maxChatSessions": {
+					"type": "integer",
+					"minimum": 1,
+					"default": 50,
+					"description": "Maximum number of saved chat sessions"
+				},
+				"begetAi.maxMessagesPerSession": {
+					"type": "integer",
+					"minimum": 1,
+					"default": 300,
+					"description": "Maximum number of messages retained in each chat session"
+				},
+				"begetAi.maxMessageChars": {
+					"type": "integer",
+					"minimum": 100,
+					"default": 20000,
+					"description": "Maximum character count retained per chat message"
+				},
+				"begetAi.maxChatHistoryChars": {
+					"type": "integer",
+					"minimum": 1000,
+					"default": 3000000,
+					"description": "Maximum serialized chat history size in characters"
 				}
 			}
 		},
@@ -178,6 +212,7 @@
 	},
 	"scripts": {
 		"compile": "tsc -p ./",
+		"test": "npm run compile && node --test out/test/*.test.js",
 		"watch": "tsc -watch -p ./",
 		"format": "prettier --write \"src/**/*.ts\" \"*.json\" \".vscode/*.json\"",
 		"format:check": "prettier --check \"src/**/*.ts\" \"*.json\" \".vscode/*.json\"",

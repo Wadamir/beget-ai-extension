@@ -7,6 +7,7 @@ export interface ChatMessageMetadata {
 	tokens?: number;
 	cost?: string;
 	duration?: string;
+	cancelled?: boolean;
 }
 
 export interface ChatMessage {
@@ -37,10 +38,10 @@ interface PersistedState {
 }
 
 const STORAGE_KEY = "begetAi.chat.sessions";
-const MAX_SESSIONS = 50;
-const MAX_MESSAGES_PER_SESSION = 300;
-const MAX_MESSAGE_CHARS = 20_000;
-const MAX_STATE_CHARS = 3_000_000;
+const DEFAULT_MAX_SESSIONS = 50;
+const DEFAULT_MAX_MESSAGES_PER_SESSION = 300;
+const DEFAULT_MAX_MESSAGE_CHARS = 20_000;
+const DEFAULT_MAX_STATE_CHARS = 3_000_000;
 const SAVE_DEBOUNCE_MS = 300;
 const EMPTY_STATE: PersistedState = {
 	version: 1,
@@ -122,14 +123,14 @@ export class SessionStore implements vscode.Disposable {
 		}
 		const normalizedMessage: ChatMessage = {
 			...message,
-			content: this.truncateCodePoints(message.content, MAX_MESSAGE_CHARS),
+			content: this.truncateCodePoints(message.content, this.maxMessageChars),
 			createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
 			metadata: message.metadata ? { ...message.metadata } : undefined,
 			context: message.context ? { ...message.context } : undefined,
 		};
 		session.messages.push(normalizedMessage);
-		if (session.messages.length > MAX_MESSAGES_PER_SESSION) {
-			session.messages.splice(0, session.messages.length - MAX_MESSAGES_PER_SESSION);
+		if (session.messages.length > this.maxMessagesPerSession) {
+			session.messages.splice(0, session.messages.length - this.maxMessagesPerSession);
 		}
 		session.updatedAt = Date.now();
 		if (session.titleIsDefault && normalizedMessage.role === "user") {
@@ -156,6 +157,20 @@ export class SessionStore implements vscode.Disposable {
 			}
 			this.scheduleSave();
 		}
+	}
+
+	markLastMessageCancelled(sessionId: string, role: ChatMessage["role"]): void {
+		if (this.disposed) {
+			return;
+		}
+		const session = this.state.sessions.find((item) => item.id === sessionId);
+		const message = session?.messages[session.messages.length - 1];
+		if (!session || message?.role !== role) {
+			return;
+		}
+		message.metadata = { ...message.metadata, cancelled: true };
+		session.updatedAt = Date.now();
+		this.scheduleSave();
 	}
 
 	delete(sessionId: string): ChatSession | undefined {
@@ -263,7 +278,7 @@ export class SessionStore implements vscode.Disposable {
 					)
 					.map((message) => ({
 						...message,
-						content: this.truncateCodePoints(message.content, MAX_MESSAGE_CHARS),
+						content: this.truncateCodePoints(message.content, this.maxMessageChars),
 						createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
 						context:
 							message.context &&
@@ -273,7 +288,7 @@ export class SessionStore implements vscode.Disposable {
 								? { ...message.context }
 								: undefined,
 					}))
-					.slice(-MAX_MESSAGES_PER_SESSION),
+					.slice(-this.maxMessagesPerSession),
 			}));
 
 		const uniqueSessions = new Map<string, ChatSession>();
@@ -283,7 +298,7 @@ export class SessionStore implements vscode.Disposable {
 			}
 		}
 		const sortedSessions = [...uniqueSessions.values()].sort((a, b) => b.updatedAt - a.updatedAt);
-		const trimmedSessions = sortedSessions.slice(0, MAX_SESSIONS);
+		const trimmedSessions = sortedSessions.slice(0, this.maxSessions);
 
 		const activeSessionId =
 			typeof candidate.activeSessionId === "string" &&
@@ -334,7 +349,7 @@ export class SessionStore implements vscode.Disposable {
 
 	private enforceStateBudget(): void {
 		let serializedLength = JSON.stringify(this.state).length;
-		while (this.state.sessions.length > 1 && serializedLength > MAX_STATE_CHARS) {
+		while (this.state.sessions.length > 1 && serializedLength > this.maxStateChars) {
 			const oldest = [...this.state.sessions].sort((a, b) => a.updatedAt - b.updatedAt)[0];
 			this.state.sessions = this.state.sessions.filter((session) => session.id !== oldest.id);
 			if (this.state.activeSessionId === oldest.id) {
@@ -343,7 +358,7 @@ export class SessionStore implements vscode.Disposable {
 			serializedLength = JSON.stringify(this.state).length;
 		}
 
-		while (serializedLength > MAX_STATE_CHARS) {
+		while (serializedLength > this.maxStateChars) {
 			let removed = false;
 			for (const session of this.state.sessions) {
 				if (session.messages.length > 1) {
@@ -360,14 +375,35 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	private trim(): void {
-		if (this.state.sessions.length <= MAX_SESSIONS) {
+		if (this.state.sessions.length <= this.maxSessions) {
 			return;
 		}
 		const sorted = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-		this.state.sessions = sorted.slice(0, MAX_SESSIONS);
+		this.state.sessions = sorted.slice(0, this.maxSessions);
 		if (!this.state.sessions.some((session) => session.id === this.state.activeSessionId)) {
 			this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
 		}
+	}
+
+	private get maxSessions(): number {
+		return this.readPositiveSetting("begetAi.maxChatSessions", DEFAULT_MAX_SESSIONS);
+	}
+
+	private get maxMessagesPerSession(): number {
+		return this.readPositiveSetting("begetAi.maxMessagesPerSession", DEFAULT_MAX_MESSAGES_PER_SESSION);
+	}
+
+	private get maxMessageChars(): number {
+		return this.readPositiveSetting("begetAi.maxMessageChars", DEFAULT_MAX_MESSAGE_CHARS);
+	}
+
+	private get maxStateChars(): number {
+		return this.readPositiveSetting("begetAi.maxChatHistoryChars", DEFAULT_MAX_STATE_CHARS);
+	}
+
+	private readPositiveSetting(key: string, fallback: number): number {
+		const value = vscode.workspace.getConfiguration().get<number>(key);
+		return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
 	}
 
 	private scheduleSave(): void {

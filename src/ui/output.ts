@@ -3,6 +3,15 @@ import * as vscode from "vscode";
 export class OutputChannel {
 	private readonly channel = vscode.window.createOutputChannel("Beget AI");
 
+	logInfo(text: string): void {
+		this.channel.appendLine(`[${new Date().toISOString()}] ${text}`);
+	}
+
+	logError(text: string): void {
+		this.channel.appendLine(`[${new Date().toISOString()}] ${text}`);
+		this.channel.show(true);
+	}
+
 	appendLine(text: string): void {
 		this.channel.appendLine(text);
 	}
