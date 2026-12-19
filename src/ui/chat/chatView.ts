@@ -33,6 +33,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = "begetAi.chatView";
 	private view?: vscode.WebviewView;
 	private readonly history: ChatMessage[] = [];
+	private activeRequestController?: AbortController;
+	private requestWasCancelled = false;
 
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -54,7 +56,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.context.subscriptions,
 		);
 		const syncContext = () => this.pushEditorContext();
-		syncContext();
 		this.context.subscriptions.push(
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
 			vscode.window.onDidChangeTextEditorSelection(syncContext),
@@ -77,11 +78,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		text?: string;
 		code?: string;
 	}): Promise<void> {
-		if (message.type === "send" && message.request) {
+		if (message.type === "ready") {
+			this.pushEditorContext();
+		} else if (message.type === "send" && message.request) {
 			await this.sendMessage(message.request);
 		} else if (message.type === "clear") {
+			this.activeRequestController?.abort();
+			this.activeRequestController = undefined;
+			this.requestWasCancelled = true;
 			this.history.length = 0;
 			this.post({ type: "history", messages: [] });
+		} else if (message.type === "cancel") {
+			this.activeRequestController?.abort();
+			this.requestWasCancelled = true;
 		} else if (message.type === "insert" && message.text) {
 			await this.insertText(message.text);
 		} else if (message.type === "setApiKey") {
@@ -117,7 +126,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		let codeContext = "";
 		if (request.includeSelection) {
 			const editor = vscode.window.activeTextEditor;
-			if (editor) {
+			if (editor && editor.document.uri.scheme === "file") {
 				const code = editor.selection.isEmpty
 					? editor.document.getText()
 					: editor.document.getText(editor.selection);
@@ -127,27 +136,48 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			}
 		}
 
-		this.history.push({ role: "user", content: `${question}${codeContext}` });
+		this.history.push({ role: "user", content: question });
 		this.post({ type: "message", role: "user", text: question, loading: false });
 		this.post({ type: "loading", loading: true });
 
 		try {
+			this.requestWasCancelled = false;
 			const service = new BegetAiService(config);
-			const answer = await service.ask([
-				{
-					role: "system",
-					content:
-						"You are a senior software engineer. Give clear, concise answers and include code when useful.",
-				},
-				...this.history,
-			]);
+			this.activeRequestController = new AbortController();
+			const messagesForRequest = [...this.history];
+			if (codeContext) {
+				messagesForRequest[messagesForRequest.length - 1] = {
+					role: "user",
+					content: `${question}${codeContext}`,
+				};
+			}
+			const answer = await service.ask(
+				[
+					{
+						role: "system",
+						content:
+							"You are a senior software engineer. Give clear, concise answers and include code when useful.",
+					},
+					...messagesForRequest,
+				],
+				this.activeRequestController.signal,
+			);
 			this.history.push({ role: "assistant", content: answer });
+			this.activeRequestController = undefined;
 			this.post({ type: "loading", loading: false });
 			this.post({ type: "message", role: "assistant", text: answer, loading: false });
 		} catch (error) {
 			this.history.pop();
-			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
+			this.activeRequestController = undefined;
 			this.post({ type: "loading", loading: false });
+			if (
+				this.requestWasCancelled ||
+				(error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError"))
+			) {
+				this.requestWasCancelled = false;
+				return;
+			}
+			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			this.post({ type: "error", text });
 		}
 	}
@@ -169,7 +199,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private pushEditorContext(): void {
 		const editor = vscode.window.activeTextEditor;
-		if (!editor) {
+		if (!editor || editor.document.uri.scheme !== "file") {
 			this.post({ type: "contextUpdate", label: "" });
 			return;
 		}

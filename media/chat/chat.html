@@ -14,22 +14,22 @@
     data-models="{{MODELS_JSON}}">
     <header>
         <strong>Beget AI Chat</strong>
-        <button id="clear" class="secondary" title="Clear chat">Clear</button>
+        <button id="clear" class="secondary" title="Clear chat" aria-label="Clear chat">Clear</button>
     </header>
     <div id="messages"></div>
     <div id="loading" class="loading">Thinking...</div>
     <div class="composer">
         <div id="contextBadge" class="context-badge" hidden></div>
-        <textarea id="question" placeholder="Поручите что угодно"></textarea>
+        <textarea id="question" placeholder="Поручите что угодно" title="Message" aria-label="Message"></textarea>
         <div class="toolbar">
             <div class="left-actions">
                 <button id="add" class="plus" title="Include selected code"
                     aria-label="Include selected code">+</button>
-                <label class="chip" title="Include selected code">
+                <label class="chip" title="Include selected code" aria-label="Include selected code">
                     <input id="selection" type="checkbox" checked>
                     Selected code
                 </label>
-                <button class="chip" title="Current editor context">IDE Context</button>
+                <button class="chip" title="Current editor context" aria-label="Current editor context">IDE Context</button>
                 <select id="modelSelect" class="model-select" title="Beget AI model"></select>
             </div>
             <div class="right-actions">

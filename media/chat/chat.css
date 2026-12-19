@@ -90,6 +90,21 @@ button.secondary {
     font-size: 12px;
 }
 
+.context-badge {
+    display: inline-block;
+    max-width: 100%;
+    margin: 8px 12px 0;
+    overflow: hidden;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.context-badge[hidden] {
+    display: none;
+}
+
 .composer {
     margin: 0 6px;
     border: 1px solid var(--vscode-input-border);
@@ -167,19 +182,6 @@ textarea::placeholder {
     font-size: 18px;
 }
 
-.send {
-    /* min-width: 34px; */
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    padding: 0;
-}
-
-.send>svg {
-    width: 20px;
-    height: 20px;
-}
-
 .model-select {
     max-width: 150px;
     height: 28px;
@@ -189,4 +191,40 @@ textarea::placeholder {
     color: var(--vscode-descriptionForeground);
     background: var(--vscode-toolbar-hoverBackground);
     font-size: 12px;
+}
+
+.send {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    padding: 0;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.send>svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+.send:not(:disabled) {
+    background: #22c55e;
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.send:not(:disabled):hover {
+    background: #16a34a;
+}
+
+.send:disabled {
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    cursor: not-allowed;
+}
+
+.send:disabled:hover {
+    background: transparent;
 }

@@ -1,93 +1,151 @@
 (function () {
-	const vscode = acquireVsCodeApi();
-	const body = document.body;
-	const fontSize = body.dataset.fontSize || "13";
-	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
-	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
-	body.style.setProperty("--beget-chat-font-family", fontFamily);
+    const vscode = acquireVsCodeApi();
+    const body = document.body;
+    const fontSize = body.dataset.fontSize || "13";
+    const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
+    body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
+    body.style.setProperty("--beget-chat-font-family", fontFamily);
 
-	const models = JSON.parse(document.body.dataset.models || "[]");
-	const activeModel = document.body.dataset.activeModel || "";
-	const modelSelect = document.getElementById("modelSelect");
-	for (const model of models) {
-		const option = document.createElement("option");
-		option.value = model.code;
-		option.textContent = model.name;
-		option.selected = model.code === activeModel;
-		modelSelect.appendChild(option);
-	}
-	modelSelect.addEventListener("change", () => {
-		vscode.postMessage({ type: "switchModel", code: modelSelect.value });
-	});
+    const models = JSON.parse(document.body.dataset.models || "[]");
+    const activeModel = document.body.dataset.activeModel || "";
+    const modelSelect = document.getElementById("modelSelect");
+    for (const model of models) {
+        const option = document.createElement("option");
+        option.value = model.code;
+        option.textContent = model.name;
+        option.selected = model.code === activeModel;
+        modelSelect.appendChild(option);
+    }
+    modelSelect.addEventListener("change", () => {
+        vscode.postMessage({ type: "switchModel", code: modelSelect.value });
+    });
 
-	const messages = document.getElementById("messages");
-	const question = document.getElementById("question");
-	const loading = document.getElementById("loading");
+    const messages = document.getElementById("messages");
+    const loading = document.getElementById("loading");
+    const contextBadge = document.getElementById("contextBadge");
 
-	function escapeHtml(value) {
-		return value.replace(/[&<>"']/g, (char) =>
-			({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char],
-		);
-	}
+    function escapeHtml(value) {
+        return value.replace(/[&<>"']/g, (char) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char],
+        );
+    }
 
-	function addMessage(role, text, error) {
-		const block = document.createElement("div");
-		block.className = "message " + (error ? "error" : role);
-		block.innerHTML = escapeHtml(text);
-		if (role === "assistant" && !error) {
-			const actions = document.createElement("div");
-			actions.className = "actions";
-			const insert = document.createElement("button");
-			insert.className = "secondary";
-			insert.textContent = "Insert";
-			insert.onclick = () => vscode.postMessage({ type: "insert", text });
-			actions.appendChild(insert);
-			block.appendChild(actions);
-		}
-		messages.appendChild(block);
-		messages.scrollTop = messages.scrollHeight;
-	}
+    function addMessage(role, text, error) {
+        const block = document.createElement("div");
+        block.className = "message " + (error ? "error" : role);
+        block.innerHTML = escapeHtml(text);
+        if (role === "assistant" && !error) {
+            const actions = document.createElement("div");
+            actions.className = "actions";
+            const insert = document.createElement("button");
+            insert.className = "secondary";
+            insert.textContent = "Insert";
+            insert.title = "Insert answer into the current editor";
+            insert.setAttribute("aria-label", "Insert answer into the current editor");
+            insert.onclick = () => vscode.postMessage({ type: "insert", text });
+            actions.appendChild(insert);
+            block.appendChild(actions);
+        }
+        messages.appendChild(block);
+        messages.scrollTop = messages.scrollHeight;
+    }
 
-	function send() {
-		const value = question.value.trim();
-		if (!value) {
-			return;
-		}
-		vscode.postMessage({
-			type: "send",
-			request: {
-				question: value,
-				includeSelection: document.getElementById("selection").checked,
-			},
-		});
-		question.value = "";
-	}
+    const questionEl = document.getElementById('question');
+    const sendBtn = document.getElementById('send');
+    const sendIcon = sendBtn.innerHTML;
+    const stopIcon = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/>
+            <path d="M5 6.5A1.5 1.5 0 0 1 6.5 5h3A1.5 1.5 0 0 1 11 6.5v3A1.5 1.5 0 0 1 9.5 11h-3A1.5 1.5 0 0 1 5 9.5z"/>
+        </svg>`;
 
-	document.getElementById("send").onclick = send;
-	document.getElementById("add").onclick = () => {
-		const selection = document.getElementById("selection");
-		selection.checked = !selection.checked;
-	};
-	document.getElementById("clear").onclick = () => {
-		messages.replaceChildren();
-		vscode.postMessage({ type: "clear" });
-	};
-	question.addEventListener("keydown", (event) => {
-		if (event.key === "Enter" && !event.shiftKey) {
-			event.preventDefault();
-			send();
-		}
-	});
-	window.addEventListener("message", (event) => {
-		const message = event.data;
-		if (message.type === "loading") {
-			loading.style.display = message.loading ? "block" : "none";
-		}
-		if (message.type === "message") {
-			addMessage(message.role, message.text, false);
-		}
-		if (message.type === "error") {
-			addMessage("assistant", message.text, true);
-		}
-	});
+    function send() {
+        if (isLoading) {
+            vscode.postMessage({ type: "cancel" });
+            return;
+        }
+        if (isComposing) {
+            return;
+        }
+        const value = questionEl.value.trim();
+        if (!value) {
+            return;
+        }
+        vscode.postMessage({
+            type: "send",
+            request: {
+                question: value,
+                includeSelection: document.getElementById("selection").checked,
+            },
+        });
+        questionEl.value = "";
+        syncSendState();
+    }
+
+    let isLoading = false;
+    let isComposing = false;
+
+    const isBlank = () => questionEl.value.trim().length === 0;
+
+    function syncSendState() {
+        if (isLoading) {
+            sendBtn.disabled = false;
+            sendBtn.innerHTML = stopIcon;
+            sendBtn.title = "Stop response";
+            sendBtn.setAttribute("aria-label", "Stop response");
+            return;
+        }
+        sendBtn.innerHTML = sendIcon;
+        sendBtn.title = "Send";
+        sendBtn.setAttribute("aria-label", "Send");
+        sendBtn.disabled = isBlank() || isLoading || isComposing;
+    }
+
+    questionEl.addEventListener('input', syncSendState);
+    questionEl.addEventListener('compositionstart', () => {
+        isComposing = true;
+        syncSendState();
+    });
+    questionEl.addEventListener('compositionend', () => {
+        isComposing = false;
+        syncSendState();
+    });
+
+    syncSendState(); // Send button disabled initially if blank
+
+    document.getElementById("send").onclick = send;
+    document.getElementById("add").onclick = () => {
+        const selection = document.getElementById("selection");
+        selection.checked = !selection.checked;
+    };
+    document.getElementById("clear").onclick = () => {
+        messages.replaceChildren();
+        vscode.postMessage({ type: "clear" });
+    };
+    questionEl.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            send();
+        }
+    });
+    window.addEventListener("message", (event) => {
+        const message = event.data;
+        if (message.type === "loading") {
+            isLoading = message.loading;
+            loading.style.display = message.loading ? "block" : "none";
+            syncSendState();
+        }
+        if (message.type === "message") {
+            addMessage(message.role, message.text, false);
+        }
+        if (message.type === "error") {
+            addMessage("assistant", message.text, true);
+        }
+        if (message.type === "contextUpdate") {
+            const label = (message.label || "").trim();
+            contextBadge.textContent = label;
+            contextBadge.hidden = !label;
+        }
+    });
+    vscode.postMessage({ type: "ready" });
 })();

@@ -23,21 +23,24 @@ export class BegetAiService {
 		return this.ask([{ role: "user", content: "Reply with exactly: OK" }]);
 	}
 
-	async ask(messages: ChatMessage[]): Promise<string> {
+	async ask(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
 		console.log("[Beget AI] Preparing chat completion request");
 		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
 		console.log(`[Beget AI] Model: ${this.config.model}`);
 		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
 			console.log("[Beget AI] Sending request");
-			const response = await this.client.chat.completions.create({
-				model: this.config.model,
-				messages: messages.map((message) => ({
-					role: message.role,
-					content: message.content,
-				})),
-				max_tokens: this.config.maxTokens,
-			});
+			const response = await this.client.chat.completions.create(
+				{
+					model: this.config.model,
+					messages: messages.map((message) => ({
+						role: message.role,
+						content: message.content,
+					})),
+					max_tokens: this.config.maxTokens,
+				},
+				{ signal },
+			);
 			console.log("[Beget AI] Response received");
 			this.lastUsage = {
 				promptTokens: response.usage?.prompt_tokens ?? 0,
