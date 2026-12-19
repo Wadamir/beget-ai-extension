@@ -177,7 +177,7 @@
         }
         if (message.type === "contextUpdate") {
             const label = (message.label || "").trim();
-            contextBadge.textContent = label;
+            contextBadge.textContent = label ? `📌 ${label}` : "";
             contextBadge.hidden = !label;
         }
     });
