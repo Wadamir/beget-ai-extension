@@ -2,8 +2,10 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.1.2",
-	"publisher": "beget",
+	"version": "0.1.4",
+	"publisher": "wadamir",
+	"license": "MIT",
+	"icon": "media/icon.png",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/Wadamir/beget-ai-extension.git"
@@ -15,15 +17,6 @@
 		"Other"
 	],
 	"main": "./out/extension.js",
-	"activationEvents": [
-		"onCommand:beget-ai.askCode",
-		"onCommand:beget-ai.fixCode",
-		"onCommand:beget-ai.setApiKey",
-		"onCommand:beget-ai.testConnection",
-		"onCommand:beget-ai.openChat",
-		"onCommand:beget-ai.selectModel",
-		"onView:begetAi.chatView"
-	],
 	"contributes": {
 		"viewsContainers": {
 			"activitybar": [

@@ -53,6 +53,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			undefined,
 			this.context.subscriptions,
 		);
+		const syncContext = () => this.pushEditorContext();
+		syncContext();
+		this.context.subscriptions.push(
+			vscode.window.onDidChangeActiveTextEditor(syncContext),
+			vscode.window.onDidChangeTextEditorSelection(syncContext),
+		);
 	}
 
 	async open(): Promise<void> {
@@ -159,5 +165,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private post(message: unknown): void {
 		void this.view?.webview.postMessage(message);
+	}
+
+	private pushEditorContext(): void {
+		const editor = vscode.window.activeTextEditor;
+		if (!editor) {
+			this.post({ type: "contextUpdate", label: "" });
+			return;
+		}
+		const fileName = editor.document.fileName.split(/[\\/]/).pop() ?? "";
+		const sel = editor.selection;
+		const from = sel.isEmpty ? 1 : sel.start.line + 1;
+		const to = sel.isEmpty ? editor.document.lineCount : sel.end.line + 1;
+		this.post({ type: "contextUpdate", label: `${fileName}:${from}-${to}` });
 	}
 }

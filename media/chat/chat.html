@@ -1,44 +1,48 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-	<meta charset="UTF-8">
-	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{CSP_IMG}} data:; style-src {{CSP_STYLE}}; script-src {{CSP_SCRIPT}};">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<link rel="stylesheet" href="{{CSS_URI}}">
-	<title>Beget AI Chat</title>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; img-src {{CSP_IMG}} data:; style-src {{CSP_STYLE}}; script-src {{CSP_SCRIPT}};">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="{{CSS_URI}}">
+    <title>Beget AI Chat</title>
 </head>
-<body
-	data-font-size="{{FONT_SIZE}}"
-	data-font-family="{{FONT_FAMILY}}"
-	data-active-model="{{ACTIVE_MODEL}}"
-	data-models="{{MODELS_JSON}}">
-	<header>
-		<strong>Beget AI Chat</strong>
-		<button id="clear" class="secondary" title="Clear chat">Clear</button>
-	</header>
-	<div id="messages"></div>
-	<div id="loading" class="loading">Thinking...</div>
-	<div class="composer">
-		<textarea id="question" placeholder="Поручите что угодно"></textarea>
-		<div class="toolbar">
-			<div class="left-actions">
-				<button id="add" class="plus" title="Include selected code" aria-label="Include selected code">+</button>
-				<label class="chip" title="Include selected code">
-					<input id="selection" type="checkbox" checked>
-					Selected code
-				</label>
-				<button class="chip" title="Current editor context">IDE Context</button>
-			</div>
-			<div class="right-actions">
-				<select id="modelSelect" class="model-select" title="Beget AI model"></select>
-				<button id="send" class="send" title="Send" aria-label="Send">
-					<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-						<path d="M16 8A8 8 0 1 0 0 8a8 8 0 0 0 16 0m-7.5 3.5a.5.5 0 0 1-1 0V5.707L5.354 7.854a.5.5 0 1 1-.708-.708l3-3a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 5.707z"/>
-					</svg>
-				</button>
-			</div>
-		</div>
-	</div>
-	<script nonce="{{NONCE}}" src="{{JS_URI}}"></script>
+
+<body data-font-size="{{FONT_SIZE}}" data-font-family="{{FONT_FAMILY}}" data-active-model="{{ACTIVE_MODEL}}"
+    data-models="{{MODELS_JSON}}">
+    <header>
+        <strong>Beget AI Chat</strong>
+        <button id="clear" class="secondary" title="Clear chat">Clear</button>
+    </header>
+    <div id="messages"></div>
+    <div id="loading" class="loading">Thinking...</div>
+    <div class="composer">
+        <div id="contextBadge" class="context-badge" hidden></div>
+        <textarea id="question" placeholder="Поручите что угодно"></textarea>
+        <div class="toolbar">
+            <div class="left-actions">
+                <button id="add" class="plus" title="Include selected code"
+                    aria-label="Include selected code">+</button>
+                <label class="chip" title="Include selected code">
+                    <input id="selection" type="checkbox" checked>
+                    Selected code
+                </label>
+                <button class="chip" title="Current editor context">IDE Context</button>
+                <select id="modelSelect" class="model-select" title="Beget AI model"></select>
+            </div>
+            <div class="right-actions">
+                <button id="send" class="send" title="Send" aria-label="Send">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16">
+                        <path
+                            d="M16 8A8 8 0 1 0 0 8a8 8 0 0 0 16 0m-7.5 3.5a.5.5 0 0 1-1 0V5.707L5.354 7.854a.5.5 0 1 1-.708-.708l3-3a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 5.707z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+    <script nonce="{{NONCE}}" src="{{JS_URI}}"></script>
 </body>
+
 </html>
