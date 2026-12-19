@@ -259,12 +259,15 @@ function parsePrice(rawValue: string | undefined): number {
 	if (!Number.isFinite(parsed)) {
 		return 0;
 	}
-	return Math.round(Math.max(0, parsed) * 100) / 100;
+	const rounded = Math.round((Math.max(0, parsed) + Number.EPSILON) * 100) / 100;
+	return Number.isFinite(rounded) ? rounded : 0;
 }
 
 function formatPrice(value: number): string {
-	const rounded = Math.round(value * 100) / 100;
-	return rounded
-		.toFixed(2)
-		.replace(/\.?0+$/, "");
+	const safeValue = Number.isFinite(value) ? value : 0;
+	return new Intl.NumberFormat("en-US", {
+		useGrouping: false,
+		minimumFractionDigits: 0,
+		maximumFractionDigits: 2,
+	}).format(safeValue);
 }

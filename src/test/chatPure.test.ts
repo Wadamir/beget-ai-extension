@@ -14,6 +14,12 @@ test("parseSlashCommand parses command and argument", () => {
 		argument: "selected code",
 	});
 	assert.equal(parseSlashCommand("ordinary question"), undefined);
+	assert.equal(parseSlashCommand("//cmd"), undefined);
+	assert.equal(parseSlashCommand("/"), undefined);
+	assert.deepEqual(parseSlashCommand("/fix\nline one\nline two"), {
+		command: "fix",
+		argument: "line one\nline two",
+	});
 });
 
 test("normalizeChatRules trims, removes empties and duplicates", () => {
@@ -21,12 +27,15 @@ test("normalizeChatRules trims, removes empties and duplicates", () => {
 		normalizeChatRules(["  Answer briefly ", "", "answer briefly", 42, "Use TypeScript"]),
 		["Answer briefly", "Use TypeScript"],
 	);
+	assert.deepEqual(normalizeChatRules(["Cafe\u0301", "Café"]), ["Cafe\u0301"]);
 });
 
 test("formatRoubles formats and rounds prices", () => {
 	assert.equal(formatRoubles(12.345), "12.35");
 	assert.equal(formatRoubles(12), "12");
+	assert.equal(formatRoubles(1.005), "1.01");
 	assert.equal(formatRoubles(Number.NaN), "0");
+	assert.equal(formatRoubles(Number.POSITIVE_INFINITY), "0");
 });
 
 test("calculateRequestCostRoubles accounts for cache and output tokens", () => {
@@ -37,17 +46,89 @@ test("calculateRequestCostRoubles accounts for cache and output tokens", () => {
 	assert.equal(cost, 8.8);
 });
 
+test("calculateRequestCostRoubles rejects invalid tokens and prices", () => {
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: Number.NaN, completionTokens: 100 },
+			{ inputPrice: 10, outputPrice: 20 },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100, completionTokens: -1 },
+			{ inputPrice: 10, outputPrice: 20 },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100, completionTokens: 100 },
+			{ inputPrice: 10, outputPrice: Number.POSITIVE_INFINITY },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100, completionTokens: 100 },
+			{ inputPrice: 10 },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100.5, completionTokens: 100 },
+			{ inputPrice: 10, outputPrice: 20 },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: Number.MAX_SAFE_INTEGER + 1, completionTokens: 100 },
+			{ inputPrice: 10, outputPrice: 20 },
+		),
+		undefined,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100, completionTokens: 100, cachedTokens: -1 },
+			{ inputPrice: 10, outputPrice: 20 },
+		),
+		undefined,
+	);
+});
+
+test("calculateRequestCostRoubles clamps cached tokens and rejects overflow", () => {
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100_000, completionTokens: 0, cachedTokens: 200_000 },
+			{ inputPrice: 10, cachedInputPrice: 2, outputPrice: 20 },
+		),
+		0.2,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 1_000_000, completionTokens: 1_000_000 },
+			{ inputPrice: Number.MAX_VALUE, outputPrice: Number.MAX_VALUE },
+		),
+		undefined,
+	);
+});
+
 test("formatChatMarkdown formats localized user and assistant sections", () => {
+	const messages = [
+		{ role: "system" as const, content: "Instructions" },
+		{ role: "user" as const, content: "Hello" },
+		{ role: "assistant" as const, content: "World" },
+	];
 	assert.equal(
 		formatChatMarkdown(
 			"Chat",
-			[
-				{ role: "user", content: "Hello" },
-				{ role: "assistant", content: "World" },
-			],
+			messages,
 			"User",
 			"Assistant",
 		),
 		"# Chat\n\n## User\n\nHello\n\n## Assistant\n\nWorld",
 	);
+	assert.equal(messages.length, 3);
 });

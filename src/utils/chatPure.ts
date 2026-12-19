@@ -1,10 +1,10 @@
 export interface SlashCommand {
-	command: string;
-	argument: string;
+	readonly command: string;
+	readonly argument: string;
 }
 
 export function parseSlashCommand(question: string): SlashCommand | undefined {
-	const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(question.trim());
+	const match = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(question.trim());
 	return match
 		? { command: match[1].toLowerCase(), argument: (match[2] || "").trim() }
 		: undefined;
@@ -21,7 +21,7 @@ export function normalizeChatRules(value: unknown): string[] {
 		}
 		const rule = item.trim();
 		if (rule) {
-			const key = rule.toLowerCase();
+			const key = rule.normalize("NFKC").toLowerCase();
 			if (!unique.has(key)) {
 				unique.set(key, rule);
 			}
@@ -32,15 +32,22 @@ export function normalizeChatRules(value: unknown): string[] {
 
 export function formatRoubles(value: number): string {
 	const safeValue = Number.isFinite(value) ? value : 0;
-	const rounded = Math.round(safeValue * 100) / 100;
-	return rounded.toFixed(2).replace(/\.?0+$/, "");
+	return new Intl.NumberFormat("en-US", {
+		useGrouping: false,
+		minimumFractionDigits: 0,
+		maximumFractionDigits: 2,
+	}).format(safeValue);
 }
 
 export interface ExportChatMessage {
-	role: "system" | "user" | "assistant";
-	content: string;
+	readonly role: "system" | "user" | "assistant";
+	readonly content: string;
 }
 
+/**
+ * Formats a chat export as Markdown. System messages are intentionally omitted;
+ * only user and assistant messages are included in the export.
+ */
 export function formatChatMarkdown(
 	title: string,
 	messages: readonly ExportChatMessage[],
@@ -58,17 +65,28 @@ export function formatChatMarkdown(
 }
 
 export interface RequestUsage {
-	promptTokens: number;
-	completionTokens: number;
-	cachedTokens?: number;
+	readonly promptTokens: number;
+	readonly completionTokens: number;
+	readonly cachedTokens?: number;
 }
 
 export interface ModelPricing {
-	inputPrice?: number;
-	outputPrice?: number;
-	cachedInputPrice?: number;
+	readonly inputPrice?: number;
+	readonly outputPrice?: number;
+	readonly cachedInputPrice?: number;
 }
 
+const TOKENS_PER_MILLION = 1_000_000;
+
+function isValidTokenCount(value: number): boolean {
+	return Number.isSafeInteger(value) && value >= 0;
+}
+
+function isValidPrice(value: number | undefined): value is number {
+	return value !== undefined && Number.isFinite(value) && value >= 0;
+}
+
+/** Calculates a cost in RUB using prices per 1,000,000 tokens. */
 export function calculateRequestCostRoubles(
 	usage: RequestUsage | undefined,
 	pricing: ModelPricing | undefined,
@@ -79,15 +97,34 @@ export function calculateRequestCostRoubles(
 	if (pricing.inputPrice === undefined && pricing.outputPrice === undefined && pricing.cachedInputPrice === undefined) {
 		return undefined;
 	}
-	const promptTokens = Math.max(0, usage.promptTokens);
-	const cachedTokens = Math.min(promptTokens, Math.max(0, usage.cachedTokens ?? 0));
-	const regularInputTokens = promptTokens - cachedTokens;
-	const inputPrice = pricing.inputPrice ?? 0;
-	const cachedPrice = pricing.cachedInputPrice ?? (pricing.inputPrice ?? 0);
-	const outputPrice = pricing.outputPrice ?? 0;
-	return (
-		(regularInputTokens / 1_000_000) * inputPrice +
-		(cachedTokens / 1_000_000) * cachedPrice +
-		(usage.completionTokens / 1_000_000) * outputPrice
-	);
+
+	const promptTokens = usage.promptTokens;
+	const completionTokens = usage.completionTokens;
+	const cachedTokens = usage.cachedTokens ?? 0;
+	const inputPrice = pricing.inputPrice;
+	const outputPrice = pricing.outputPrice;
+	const cachedInputPrice = pricing.cachedInputPrice;
+	if (
+		!isValidTokenCount(promptTokens) ||
+		!isValidTokenCount(completionTokens) ||
+		!isValidTokenCount(cachedTokens)
+	) {
+		return undefined;
+	}
+	if (
+		!isValidPrice(inputPrice) ||
+		!isValidPrice(outputPrice) ||
+		(cachedInputPrice !== undefined && !isValidPrice(cachedInputPrice))
+	) {
+		return undefined;
+	}
+
+	const clampedCachedTokens = Math.min(promptTokens, cachedTokens);
+	const regularInputTokens = promptTokens - clampedCachedTokens;
+	const cachedPrice = cachedInputPrice ?? inputPrice;
+	const cost =
+		(regularInputTokens / TOKENS_PER_MILLION) * inputPrice +
+		(clampedCachedTokens / TOKENS_PER_MILLION) * cachedPrice +
+		(completionTokens / TOKENS_PER_MILLION) * outputPrice;
+	return Number.isFinite(cost) ? cost : undefined;
 }

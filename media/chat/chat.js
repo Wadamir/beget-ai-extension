@@ -49,10 +49,13 @@
     deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
     deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
     function formatRoubles(value) {
-        const rounded = Math.round((Number(value) || 0) * 100) / 100;
-        return rounded
-            .toFixed(2)
-            .replace(/\.?0+$/, "");
+        const numericValue = Number(value);
+        const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
+        return new Intl.NumberFormat("en-US", {
+            useGrouping: false,
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 2,
+        }).format(safeValue);
     }
     function renderModels(list, currentCode) {
         modelSelect.replaceChildren();
