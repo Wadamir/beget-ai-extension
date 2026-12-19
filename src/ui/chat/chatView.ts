@@ -246,12 +246,26 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			}
 
 			const session = this.sessions.getOrCreateActive();
+			if (!session) {
+				return;
+			}
 			requestSessionId = session.id;
+			const contextReference =
+				target && codeContext
+					? {
+							filePath: vscode.workspace.asRelativePath(target.document.uri, false),
+							startLine: target.selection.isEmpty ? 1 : target.selection.start.line + 1,
+							endLine: target.selection.isEmpty
+								? target.document.lineCount
+								: target.selection.end.line + 1,
+						}
+					: undefined;
 			this.sessions.appendMessage(session.id, {
 				role: "user",
 				content: question,
 				createdAt: requestStartedAt,
 				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
+				context: contextReference,
 			});
 			this.postSessionSummaries();
 			this.post({
@@ -382,6 +396,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				await this.context.workspaceState.update(this.chatRulesKey, rules);
 			}
 			const session = this.sessions.getOrCreateActive();
+			if (!session) {
+				return true;
+			}
 			this.sessions.appendMessage(session.id, {
 				role: "user",
 				content: `/remember ${argument}`,
@@ -467,6 +484,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private postHydratedState(): void {
 		const session = this.sessions.getOrCreateActive();
+		if (!session) {
+			return;
+		}
 		this.activeModelCode = getModel(this.context);
 		this.post({
 			type: "hydrate",

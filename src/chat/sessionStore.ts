@@ -14,6 +14,11 @@ export interface ChatMessage {
 	content: string;
 	createdAt: number;
 	metadata?: ChatMessageMetadata;
+	context?: {
+		filePath: string;
+		startLine: number;
+		endLine: number;
+	};
 }
 
 export interface ChatSession {
@@ -33,8 +38,9 @@ interface PersistedState {
 
 const STORAGE_KEY = "begetAi.chat.sessions";
 const MAX_SESSIONS = 50;
-const MAX_MESSAGES_PER_SESSION = 500;
-const MAX_MESSAGE_CHARS = 100_000;
+const MAX_MESSAGES_PER_SESSION = 300;
+const MAX_MESSAGE_CHARS = 20_000;
+const MAX_STATE_CHARS = 3_000_000;
 const SAVE_DEBOUNCE_MS = 300;
 const EMPTY_STATE: PersistedState = {
 	version: 1,
@@ -47,23 +53,25 @@ export class SessionStore implements vscode.Disposable {
 	private timer: NodeJS.Timeout | undefined;
 	private disposed = false;
 	private persistErrorNotified = false;
+	private flushQueue: Promise<void> = Promise.resolve();
 
 	constructor(private readonly memento: vscode.Memento) {
 		this.state = this.load();
 	}
 
 	get sessions(): readonly ChatSession[] {
-		return this.state.sessions.map((session) => ({
-			...session,
-			messages: session.messages.map((message) => ({ ...message })),
-		}));
+		return this.state.sessions.map((session) => this.copySession(session));
 	}
 
 	get activeSession(): ChatSession | undefined {
-		return this.state.sessions.find((item) => item.id === this.state.activeSessionId);
+		const session = this.state.sessions.find((item) => item.id === this.state.activeSessionId);
+		return session ? this.copySession(session) : undefined;
 	}
 
-	getOrCreateActive(): ChatSession {
+	getOrCreateActive(): ChatSession | undefined {
+		if (this.disposed) {
+			return undefined;
+		}
 		const existing = this.activeSession;
 		if (existing) {
 			return existing;
@@ -71,18 +79,9 @@ export class SessionStore implements vscode.Disposable {
 		return this.createNew();
 	}
 
-	createNew(): ChatSession {
+	createNew(): ChatSession | undefined {
 		if (this.disposed) {
-			return (
-				this.activeSession ?? {
-					id: randomUUID(),
-					title: vscode.l10n.t("New chat"),
-					titleIsDefault: true,
-					createdAt: Date.now(),
-					updatedAt: Date.now(),
-					messages: [],
-				}
-			);
+			return undefined;
 		}
 		const now = Date.now();
 		const session: ChatSession = {
@@ -97,12 +96,12 @@ export class SessionStore implements vscode.Disposable {
 		this.state.activeSessionId = session.id;
 		this.trim();
 		this.scheduleSave();
-		return session;
+		return this.copySession(session);
 	}
 
 	setActive(sessionId: string): ChatSession | undefined {
 		if (this.disposed) {
-			return this.activeSession;
+			return undefined;
 		}
 		const session = this.state.sessions.find((item) => item.id === sessionId);
 		if (!session) {
@@ -110,7 +109,7 @@ export class SessionStore implements vscode.Disposable {
 		}
 		this.state.activeSessionId = sessionId;
 		this.scheduleSave();
-		return session;
+		return this.copySession(session);
 	}
 
 	appendMessage(sessionId: string, message: ChatMessage): void {
@@ -123,8 +122,10 @@ export class SessionStore implements vscode.Disposable {
 		}
 		const normalizedMessage: ChatMessage = {
 			...message,
-			content: message.content.slice(0, MAX_MESSAGE_CHARS),
+			content: this.truncateCodePoints(message.content, MAX_MESSAGE_CHARS),
 			createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
+			metadata: message.metadata ? { ...message.metadata } : undefined,
+			context: message.context ? { ...message.context } : undefined,
 		};
 		session.messages.push(normalizedMessage);
 		if (session.messages.length > MAX_MESSAGES_PER_SESSION) {
@@ -149,12 +150,19 @@ export class SessionStore implements vscode.Disposable {
 		if (session.messages[session.messages.length - 1]?.role === role) {
 			session.messages.pop();
 			session.updatedAt = Date.now();
+			if (!session.messages.some((message) => message.role === "user")) {
+				session.title = vscode.l10n.t("New chat");
+				session.titleIsDefault = true;
+			}
 			this.scheduleSave();
 		}
 	}
 
 	delete(sessionId: string): ChatSession | undefined {
 		if (this.disposed) {
+			return undefined;
+		}
+		if (!this.state.sessions.some((session) => session.id === sessionId)) {
 			return this.activeSession;
 		}
 		this.state.sessions = this.state.sessions.filter((session) => session.id !== sessionId);
@@ -165,17 +173,20 @@ export class SessionStore implements vscode.Disposable {
 		return this.activeSession;
 	}
 
-	clearActiveMessages(): ChatSession {
-		const session = this.getOrCreateActive();
+	clearActiveMessages(): ChatSession | undefined {
 		if (this.disposed) {
-			return session;
+			return undefined;
+		}
+		const session = this.state.sessions.find((item) => item.id === this.state.activeSessionId);
+		if (!session) {
+			return undefined;
 		}
 		session.messages = [];
 		session.title = vscode.l10n.t("New chat");
 		session.titleIsDefault = true;
 		session.updatedAt = Date.now();
 		this.scheduleSave();
-		return session;
+		return this.copySession(session);
 	}
 
 	async flush(): Promise<void> {
@@ -183,20 +194,27 @@ export class SessionStore implements vscode.Disposable {
 			clearTimeout(this.timer);
 			this.timer = undefined;
 		}
-		try {
-			await this.memento.update(STORAGE_KEY, this.state);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : "Unknown storage error";
-			console.error("[Beget AI] Failed to persist chat sessions:", message);
-			if (!this.persistErrorNotified) {
-				this.persistErrorNotified = true;
-				void vscode.window.showWarningMessage(
-					vscode.l10n.t(
-						"Chat history could not be saved. Storage may be full or temporarily unavailable.",
-					),
-				);
+		const write = async (): Promise<void> => {
+			this.enforceStateBudget();
+			try {
+				await this.memento.update(STORAGE_KEY, this.state);
+				this.persistErrorNotified = false;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "Unknown storage error";
+				console.error("[Beget AI] Failed to persist chat sessions:", message);
+				if (!this.persistErrorNotified) {
+					this.persistErrorNotified = true;
+					void vscode.window.showWarningMessage(
+						vscode.l10n.t(
+							"Chat history could not be saved. Storage may be full or temporarily unavailable.",
+						),
+					);
+				}
 			}
-		}
+		};
+		const current = this.flushQueue.then(write, write);
+		this.flushQueue = current;
+		await current;
 	}
 
 	dispose(): void {
@@ -245,8 +263,15 @@ export class SessionStore implements vscode.Disposable {
 					)
 					.map((message) => ({
 						...message,
-						content: message.content.slice(0, MAX_MESSAGE_CHARS),
+						content: this.truncateCodePoints(message.content, MAX_MESSAGE_CHARS),
 						createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
+						context:
+							message.context &&
+							typeof message.context.filePath === "string" &&
+							typeof message.context.startLine === "number" &&
+							typeof message.context.endLine === "number"
+								? { ...message.context }
+								: undefined,
 					}))
 					.slice(-MAX_MESSAGES_PER_SESSION),
 			}));
@@ -270,18 +295,68 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	private getMostRecentSession(): ChatSession | undefined {
-		return [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+		let newest: ChatSession | undefined;
+		for (const session of this.state.sessions) {
+			if (!newest || session.updatedAt > newest.updatedAt) {
+				newest = session;
+			}
+		}
+		return newest;
 	}
 
 	private createTitle(content: string): string {
 		const normalized = content.replace(/\s+/g, " ").trim();
-		if (normalized.length <= 60) {
+		const points = Array.from(normalized);
+		if (points.length <= 60) {
 			return normalized || vscode.l10n.t("New chat");
 		}
-		const truncated = normalized.slice(0, 60);
+		const truncated = points.slice(0, 60).join("");
 		const lastSpace = truncated.lastIndexOf(" ");
 		const title = (lastSpace >= 30 ? truncated.slice(0, lastSpace) : truncated).trim();
 		return `${title}…`;
+	}
+
+	private truncateCodePoints(value: string, limit: number): string {
+		const points = Array.from(value);
+		return points.length > limit ? points.slice(0, limit).join("") : value;
+	}
+
+	private copySession(session: ChatSession): ChatSession {
+		return {
+			...session,
+			messages: session.messages.map((message) => ({
+				...message,
+				metadata: message.metadata ? { ...message.metadata } : undefined,
+				context: message.context ? { ...message.context } : undefined,
+			})),
+		};
+	}
+
+	private enforceStateBudget(): void {
+		let serializedLength = JSON.stringify(this.state).length;
+		while (this.state.sessions.length > 1 && serializedLength > MAX_STATE_CHARS) {
+			const oldest = [...this.state.sessions].sort((a, b) => a.updatedAt - b.updatedAt)[0];
+			this.state.sessions = this.state.sessions.filter((session) => session.id !== oldest.id);
+			if (this.state.activeSessionId === oldest.id) {
+				this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
+			}
+			serializedLength = JSON.stringify(this.state).length;
+		}
+
+		while (serializedLength > MAX_STATE_CHARS) {
+			let removed = false;
+			for (const session of this.state.sessions) {
+				if (session.messages.length > 1) {
+					session.messages.splice(0, Math.ceil(session.messages.length / 2));
+					removed = true;
+					break;
+				}
+			}
+			if (!removed) {
+				break;
+			}
+			serializedLength = JSON.stringify(this.state).length;
+		}
 	}
 
 	private trim(): void {
