@@ -164,11 +164,30 @@ button.secondary {
 }
 
 .context-badge-icon {
-    width: 13px;
-    height: 13px;
-    flex: 0 0 13px;
-    fill: var(--vscode-charts-blue);
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    color: #fff;
+    font-size: 8px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.3px;
 }
+
+.file-icon-yellow { background: #b89a00; }
+.file-icon-blue { background: #3178c6; }
+.file-icon-purple { background: #7c4dcc; }
+.file-icon-pink { background: #c6538c; }
+.file-icon-orange { background: #c95d27; }
+.file-icon-green { background: #4a9a63; }
+.file-icon-red { background: #b84a4a; }
+.file-icon-indigo { background: #6566b2; }
+.file-icon-cyan { background: #348fa1; }
+.file-icon-gray { background: #68737d; }
 
 #contextBadgeLabel {
     max-width: 100%;

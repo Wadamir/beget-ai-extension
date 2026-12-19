@@ -373,13 +373,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
 		const sel = target.selection;
 		if (sel.isEmpty) {
-			this.post({ type: "contextUpdate", label: fileName });
+			this.post({ type: "contextUpdate", label: fileName, fileName });
 			return;
 		}
 		const from = sel.start.line + 1;
 		const to = sel.end.line + 1;
 		const range = from === to ? String(from) : `${from}-${to}`;
-		this.post({ type: "contextUpdate", label: `${fileName}:${range}` });
+		this.post({ type: "contextUpdate", label: `${fileName}:${range}`, fileName });
 	}
 
 	private getLastTextTarget(): EditTarget | undefined {

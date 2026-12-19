@@ -24,6 +24,7 @@
     const loading = document.getElementById("loading");
     const contextBadge = document.getElementById("contextBadge");
     const contextBadgeLabel = document.getElementById("contextBadgeLabel");
+    const contextBadgeIcon = document.getElementById("contextBadgeIcon");
     let loadingTimer = null;
     let loadingStartedAt = 0;
     let loadingStatusTimer = null;
@@ -356,6 +357,51 @@
             const label = (message.label || "").trim();
             contextBadgeLabel.textContent = label;
             contextBadge.hidden = !label;
+            const fileName = (message.fileName || label).trim();
+            const extension = fileName.includes(".")
+                ? fileName.split(".").pop().toLowerCase()
+                : "";
+            const fileTypes = {
+                js: ["JS", "yellow"],
+                jsx: ["JSX", "yellow"],
+                mjs: ["MJS", "yellow"],
+                cjs: ["CJS", "yellow"],
+                ts: ["TS", "blue"],
+                tsx: ["TSX", "blue"],
+                css: ["CSS", "purple"],
+                scss: ["SCSS", "pink"],
+                sass: ["SASS", "pink"],
+                less: ["LESS", "purple"],
+                html: ["HTML", "orange"],
+                htm: ["HTML", "orange"],
+                json: ["{}", "yellow"],
+                md: ["MD", "gray"],
+                py: ["PY", "green"],
+                rb: ["RB", "red"],
+                php: ["PHP", "indigo"],
+                java: ["JAVA", "red"],
+                c: ["C", "blue"],
+                h: ["H", "blue"],
+                cpp: ["C++", "blue"],
+                cs: ["C#", "green"],
+                go: ["GO", "cyan"],
+                rs: ["RS", "orange"],
+                swift: ["SWIFT", "orange"],
+                kt: ["KT", "purple"],
+                sh: ["SH", "green"],
+                bash: ["SH", "green"],
+                zsh: ["SH", "green"],
+                sql: ["SQL", "cyan"],
+                vue: ["VUE", "green"],
+                svelte: ["SV", "orange"],
+                xml: ["XML", "orange"],
+                yaml: ["YML", "red"],
+                yml: ["YML", "red"],
+                toml: ["TOML", "orange"],
+            };
+            const [iconText, color] = fileTypes[extension] || [extension ? extension.toUpperCase().slice(0, 4) : "FILE", "gray"];
+            contextBadgeIcon.textContent = iconText;
+            contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${color}`;
         }
     });
     vscode.postMessage({ type: "ready" });
