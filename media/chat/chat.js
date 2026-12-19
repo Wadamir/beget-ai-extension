@@ -1,4 +1,8 @@
 (function () {
+	/** @typedef {{ code: string, name?: string, inputPrice?: number, outputPrice?: number }} ChatModel */
+	/** @typedef {{ id: string, title?: string }} ChatSession */
+	/** @typedef {{type: string, [key: string]: unknown}} ChatWebviewMessage */
+
 	const vscode = acquireVsCodeApi();
 	const body = document.body;
 	const SCROLL_NEAR_BOTTOM_PX = 32;
@@ -9,6 +13,24 @@
 	const MIN_FONT_SIZE = 10;
 	const MAX_FONT_SIZE = 24;
 	const DEFAULT_FONT_SIZE = 13;
+	const MESSAGE_TYPES = Object.freeze({
+		ready: "ready",
+		send: "send",
+		cancel: "cancel",
+		insert: "insert",
+		applyDiff: "applyDiff",
+		switchModel: "switchModel",
+		switchReasoningEffort: "switchReasoningEffort",
+		switchSession: "switchSession",
+		newSession: "newSession",
+		deleteSession: "deleteSession",
+		renameSession: "renameSession",
+		searchSessions: "searchSessions",
+		exportSession: "exportSession",
+		manageModels: "manageModels",
+		openAttachmentMenu: "openAttachmentMenu",
+		removeAttachment: "removeAttachment",
+	});
 	function normalizeFontSize(value) {
 		const numericValue = Number.parseFloat(value);
 		return Number.isFinite(numericValue) && numericValue > 0
@@ -91,6 +113,13 @@
 		return typeof value === "string" && value ? value : fallback;
 	}
 
+	function setAriaLabel(element, key, fallback) {
+		const label = t(key, fallback);
+		element.title = label;
+		element.setAttribute("aria-label", label);
+	}
+
+	/** @param {ChatWebviewMessage} message */
 	function postMessage(message) {
 		try {
 			vscode.postMessage(message);
@@ -99,9 +128,8 @@
 		}
 	}
 
-	let SLASH_COMMANDS = [];
 	function buildSlashCommands() {
-		SLASH_COMMANDS = [
+		return [
 			{ cmd: "/remember", desc: t("rememberDesc", "/remember"), instant: false },
 			{ cmd: "/rules", desc: t("rulesDesc", "/rules"), instant: false },
 			{ cmd: "/explain", desc: t("explainDesc", "/explain"), instant: false },
@@ -111,18 +139,27 @@
 			{ cmd: "/clear", desc: t("clearDesc", "/clear"), instant: false },
 		];
 	}
+	const SLASH_COMMANDS = buildSlashCommands();
 
 	let resizeQuestionFrame = null;
+	let textareaMetrics = null;
 	const resizeQuestion = () => {
 		if (resizeQuestionFrame !== null) {
 			cancelAnimationFrame(resizeQuestionFrame);
 		}
 		resizeQuestionFrame = requestAnimationFrame(() => {
 			resizeQuestionFrame = null;
-			const style = getComputedStyle(questionEl);
-			const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15;
-			const paddingTop = Number.parseFloat(style.paddingTop) || 0;
-			const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
+			if (!textareaMetrics) {
+				const style = getComputedStyle(questionEl);
+				textareaMetrics = {
+					lineHeight: Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15,
+					paddingTop: Number.parseFloat(style.paddingTop) || 0,
+					paddingBottom: Number.parseFloat(style.paddingBottom) || 0,
+				};
+			}
+			const lineHeight = textareaMetrics.lineHeight;
+			const paddingTop = textareaMetrics.paddingTop;
+			const paddingBottom = textareaMetrics.paddingBottom;
 			const verticalPadding = paddingTop + paddingBottom;
 			const minHeight = lineHeight + verticalPadding;
 			const maxHeight = lineHeight * MAX_VISIBLE_LINES + verticalPadding;
@@ -137,11 +174,9 @@
 	function applyTranslations() {
 		const messageLabel = t("message", "Message");
 		questionEl.placeholder = t("messagePlaceholder", "Ask me anything");
-		questionEl.title = messageLabel;
-		questionEl.setAttribute("aria-label", messageLabel);
-		slashMenu.setAttribute("aria-label", t("slashCommands", "Slash commands"));
-		manageModelsBtn.title = t("manageModels", "");
-		manageModelsBtn.setAttribute("aria-label", t("manageModels", ""));
+		setAriaLabel(questionEl, "message", messageLabel);
+		setAriaLabel(slashMenu, "slashCommands", "Slash commands");
+		setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
 		modelSelect.title = t("model", "");
 		reasoningEffortSelect.title = t("reasoningEffort", "Reasoning effort");
 		reasoningEffortSelect.setAttribute("aria-label", t("reasoningEffort", "Reasoning effort"));
@@ -168,7 +203,8 @@
 		renameSessionBtn.setAttribute("aria-label", t("renameChat", "Rename chat"));
 		addContextBtn.title = t("addContext", "Add context");
 		addContextBtn.setAttribute("aria-label", t("addContext", "Add context"));
-		buildSlashCommands();
+		const updatedSlashCommands = buildSlashCommands();
+		SLASH_COMMANDS.splice(0, SLASH_COMMANDS.length, ...updatedSlashCommands);
 	}
 	applyTranslations();
 	let roublesFormatter = null;
@@ -185,11 +221,12 @@
 			roublesFormatter = new Intl.NumberFormat(numberLocale, {
 				useGrouping: true,
 				minimumFractionDigits: 0,
-				maximumFractionDigits: 2,
+				maximumFractionDigits: 4,
 			});
 		}
 		return roublesFormatter.format(safeValue);
 	}
+	/** @param {ChatModel[]} list */
 	function renderModels(list, currentCode) {
 		const validModels = Array.isArray(list)
 			? list.filter((model) => model && typeof model === "object" && typeof model.code === "string")
@@ -199,10 +236,11 @@
 		for (const model of validModels) {
 			const option = document.createElement("option");
 			option.value = model.code;
-			const priceHint =
-				model.inputPrice || model.outputPrice
-					? ` · ${formatRoubles(model.inputPrice ?? 0)}/${formatRoubles(model.outputPrice ?? 0)} ₽`
-					: "";
+			const hasInputPrice = typeof model.inputPrice === "number" && Number.isFinite(model.inputPrice);
+			const hasOutputPrice = typeof model.outputPrice === "number" && Number.isFinite(model.outputPrice);
+			const priceHint = hasInputPrice || hasOutputPrice
+				? ` · ${hasInputPrice ? formatRoubles(model.inputPrice) : "—"}/${hasOutputPrice ? formatRoubles(model.outputPrice) : "—"} ₽`
+				: "";
 			option.textContent = `${model.name || model.code || "—"}${priceHint}`;
 			fragment.appendChild(option);
 		}
@@ -216,14 +254,14 @@
 	modelSelect.addEventListener("change", () => {
 		if (modelSelect.value && modelSelect.value !== activeModel) {
 			activeModel = modelSelect.value;
-			postMessage({ type: "switchModel", code: activeModel });
+			postMessage({ type: MESSAGE_TYPES.switchModel, code: activeModel });
 		}
 	});
 	reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(activeReasoningEffort)
 		? activeReasoningEffort
 		: "auto";
 	reasoningEffortSelect.addEventListener("change", () => {
-		postMessage({ type: "switchReasoningEffort", effort: reasoningEffortSelect.value });
+		postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: reasoningEffortSelect.value });
 	});
 	let activeSessionId = "";
 	function updateSessionButtons() {
@@ -260,21 +298,21 @@
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
 		updateSessionButtons();
-		postMessage({ type: "switchSession", id: selectedSessionId });
+		postMessage({ type: MESSAGE_TYPES.switchSession, id: selectedSessionId });
 	});
 	newSessionBtn.addEventListener("click", () => {
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
-		postMessage({ type: "newSession" });
+		postMessage({ type: MESSAGE_TYPES.newSession });
 	});
 	deleteSessionBtn.addEventListener("click", () => {
 		if (activeSessionId) {
-			postMessage({ type: "deleteSession", id: activeSessionId });
+			postMessage({ type: MESSAGE_TYPES.deleteSession, id: activeSessionId });
 		}
 	});
 	renameSessionBtn.addEventListener("click", () => {
 		if (activeSessionId) {
-			postMessage({ type: "renameSession" });
+			postMessage({ type: MESSAGE_TYPES.renameSession });
 		}
 	});
 	let sessionSearchTimer = null;
@@ -288,16 +326,17 @@
 		clearSessionSearchTimer();
 		sessionSearchTimer = setTimeout(() => {
 			sessionSearchTimer = null;
-			postMessage({ type: "searchSessions", query: sessionSearch.value.trim() });
+			postMessage({ type: MESSAGE_TYPES.searchSessions, query: sessionSearch.value.trim() });
 		}, SEARCH_DEBOUNCE_MS);
 	});
 	exportSessionBtn.addEventListener("click", () => {
-		postMessage({ type: "exportSession" });
+		postMessage({ type: MESSAGE_TYPES.exportSession });
 	});
 	manageModelsBtn.addEventListener("click", () => {
-		postMessage({ type: "manageModels" });
+		postMessage({ type: MESSAGE_TYPES.manageModels });
 	});
-	window.addEventListener("blur", () => clearSessionSearchTimer());
+	const lifecycleController = new AbortController();
+	window.addEventListener("blur", () => clearSessionSearchTimer(), { signal: lifecycleController.signal });
 	window.addEventListener("pagehide", () => {
 		clearSessionSearchTimer();
 		if (resizeQuestionFrame !== null) {
@@ -305,7 +344,8 @@
 			resizeQuestionFrame = null;
 		}
 		stopLoadingIndicator();
-	});
+		lifecycleController.abort();
+	}, { signal: lifecycleController.signal });
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) {
 			clearSessionSearchTimer();
@@ -315,7 +355,7 @@
 			}
 			stopLoadingIndicator();
 		}
-	});
+	}, { signal: lifecycleController.signal });
 
 	function isNearBottom() {
 		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < SCROLL_NEAR_BOTTOM_PX;
@@ -326,22 +366,29 @@
 		}
 	}
 	addContextBtn.addEventListener("click", () => {
-		postMessage({ type: "openAttachmentMenu" });
+		postMessage({ type: MESSAGE_TYPES.openAttachmentMenu });
 	});
 	let loadingTimer = null;
 	let loadingStartedAt = 0;
 	let loadingStatusTimer = null;
 	let streamingAssistantRow = null;
+	let timeFormatter = null;
+	let timeFormatterLocale = "";
 
 	function formatTime(value) {
 		const date = value ? new Date(value) : new Date();
 		if (Number.isNaN(date.getTime())) {
 			return "—";
 		}
-		return date.toLocaleTimeString(resolveLocale(), {
-			hour: "2-digit",
-			minute: "2-digit",
-		});
+		const numberLocale = resolveLocale();
+		if (!timeFormatter || timeFormatterLocale !== numberLocale) {
+			timeFormatterLocale = numberLocale;
+			timeFormatter = new Intl.DateTimeFormat(numberLocale, {
+				hour: "2-digit",
+				minute: "2-digit",
+			});
+		}
+		return timeFormatter.format(date);
 	}
 
 	function formatDuration(milliseconds) {
@@ -466,11 +513,15 @@
 		button.classList.add("copied");
 		button.title = t("copied", "Copied");
 		button.setAttribute("aria-label", t("copied", "Copied"));
-		setTimeout(() => {
+		if (button.dataset.copyTimer) {
+			clearTimeout(Number(button.dataset.copyTimer));
+		}
+		button.dataset.copyTimer = String(setTimeout(() => {
 			button.classList.remove("copied");
 			button.title = t("copy", "Copy answer");
 			button.setAttribute("aria-label", t("copy", "Copy answer"));
-		}, COPY_FEEDBACK_MS);
+			delete button.dataset.copyTimer;
+		}, COPY_FEEDBACK_MS));
 	}
 
 	function createCopyButton(text) {
@@ -529,14 +580,14 @@
 			diffBtn.textContent = t("applyDiff", "Apply (Diff)");
 			diffBtn.title = t("applyDiff", "Apply (Diff)");
 			diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
-			diffBtn.addEventListener("click", () => postMessage({ type: "applyDiff", text: cleanCode }));
+			diffBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.applyDiff, text: cleanCode }));
 
 			const insertBtn = document.createElement("button");
 			insertBtn.className = "secondary";
 			insertBtn.textContent = t("insert", "Insert");
 			insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
 			insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
-			insertBtn.addEventListener("click", () => postMessage({ type: "insert", text: cleanCode }));
+			insertBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.insert, text: cleanCode }));
 
 			const pre = document.createElement("pre");
 			pre.textContent = cleanCode;
@@ -612,7 +663,7 @@
 
 	function send() {
 		if (isLoading) {
-			postMessage({ type: "cancel" });
+			postMessage({ type: MESSAGE_TYPES.cancel });
 			return;
 		}
 		if (isComposing) {
@@ -623,7 +674,7 @@
 			return;
 		}
 		postMessage({
-			type: "send",
+			type: MESSAGE_TYPES.send,
 			request: { question: value },
 		});
 		questionEl.value = "";
@@ -888,6 +939,7 @@
 		if (message.type === "configurationUpdated") {
 			const updatedFontSize = normalizeFontSize(message.fontSize);
 			fontSize = updatedFontSize;
+			textareaMetrics = null;
 			body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
 			body.style.setProperty(
 				"--beget-chat-font-family",
@@ -943,7 +995,7 @@
 				remove.title = t("removeAttachment", "Remove attachment");
 				remove.setAttribute("aria-label", t("removeAttachment", "Remove attachment"));
 				remove.addEventListener("click", () => {
-					postMessage({ type: "removeAttachment", id: item.id });
+					postMessage({ type: MESSAGE_TYPES.removeAttachment, id: item.id });
 				});
 				pill.appendChild(remove);
 				extraBadges.appendChild(pill);
@@ -959,5 +1011,5 @@
 			contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(fileName)}`;
 		}
 	});
-	postMessage({ type: "ready" });
+	postMessage({ type: MESSAGE_TYPES.ready });
 })();
