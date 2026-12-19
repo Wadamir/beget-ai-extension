@@ -8,74 +8,77 @@ export interface ThinkTagSplit {
 	readonly reasoning: string;
 }
 
+const THINK_TAG_NAMES = [
+	"think",
+	"thinking",
+	"analysis",
+	"analysis_channel",
+	"reasoning",
+] as const;
+const META_TAG_NAMES = ["meta", "metadata", "tool_call"] as const;
+const ANSWER_TAG_NAMES = ["final", "answer", "response"] as const;
+const ALL_TAG_NAMES = [
+	...THINK_TAG_NAMES,
+	...META_TAG_NAMES,
+	...ANSWER_TAG_NAMES,
+] as const;
+
+const TAG_PATTERN = new RegExp(
+	`</?(?:${ALL_TAG_NAMES.join("|")})>`,
+	"gi",
+);
+
 export function splitThinkTags(rawText: string): ThinkTagSplit {
 	const normalizedText = normalizeChannelMarkers(rawText);
 	let answer = "";
 	let reasoning = "";
 	let index = 0;
 	let mode: "answer" | "reasoning" | "meta" = "answer";
-	const tagPattern = /<\/?(?:think(?:ing)?|analysis(?:_channel)?|reasoning|final|answer|response|meta(?:data)?|tool_call)>/gi;
 
 	for (;;) {
-		tagPattern.lastIndex = index;
-		const match = tagPattern.exec(normalizedText);
+		TAG_PATTERN.lastIndex = index;
+		const match = TAG_PATTERN.exec(normalizedText);
 		if (!match) {
 			const remaining = normalizedText.slice(index);
-			appendVisibleText(remaining, mode, (text) => {
-				if (mode === "reasoning") {
-					reasoning += text;
-				} else if (mode === "answer") {
-					answer += text;
-				}
-			});
+			appendVisibleText(remaining, mode, answerOrReasoningAppender);
 			break;
 		}
 
 		const textBeforeTag = normalizedText.slice(index, match.index);
-		appendVisibleText(textBeforeTag, mode, (text) => {
-			if (mode === "reasoning") {
-				reasoning += text;
-			} else if (mode === "answer") {
-				answer += text;
-			}
-		});
+		appendVisibleText(textBeforeTag, mode, answerOrReasoningAppender);
 
 		const tag = match[0].toLowerCase();
 		if (tag.startsWith("</")) {
 			const name = tag.slice(2, -1);
 			if (
-				name === "think"
-				|| name === "thinking"
-				|| name === "analysis"
-				|| name === "analysis_channel"
-				|| name === "reasoning"
+				(THINK_TAG_NAMES as readonly string[]).includes(name)
+				|| (META_TAG_NAMES as readonly string[]).includes(name)
+				|| (ANSWER_TAG_NAMES as readonly string[]).includes(name)
 			) {
-				mode = "answer";
-			} else if (name === "meta" || name === "metadata" || name === "tool_call") {
-				mode = "answer";
-			} else if (name === "final" || name === "answer" || name === "response") {
 				mode = "answer";
 			}
 		} else {
 			const name = tag.slice(1, -1);
-			if (
-				name === "think"
-				|| name === "thinking"
-				|| name === "analysis"
-				|| name === "analysis_channel"
-				|| name === "reasoning"
-			) {
+			if ((THINK_TAG_NAMES as readonly string[]).includes(name)) {
 				mode = "reasoning";
-			} else if (name === "meta" || name === "metadata" || name === "tool_call") {
+			} else if ((META_TAG_NAMES as readonly string[]).includes(name)) {
 				mode = "meta";
-			} else if (name === "final" || name === "answer" || name === "response") {
+			} else if ((ANSWER_TAG_NAMES as readonly string[]).includes(name)) {
 				mode = "answer";
 			}
 		}
-		index = tagPattern.lastIndex;
+		index = TAG_PATTERN.lastIndex;
 	}
 
 	return { answer, reasoning };
+
+	function answerOrReasoningAppender(text: string): void {
+		if (mode === "reasoning") {
+			reasoning += text;
+		} else if (mode === "answer") {
+			answer += text;
+		}
+	}
 }
 
 function normalizeChannelMarkers(text: string): string {
@@ -94,47 +97,14 @@ function appendVisibleText(
 	if (mode === "meta") {
 		return;
 	}
-
-	const withoutMarkers = text
-		.replace(/<\|[^<>]*\|>/g, "")
-		.replace(/<\|/g, "");
-	if (!withoutMarkers) {
+	if (!text) {
 		return;
 	}
-
-	const partialTagLength = getLongestPartialTagSuffixLength(withoutMarkers);
-	append(partialTagLength > 0 ? withoutMarkers.slice(0, -partialTagLength) : withoutMarkers);
-}
-
-function getLongestPartialTagSuffixLength(text: string): number {
-	const markerPrefixes = [
-		"<think>", "</think>",
-		"<thinking>", "</thinking>",
-		"<analysis>", "</analysis>",
-		"<analysis_channel>", "</analysis_channel>",
-		"<reasoning>", "</reasoning>",
-		"<final>", "</final>",
-		"<answer>", "</answer>",
-		"<response>", "</response>",
-		"<meta>", "</meta>",
-		"<metadata>", "</metadata>",
-		"<tool_call>", "</tool_call>",
-	];
-	const lowerText = text.toLowerCase();
-	let longest = 0;
-	for (const marker of markerPrefixes) {
-		const lowerMarker = marker.toLowerCase();
-		for (let length = 1; length < lowerMarker.length; length++) {
-			if (lowerText.endsWith(lowerMarker.slice(0, length))) {
-				longest = Math.max(longest, length);
-			}
-		}
-	}
-	return longest;
+	append(text);
 }
 
 export function parseSlashCommand(question: string): SlashCommand | undefined {
-	const match = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(question.trim());
+	const match = /^\/([\p{L}][\p{L}\p{N}_-]*)(?:\s+([\s\S]*))?$/u.exec(question.trim());
 	return match
 		? { command: match[1].toLowerCase(), argument: (match[2] || "").trim() }
 		: undefined;
@@ -162,11 +132,12 @@ export function normalizeChatRules(value: unknown): string[] {
 
 export function formatRoubles(value: number): string {
 	const safeValue = Number.isFinite(value) ? value : 0;
-	return new Intl.NumberFormat("en-US", {
-		useGrouping: false,
+	const formatted = new Intl.NumberFormat("ru-RU", {
+		useGrouping: true,
 		minimumFractionDigits: 0,
 		maximumFractionDigits: 2,
 	}).format(safeValue);
+	return formatted.replace(/\u00a0/g, " ");
 }
 
 export interface ExportChatMessage {
@@ -191,7 +162,7 @@ export function formatChatMarkdown(
 				`## ${message.role === "user" ? userLabel : assistantLabel}\n\n${message.content}`,
 		)
 		.join("\n\n");
-	return `# ${title}\n\n${body}`;
+	return body ? `# ${title}\n\n${body}` : `# ${title}`;
 }
 
 export interface RequestUsage {
@@ -242,8 +213,8 @@ export function calculateRequestCostRoubles(
 		return undefined;
 	}
 	if (
-		!isValidPrice(inputPrice) ||
-		!isValidPrice(outputPrice) ||
+		(inputPrice !== undefined && !isValidPrice(inputPrice)) ||
+		(outputPrice !== undefined && !isValidPrice(outputPrice)) ||
 		(cachedInputPrice !== undefined && !isValidPrice(cachedInputPrice))
 	) {
 		return undefined;
@@ -251,10 +222,12 @@ export function calculateRequestCostRoubles(
 
 	const clampedCachedTokens = Math.min(promptTokens, cachedTokens);
 	const regularInputTokens = promptTokens - clampedCachedTokens;
-	const cachedPrice = cachedInputPrice ?? inputPrice;
+	const effectiveInputPrice = inputPrice ?? 0;
+	const effectiveOutputPrice = outputPrice ?? 0;
+	const cachedPrice = cachedInputPrice ?? effectiveInputPrice;
 	const cost =
-		(regularInputTokens / TOKENS_PER_MILLION) * inputPrice +
+		(regularInputTokens / TOKENS_PER_MILLION) * effectiveInputPrice +
 		(clampedCachedTokens / TOKENS_PER_MILLION) * cachedPrice +
-		(completionTokens / TOKENS_PER_MILLION) * outputPrice;
+		(completionTokens / TOKENS_PER_MILLION) * effectiveOutputPrice;
 	return Number.isFinite(cost) ? cost : undefined;
 }

@@ -15,7 +15,7 @@ test("splitThinkTags separates complete and unfinished think blocks", () => {
 		reasoning: "reasoning",
 	});
 	assert.deepEqual(splitThinkTags("Before <thi"), {
-		answer: "Before ",
+		answer: "Before <thi",
 		reasoning: "",
 	});
 	assert.deepEqual(splitThinkTags("Before <think>unfinished reasoning"), {
@@ -24,7 +24,11 @@ test("splitThinkTags separates complete and unfinished think blocks", () => {
 	});
 	assert.deepEqual(splitThinkTags("Before <think>reasoning</thi"), {
 		answer: "Before ",
-		reasoning: "reasoning",
+		reasoning: "reasoning</thi",
+	});
+	assert.deepEqual(splitThinkTags("hello<thi"), {
+		answer: "hello<thi",
+		reasoning: "",
 	});
 });
 
@@ -60,6 +64,10 @@ test("parseSlashCommand parses command and argument", () => {
 		command: "fix",
 		argument: "line one\nline two",
 	});
+	assert.deepEqual(parseSlashCommand("/исправить selected code"), {
+		command: "исправить",
+		argument: "selected code",
+	});
 });
 
 test("normalizeChatRules trims, removes empties and duplicates", () => {
@@ -71,11 +79,12 @@ test("normalizeChatRules trims, removes empties and duplicates", () => {
 });
 
 test("formatRoubles formats and rounds prices", () => {
-	assert.equal(formatRoubles(12.345), "12.35");
+	assert.equal(formatRoubles(12.345), "12,35");
 	assert.equal(formatRoubles(12), "12");
-	assert.equal(formatRoubles(1.005), "1.01");
+	assert.equal(formatRoubles(1.005), "1,01");
 	assert.equal(formatRoubles(Number.NaN), "0");
 	assert.equal(formatRoubles(Number.POSITIVE_INFINITY), "0");
+	assert.equal(formatRoubles(1234567.89), "1 234 567,89");
 });
 
 test("calculateRequestCostRoubles accounts for cache and output tokens", () => {
@@ -113,7 +122,14 @@ test("calculateRequestCostRoubles rejects invalid tokens and prices", () => {
 			{ promptTokens: 100, completionTokens: 100 },
 			{ inputPrice: 10 },
 		),
-		undefined,
+		0.001,
+	);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 100, completionTokens: 100 },
+			{ outputPrice: 20 },
+		),
+		0.002,
 	);
 	assert.equal(
 		calculateRequestCostRoubles(
@@ -171,4 +187,8 @@ test("formatChatMarkdown formats localized user and assistant sections", () => {
 		"# Chat\n\n## User\n\nHello\n\n## Assistant\n\nWorld",
 	);
 	assert.equal(messages.length, 3);
+	assert.equal(
+		formatChatMarkdown("Empty", [{ role: "system", content: "Instructions" }], "User", "Assistant"),
+		"# Empty",
+	);
 });
