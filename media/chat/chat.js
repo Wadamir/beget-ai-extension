@@ -1,7 +1,13 @@
 (function () {
 	const vscode = acquireVsCodeApi();
 	const body = document.body;
-	const fontSize = body.dataset.fontSize || "13";
+	function normalizeFontSize(value) {
+		const numericValue = Number.parseFloat(String(value));
+		return Number.isFinite(numericValue) && numericValue > 0
+			? Math.min(24, Math.max(10, numericValue))
+			: 13;
+	}
+	const fontSize = normalizeFontSize(body.dataset.fontSize);
 	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
@@ -10,6 +16,7 @@
 	const SEARCH_DEBOUNCE_MS = 150;
 	const COPY_FEEDBACK_MS = 1500;
 	const MAX_VISIBLE_LINES = 11;
+	const ALLOWED_REASONING_EFFORTS = ["auto", "low", "medium", "high"];
 
 	function parseJsonDataset(value, fallback) {
 		try {
@@ -68,6 +75,13 @@
 		extraBadges,
 	];
 	if (requiredElements.some((element) => !element)) {
+		const missingIds = [
+			"modelSelect", "reasoningEffortSelect", "question", "slashMenu", "manageModels",
+			"send", "sessionSelect", "newSession", "deleteSession", "renameSession",
+			"sessionSearch", "exportSession", "messages", "loading", "activeBadge",
+			"contextBadgeLabel", "contextBadgeIcon", "addContextBtn", "extraBadges",
+		].filter((_, index) => !requiredElements[index]);
+		console.error("Beget AI chat: missing required DOM elements:", missingIds);
 		return;
 	}
 
@@ -75,6 +89,8 @@
 		const value = i18n[key];
 		return typeof value === "string" && value ? value : fallback;
 	}
+
+	let SLASH_COMMANDS = [];
 
 	let resizeQuestionFrame = null;
 	const resizeQuestion = () => {
@@ -125,17 +141,37 @@
 		deleteSessionBtn.setAttribute("aria-label", t("deleteSession", "Delete current chat"));
 		renameSessionBtn.title = t("renameChat", "Rename chat");
 		renameSessionBtn.setAttribute("aria-label", t("renameChat", "Rename chat"));
+		addContextBtn.title = t("addContext", "Add context");
+		addContextBtn.setAttribute("aria-label", t("addContext", "Add context"));
+		SLASH_COMMANDS = [
+			{ cmd: "/remember", desc: t("rememberDesc", "/remember"), instant: false },
+			{ cmd: "/rules", desc: t("rulesDesc", "/rules"), instant: false },
+			{ cmd: "/explain", desc: t("explainDesc", "/explain"), instant: false },
+			{ cmd: "/fix", desc: t("fixDesc", "/fix"), instant: false },
+			{ cmd: "/tests", desc: t("testsDesc", "/tests"), instant: false },
+			{ cmd: "/review", desc: t("reviewDesc", "/review"), instant: false },
+			{ cmd: "/clear", desc: t("clearDesc", "/clear"), instant: false },
+		];
 	}
 	applyTranslations();
+	let roublesFormatter = null;
+	let roublesFormatterLocale = "";
+	function resolveLocale() {
+		return locale === "ru" ? "ru-RU" : locale || "en-US";
+	}
 	function formatRoubles(value) {
 		const numericValue = Number(value);
 		const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
-		const numberLocale = locale === "ru" ? "ru-RU" : locale || "en-US";
-		return new Intl.NumberFormat(numberLocale, {
-			useGrouping: true,
-			minimumFractionDigits: 0,
-			maximumFractionDigits: 2,
-		}).format(safeValue);
+		const numberLocale = resolveLocale();
+		if (!roublesFormatter || roublesFormatterLocale !== numberLocale) {
+			roublesFormatterLocale = numberLocale;
+			roublesFormatter = new Intl.NumberFormat(numberLocale, {
+				useGrouping: true,
+				minimumFractionDigits: 0,
+				maximumFractionDigits: 2,
+			});
+		}
+		return roublesFormatter.format(safeValue);
 	}
 	function renderModels(list, currentCode) {
 		modelSelect.replaceChildren();
@@ -163,13 +199,18 @@
 	modelSelect.addEventListener("change", () => {
 		vscode.postMessage({ type: "switchModel", code: modelSelect.value });
 	});
-	reasoningEffortSelect.value = ["auto", "low", "medium", "high"].includes(activeReasoningEffort)
+	reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(activeReasoningEffort)
 		? activeReasoningEffort
 		: "auto";
 	reasoningEffortSelect.addEventListener("change", () => {
 		vscode.postMessage({ type: "switchReasoningEffort", effort: reasoningEffortSelect.value });
 	});
 	let activeSessionId = "";
+	function updateSessionButtons() {
+		const hasActiveSession = Boolean(activeSessionId);
+		deleteSessionBtn.disabled = !hasActiveSession;
+		renameSessionBtn.disabled = !hasActiveSession;
+	}
 	function renderSessions(sessions, currentId) {
 		activeSessionId = currentId || "";
 		sessionSelect.replaceChildren();
@@ -177,20 +218,18 @@
 		for (const session of sessions || []) {
 			const option = document.createElement("option");
 			option.value = session.id;
-			option.textContent = session.title || i18n.newChat || "New chat";
-			option.selected = session.id === activeSessionId;
+			option.textContent = session.title || t("newChat", "New chat");
 			fragment.appendChild(option);
 		}
 		sessionSelect.appendChild(fragment);
-		deleteSessionBtn.disabled = !activeSessionId;
-		renameSessionBtn.disabled = !activeSessionId;
+		sessionSelect.value = activeSessionId;
+		updateSessionButtons();
 	}
 	sessionSelect.addEventListener("change", () => {
 		activeSessionId = sessionSelect.value;
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
-		deleteSessionBtn.disabled = !activeSessionId;
-		renameSessionBtn.disabled = !activeSessionId;
+		updateSessionButtons();
 		vscode.postMessage({ type: "switchSession", id: sessionSelect.value });
 		vscode.postMessage({ type: "searchSessions", query: "" });
 	});
@@ -198,12 +237,13 @@
 		vscode.postMessage({ type: "newSession" });
 	});
 	deleteSessionBtn.addEventListener("click", () => {
-		if (activeSessionId) {
-			vscode.postMessage({ type: "deleteSession", id: activeSessionId });
+		const selectedSessionId = sessionSelect.value;
+		if (selectedSessionId) {
+			vscode.postMessage({ type: "deleteSession", id: selectedSessionId });
 		}
 	});
 	renameSessionBtn.addEventListener("click", () => {
-		if (activeSessionId) {
+		if (sessionSelect.value) {
 			vscode.postMessage({ type: "renameSession" });
 		}
 	});
@@ -227,14 +267,22 @@
 	manageModelsBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "manageModels" });
 	});
-	window.addEventListener("blur", clearSessionSearchTimer);
+	window.addEventListener("blur", () => clearSessionSearchTimer());
 	window.addEventListener("pagehide", () => {
 		clearSessionSearchTimer();
+		if (resizeQuestionFrame !== null) {
+			cancelAnimationFrame(resizeQuestionFrame);
+			resizeQuestionFrame = null;
+		}
 		stopLoadingIndicator();
 	});
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) {
 			clearSessionSearchTimer();
+			if (resizeQuestionFrame !== null) {
+				cancelAnimationFrame(resizeQuestionFrame);
+				resizeQuestionFrame = null;
+			}
 			stopLoadingIndicator();
 		}
 	});
@@ -247,8 +295,6 @@
 			messages.scrollTop = messages.scrollHeight;
 		}
 	}
-	addContextBtn.title = i18n.addContext || "Add context";
-	addContextBtn.setAttribute("aria-label", i18n.addContext || "Add context");
 	addContextBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "openAttachmentMenu" });
 	});
@@ -262,7 +308,7 @@
 		if (Number.isNaN(date.getTime())) {
 			return "—";
 		}
-		return date.toLocaleTimeString(locale === "ru" ? "ru-RU" : locale || "en-US", {
+		return date.toLocaleTimeString(resolveLocale(), {
 			hour: "2-digit",
 			minute: "2-digit",
 		});
@@ -273,13 +319,13 @@
 		const safeMilliseconds = Number.isFinite(numericValue) ? numericValue : 0;
 		const totalSeconds = Math.max(0, Math.round(safeMilliseconds / 1000));
 		if (totalSeconds < 60) {
-			return `${totalSeconds} ${i18n.seconds || "s"}`;
+			return `${totalSeconds} ${t("seconds", "s")}`;
 		}
 		const minutes = Math.floor(totalSeconds / 60);
 		const seconds = totalSeconds % 60;
 		return seconds
-			? `${minutes} ${i18n.minutes || "min"} ${seconds} ${i18n.seconds || "s"}`
-			: `${minutes} ${i18n.minutes || "min"}`;
+			? `${minutes} ${t("minutes", "min")} ${seconds} ${t("seconds", "s")}`
+			: `${minutes} ${t("minutes", "min")}`;
 	}
 
 	function createMeta(value) {
@@ -388,12 +434,12 @@
 			}
 		}
 		button.classList.add("copied");
-		button.title = i18n.copied || "Copied";
-		button.setAttribute("aria-label", i18n.copied || "Copied");
+		button.title = t("copied", "Copied");
+		button.setAttribute("aria-label", t("copied", "Copied"));
 		setTimeout(() => {
 			button.classList.remove("copied");
-			button.title = i18n.copy || "Copy answer";
-			button.setAttribute("aria-label", i18n.copy || "Copy answer");
+			button.title = t("copy", "Copy answer");
+			button.setAttribute("aria-label", t("copy", "Copy answer"));
 		}, COPY_FEEDBACK_MS);
 	}
 
@@ -401,8 +447,8 @@
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "copy-btn";
-		button.title = i18n.copy || "Copy answer";
-		button.setAttribute("aria-label", i18n.copy || "Copy answer");
+		button.title = t("copy", "Copy answer");
+		button.setAttribute("aria-label", t("copy", "Copy answer"));
 		button.innerHTML = `
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                 <path fill-rule="evenodd" d="M4 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z"/>
@@ -450,16 +496,16 @@
 			toolbar.className = "code-actions";
 
 			const diffBtn = document.createElement("button");
-			diffBtn.textContent = i18n.applyDiff || "Apply (Diff)";
-			diffBtn.title = i18n.applyDiff || "Apply (Diff)";
-			diffBtn.setAttribute("aria-label", i18n.applyDiff || "Apply (Diff)");
+			diffBtn.textContent = t("applyDiff", "Apply (Diff)");
+			diffBtn.title = t("applyDiff", "Apply (Diff)");
+			diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
 			diffBtn.addEventListener("click", () => vscode.postMessage({ type: "applyDiff", text: cleanCode }));
 
 			const insertBtn = document.createElement("button");
 			insertBtn.className = "secondary";
-			insertBtn.textContent = i18n.insert || "Insert";
-			insertBtn.title = i18n.insertTitle || "Insert snippet at the cursor";
-			insertBtn.setAttribute("aria-label", i18n.insertAria || "Insert code snippet");
+			insertBtn.textContent = t("insert", "Insert");
+			insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
+			insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
 			insertBtn.addEventListener("click", () => vscode.postMessage({ type: "insert", text: cleanCode }));
 
 			const pre = document.createElement("pre");
@@ -486,7 +532,7 @@
 			const details = [];
 			if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
 			if (metadata.model) details.push(metadata.model);
-			if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${i18n.tokens || "tokens"}`);
+			if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${t("tokens", "tokens")}`);
 			if (metadata.cost) details.push(metadata.cost);
 			if (metadata.duration) details.push(metadata.duration);
 			footer.appendChild(createMeta(details.join(" · ")));
@@ -512,7 +558,7 @@
 		stopLoadingIndicator();
 		loadingStartedAt = Date.now();
 		loading.className = "loading";
-		loading.innerHTML = `<span class="loading-dot"></span><span id="loadingStatus">${i18n.loadingAnswer || "Thinking"}</span><span id="loadingElapsed"></span>`;
+		loading.innerHTML = `<span class="loading-dot"></span><span id="loadingStatus">${t("loadingAnswer", "Thinking")}</span><span id="loadingElapsed"></span>`;
 
 		const elapsedEl = document.getElementById("loadingElapsed");
 		const statusEl = document.getElementById("loadingStatus");
@@ -520,9 +566,9 @@
 			elapsedEl.textContent = ` · ${formatDuration(Date.now() - loadingStartedAt)}`;
 		}, 1000);
 		loadingStatusTimer = setTimeout(() => {
-			statusEl.textContent = i18n.loadingAnswer || "Thinking";
+			statusEl.textContent = t("loadingAnswer", "Thinking");
 			loadingStatusTimer = setTimeout(() => {
-				statusEl.textContent = i18n.answering || "Responding";
+				statusEl.textContent = t("answering", "Responding");
 			}, 2600);
 		}, 1200);
 	}
@@ -565,7 +611,7 @@
 			sendBtn.disabled = false;
 			sendBtn.innerHTML = stopIcon;
 			sendBtn.classList.add("stop");
-			const stopLabel = i18n.stop || "Stop response";
+			const stopLabel = t("stop", "Stop response");
 			sendBtn.title = stopLabel;
 			sendBtn.dataset.tooltip = stopLabel;
 			sendBtn.setAttribute("aria-label", stopLabel);
@@ -574,20 +620,10 @@
 		sendBtn.innerHTML = sendIcon;
 		sendBtn.classList.remove("stop");
 		delete sendBtn.dataset.tooltip;
-		sendBtn.title = i18n.send || "Send";
-		sendBtn.setAttribute("aria-label", i18n.send || "Send");
+		sendBtn.title = t("send", "Send");
+		sendBtn.setAttribute("aria-label", t("send", "Send"));
 		sendBtn.disabled = isBlank() || isLoading || isComposing;
 	}
-
-	const SLASH_COMMANDS = [
-		{ cmd: "/remember", desc: i18n.rememberDesc, instant: false },
-		{ cmd: "/rules", desc: i18n.rulesDesc, instant: false },
-		{ cmd: "/explain", desc: i18n.explainDesc, instant: false },
-		{ cmd: "/fix", desc: i18n.fixDesc, instant: false },
-		{ cmd: "/tests", desc: i18n.testsDesc, instant: false },
-		{ cmd: "/review", desc: i18n.reviewDesc, instant: false },
-		{ cmd: "/clear", desc: i18n.clearDesc, instant: false },
-	];
 
 	let filteredCommands = [];
 	let selectedCmdIndex = 0;
@@ -758,7 +794,7 @@
 						.replace(/^[#*\-\s]+/, "")
 						.trim();
 					if (!firstLine) {
-						return i18n.thinkingTitle;
+						return t("thinkingTitle", "Thinking");
 					}
 
 					if (firstLine.length <= 60) {
@@ -817,7 +853,8 @@
 			renderModels(models, message.activeModel || "");
 		}
 		if (message.type === "configurationUpdated") {
-			body.style.setProperty("--beget-chat-font-size", `${message.fontSize || 13}px`);
+			const updatedFontSize = normalizeFontSize(message.fontSize);
+			body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
 			body.style.setProperty(
 				"--beget-chat-font-family",
 				message.fontFamily || "var(--vscode-font-family)",
@@ -829,6 +866,7 @@
 				i18n = message.i18n;
 				applyTranslations();
 			}
+			resizeQuestion();
 		}
 		if (message.type === "sessionsUpdated") {
 			clearSessionSearchTimer();
@@ -838,7 +876,7 @@
 			renderModels(models, message.code || "");
 		}
 		if (message.type === "reasoningEffortSelected") {
-			reasoningEffortSelect.value = ["auto", "low", "medium", "high"].includes(message.effort)
+			reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(message.effort)
 				? message.effort
 				: "auto";
 		}
@@ -867,8 +905,8 @@
 				remove.type = "button";
 				remove.className = "ctx-remove";
 				remove.textContent = "×";
-				remove.title = i18n.removeAttachment || "Remove attachment";
-				remove.setAttribute("aria-label", i18n.removeAttachment || "Remove attachment");
+				remove.title = t("removeAttachment", "Remove attachment");
+				remove.setAttribute("aria-label", t("removeAttachment", "Remove attachment"));
 				remove.addEventListener("click", () => {
 					vscode.postMessage({ type: "removeAttachment", id: item.id });
 				});
