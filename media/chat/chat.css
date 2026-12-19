@@ -91,11 +91,13 @@ button.secondary {
 }
 
 .context-badge {
+    max-width: calc(100% - 24px);
     height: 28px;
     min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    margin: 8px 12px 0;
     border-radius: 14px;
     padding: 0 9px 0 7px;
     color: var(--vscode-descriptionForeground);

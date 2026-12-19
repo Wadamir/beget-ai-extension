@@ -37,6 +37,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private activeRequestController?: AbortController;
 	private requestWasCancelled = false;
 	private lastTarget?: EditTarget;
+	private lastTextTarget?: EditTarget;
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
@@ -139,17 +140,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			}
 
 			let codeContext = "";
-			const editor = vscode.window.activeTextEditor;
-			if (editor && editor.document.uri.scheme === "file") {
-				this.lastTarget = {
-					document: editor.document,
-					selection: editor.selection,
-				};
-				const code = editor.selection.isEmpty
-					? editor.document.getText()
-					: editor.document.getText(editor.selection);
+			const target = this.getLastTextTarget();
+			if (target) {
+				this.lastTarget = target;
+				const code = target.selection.isEmpty
+					? target.document.getText()
+					: target.document.getText(target.selection);
 				if (code.trim()) {
-					codeContext = `\n\nLanguage: ${editor.document.languageId}\nCode:\n\`\`\`${editor.document.languageId}\n${code}\n\`\`\``;
+					codeContext = `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${code}\n\`\`\``;
 				}
 			} else {
 				this.lastTarget = undefined;
@@ -241,12 +239,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private pushEditorContext(): void {
 		const editor = vscode.window.activeTextEditor;
-		if (!editor || editor.document.uri.scheme !== "file") {
+		if (editor && editor.document.uri.scheme === "file") {
+			this.lastTextTarget = {
+				document: editor.document,
+				selection: editor.selection,
+			};
+		}
+
+		const target = this.getLastTextTarget();
+		if (!target) {
 			this.post({ type: "contextUpdate", label: "" });
 			return;
 		}
-		const fileName = editor.document.fileName.split(/[\\/]/).pop() ?? "";
-		const sel = editor.selection;
+		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
+		const sel = target.selection;
 		if (sel.isEmpty) {
 			this.post({ type: "contextUpdate", label: fileName });
 			return;
@@ -255,5 +261,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		const to = sel.end.line + 1;
 		const range = from === to ? String(from) : `${from}-${to}`;
 		this.post({ type: "contextUpdate", label: `${fileName}:${range}` });
+	}
+
+	private getLastTextTarget(): EditTarget | undefined {
+		if (this.lastTextTarget && !this.lastTextTarget.document.isClosed) {
+			return this.lastTextTarget;
+		}
+		this.lastTextTarget = undefined;
+		return undefined;
 	}
 }
