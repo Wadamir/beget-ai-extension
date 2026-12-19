@@ -44,6 +44,11 @@ const SELECTION_DEBOUNCE_MS = 150;
 const ATTACHMENT_SCAN_LIMIT = 300;
 const MAX_ATTACHMENT_CHARS = 20_000;
 const REASONING_EFFORTS: ReasoningEffort[] = ["auto", "low", "medium", "high"];
+const BEGET_AI_CONFIG_SECTION = "begetAi";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
 
 function makeAttachmentId(kind: "file" | "folder", uri: vscode.Uri): string {
 	return `${kind}:${uri.toString()}`;
@@ -69,6 +74,48 @@ export type ChatWebviewMessage =
 	| { type: "openAttachmentMenu" }
 	| { type: "removeAttachment"; id: string };
 
+export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | undefined {
+	if (!isRecord(raw) || typeof raw.type !== "string") {
+		return undefined;
+	}
+
+	switch (raw.type) {
+		case "ready":
+		case "clear":
+		case "newSession":
+		case "cancel":
+		case "setApiKey":
+		case "manageModels":
+		case "exportSession":
+		case "renameSession":
+		case "openAttachmentMenu":
+			return { type: raw.type };
+		case "send":
+			if (isRecord(raw.request) && typeof raw.request.question === "string") {
+				return { type: "send", request: { question: raw.request.question } };
+			}
+			return undefined;
+		case "switchSession":
+		case "deleteSession":
+		case "removeAttachment":
+			return typeof raw.id === "string" ? { type: raw.type, id: raw.id } : undefined;
+		case "insert":
+		case "applyDiff":
+			return typeof raw.text === "string" ? { type: raw.type, text: raw.text } : undefined;
+		case "switchModel":
+			return typeof raw.code === "string" ? { type: "switchModel", code: raw.code } : undefined;
+		case "switchReasoningEffort":
+			return typeof raw.effort === "string" &&
+				REASONING_EFFORTS.includes(raw.effort as ReasoningEffort)
+				? { type: "switchReasoningEffort", effort: raw.effort as ReasoningEffort }
+				: undefined;
+		case "searchSessions":
+			return typeof raw.query === "string" ? { type: "searchSessions", query: raw.query } : undefined;
+		default:
+			return undefined;
+	}
+}
+
 export function getChatConfiguration(context: vscode.ExtensionContext): {
 	fontSize: number;
 	fontFamily: string;
@@ -79,14 +126,22 @@ export function getChatConfiguration(context: vscode.ExtensionContext): {
 	locale: "ru" | "en";
 	i18n: Record<string, string>;
 } {
-	const settings = vscode.workspace.getConfiguration("begetAi");
+	const settings = vscode.workspace.getConfiguration(BEGET_AI_CONFIG_SECTION);
 	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
+	const configuredFontSize = settings.get<number>("chatFontSize", 13);
+	const configuredWidth = settings.get<number>("chatWidth", 420);
+	const fontSize = Number.isFinite(configuredFontSize)
+		? Math.min(24, Math.max(10, configuredFontSize))
+		: 13;
+	const width = Number.isFinite(configuredWidth)
+		? Math.min(1200, Math.max(280, configuredWidth))
+		: 420;
 	return {
-		fontSize: settings.get<number>("chatFontSize", 13),
+		fontSize,
 		fontFamily: configuredFontFamily
 			? `${configuredFontFamily}, var(--vscode-font-family)`
 			: "var(--vscode-font-family)",
-		width: settings.get<number>("chatWidth", 420),
+		width,
 		models: getModels(),
 		activeModel: getModel(context),
 		reasoningEffort: getReasoningEffort(context),
@@ -102,7 +157,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
 	private viewDisposables: vscode.Disposable[] = [];
+	private viewDisposeDisposable?: vscode.Disposable;
 	private selectionContextTimer?: NodeJS.Timeout;
+	private sessionSearchQuery = "";
+	private isPickingAttachments = false;
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly attachments = new Map<
 		string,
@@ -126,6 +184,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		_context: vscode.WebviewViewResolveContext,
 		_token: vscode.CancellationToken,
 	): void {
+		this.resetActiveRequest();
 		if (this.selectionContextTimer) {
 			clearTimeout(this.selectionContextTimer);
 			this.selectionContextTimer = undefined;
@@ -134,25 +193,28 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			disposable.dispose();
 		}
 		this.viewDisposables = [];
+		this.viewDisposeDisposable?.dispose();
+		this.viewDisposeDisposable = undefined;
 		this.view = view;
 		view.webview.options = {
 			enableScripts: true,
 			localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")],
 		};
 		view.webview.html = buildChatHtml(this.context, view.webview);
-		const receiveMessageDisposable = view.webview.onDidReceiveMessage(
-			(message: ChatWebviewMessage) => {
-				void this.handleMessage(message).catch((error) => {
-					const text = error instanceof Error ? error.message : "Unknown chat error";
-					const details = error instanceof Error
-						? `${text}\n${error.stack ?? ""}`
-						: String(error);
-					this.output.logError(`Chat action failed: ${details}`);
-					this.post({ type: "error", text });
-				});
-			},
-			undefined,
-		);
+		const receiveMessageDisposable = view.webview.onDidReceiveMessage((rawMessage: unknown) => {
+			const message = parseChatWebviewMessage(rawMessage);
+			if (!message) {
+				this.output.logError("Rejected invalid chat webview message");
+				this.post({ type: "error", text: vscode.l10n.t("Invalid chat message.") });
+				return;
+			}
+			void this.handleMessage(message).catch((error) => {
+				const text = error instanceof Error ? error.message : "Unknown chat error";
+				const details = error instanceof Error ? `${text}\n${error.stack ?? ""}` : String(error);
+				this.output.logError(`Chat action failed: ${details}`);
+				this.post({ type: "error", text });
+			});
+		}, undefined);
 		const syncContext = () => this.pushEditorContext();
 		const syncSelectionContext = () => {
 			if (this.selectionContextTimer) {
@@ -165,33 +227,26 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
 			vscode.workspace.onDidChangeConfiguration((event) => {
-				if (event.affectsConfiguration("begetAi")) {
+				if (event.affectsConfiguration(BEGET_AI_CONFIG_SECTION)) {
 					void this.refresh();
-				}
-				if (event.affectsConfiguration("begetAi.model")) {
-					this.post({ type: "modelSelected", code: this.activeModelCode });
-				}
-				if (event.affectsConfiguration("begetAi.reasoningEffort")) {
-					this.post({
-						type: "reasoningEffortSelected",
-						effort: getReasoningEffort(this.context),
-					});
-				}
-			}),
-			view.onDidDispose(() => {
-				if (this.selectionContextTimer) {
-					clearTimeout(this.selectionContextTimer);
-					this.selectionContextTimer = undefined;
-				}
-				for (const disposable of this.viewDisposables) {
-					disposable.dispose();
-				}
-				this.viewDisposables = [];
-				if (this.view === view) {
-					this.view = undefined;
 				}
 			}),
 		];
+		this.viewDisposeDisposable = view.onDidDispose(() => {
+			this.resetActiveRequest();
+			if (this.selectionContextTimer) {
+				clearTimeout(this.selectionContextTimer);
+				this.selectionContextTimer = undefined;
+			}
+			for (const disposable of this.viewDisposables) {
+				disposable.dispose();
+			}
+			this.viewDisposables = [];
+			this.viewDisposeDisposable = undefined;
+			if (this.view === view) {
+				this.view = undefined;
+			}
+		});
 	}
 
 	async open(): Promise<void> {
@@ -235,6 +290,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				await this.routeSend(message.request);
 				break;
 			case "clear":
+				this.attachments.clear();
+				this.resetSessionState(() => this.sessions.clearActiveMessages());
+				this.postAttachmentsUpdated();
+				break;
 			case "newSession":
 				this.attachments.clear();
 				this.resetSessionState(() => this.sessions.createNew());
@@ -264,6 +323,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "setApiKey":
 				await setApiKey(this.context);
+				await this.refresh();
 				break;
 			case "switchModel":
 				if (message.code && getModels().some((model) => model.code === message.code)) {
@@ -286,7 +346,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				});
 				break;
 			case "searchSessions":
-				this.postSessionSearch(message.query ?? "");
+				this.sessionSearchQuery = message.query;
+				this.postSessionSearch(message.query);
 				break;
 			case "exportSession":
 				await this.exportActiveSession();
@@ -326,149 +387,172 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async pickAttachments(): Promise<void> {
-		const choice = await vscode.window.showQuickPick<{ label: string; description: string; attachmentKind: "file" | "folder" }>(
-			[
-				{
-					label: vscode.l10n.t("$(file) Files..."),
-					description: vscode.l10n.t("Select files"),
-					attachmentKind: "file",
-				},
-				{
-					label: vscode.l10n.t("$(folder) Files and folders..."),
-					description: vscode.l10n.t("Select folders"),
-					attachmentKind: "folder",
-				},
-			],
-			{ placeHolder: vscode.l10n.t("Add attachment") },
-		);
-		if (!choice) {
+		if (this.isPickingAttachments) {
 			return;
 		}
-
-		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-		if (!workspaceFolder) {
-			return;
-		}
-
-		const files = await vscode.workspace.findFiles(
-			"**/*",
-			"**/{node_modules,.git,out,dist,.vscode}/**",
-			ATTACHMENT_SCAN_LIMIT,
-		);
-		if (files.length === ATTACHMENT_SCAN_LIMIT) {
-			void vscode.window.showWarningMessage(
-				vscode.l10n.t("Only the first {0} project files are shown. Some items may be omitted.", ATTACHMENT_SCAN_LIMIT),
+		this.isPickingAttachments = true;
+		try {
+			const choice = await vscode.window.showQuickPick<{
+				label: string;
+				description: string;
+				attachmentKind: "file" | "folder";
+			}>(
+				[
+					{
+						label: vscode.l10n.t("$(file) Files..."),
+						description: vscode.l10n.t("Select files"),
+						attachmentKind: "file",
+					},
+					{
+						label: vscode.l10n.t("$(folder) Files and folders..."),
+						description: vscode.l10n.t("Select folders"),
+						attachmentKind: "folder",
+					},
+				],
+				{ placeHolder: vscode.l10n.t("Add attachment") },
 			);
-		}
-		if (choice.attachmentKind === "file") {
-			const selected = await vscode.window.showQuickPick(
-				files.map((uri) => {
-					const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
-					return {
-						label: path.posix.basename(relPath),
-						description: relPath,
-						relPath,
-						uri: uri.toString(),
-					};
-				}),
-				{
-					placeHolder: vscode.l10n.t("Select files"),
-					canPickMany: true,
-				},
-			);
-			if (!selected) {
+			if (!choice) {
 				return;
 			}
-			for (const item of selected) {
-				const uri = vscode.Uri.parse(item.uri);
-				try {
-					await vscode.workspace.fs.stat(uri);
-					const id = makeAttachmentId("file", uri);
-					this.attachments.set(id, {
-						kind: "file",
-						relPath: item.relPath,
-						label: item.description,
-						uri: item.uri,
-					});
-				} catch {
-					continue;
-				}
+
+			const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+			if (!workspaceFolder) {
+				void vscode.window.showWarningMessage(vscode.l10n.t("Open a workspace to add attachments."));
+				return;
 			}
-		} else {
-			const directories = new Map<string, vscode.Uri>();
-			for (const uri of files) {
-				const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
-				const directory = path.posix.dirname(relPath);
-				if (directory !== "." && !directory.split("/").some((segment) =>
-					["node_modules", ".git", "out", "dist", ".vscode"].includes(segment),
-				)) {
-					const relParts = relPath.split("/");
-					const matchingRoot = (vscode.workspace.workspaceFolders || []).find(
-						(root) => relParts[0] === root.name,
-					);
-					if (matchingRoot) {
-						const directoryParts = directory === relParts[0]
-							? []
-							: directory.split("/").slice(1);
-						directories.set(
-							directory,
-							vscode.Uri.joinPath(matchingRoot.uri, ...directoryParts),
+
+			const files = await vscode.workspace.findFiles(
+				"**/*",
+				"**/{node_modules,.git,out,dist,.vscode}/**",
+				ATTACHMENT_SCAN_LIMIT + 1,
+			);
+			if (files.length > ATTACHMENT_SCAN_LIMIT) {
+				void vscode.window.showWarningMessage(
+					vscode.l10n.t(
+						"Only the first {0} project files are shown. Some items may be omitted.",
+						ATTACHMENT_SCAN_LIMIT,
+					),
+				);
+			}
+			const shownFiles = files.slice(0, ATTACHMENT_SCAN_LIMIT);
+			if (choice.attachmentKind === "file") {
+				const selected = await vscode.window.showQuickPick(
+					shownFiles
+						.map((uri) => {
+							const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+							return {
+								label: path.posix.basename(relPath),
+								description: relPath,
+								relPath,
+								uri: uri.toString(),
+							};
+						})
+						.sort((a, b) => a.relPath.localeCompare(b.relPath)),
+					{
+						placeHolder: vscode.l10n.t("Select files"),
+						canPickMany: true,
+					},
+				);
+				if (!selected) {
+					return;
+				}
+				for (const item of selected) {
+					const uri = vscode.Uri.parse(item.uri);
+					try {
+						await vscode.workspace.fs.stat(uri);
+						const id = makeAttachmentId("file", uri);
+						this.attachments.set(id, {
+							kind: "file",
+							relPath: item.relPath,
+							label: item.description,
+							uri: item.uri,
+						});
+					} catch {
+						continue;
+					}
+				}
+			} else {
+				const directories = new Map<string, vscode.Uri>();
+				for (const uri of shownFiles) {
+					const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+					const directory = path.posix.dirname(relPath);
+					if (
+						directory !== "." &&
+						!directory
+							.split("/")
+							.some((segment) => ["node_modules", ".git", "out", "dist", ".vscode"].includes(segment))
+					) {
+						const relParts = relPath.split("/");
+						const matchingRoot = (vscode.workspace.workspaceFolders || []).find(
+							(root) => relParts[0] === root.name,
 						);
-					} else {
-						directories.set(
-							directory,
-							vscode.Uri.joinPath(workspaceFolder.uri, ...directory.split("/")),
-						);
+						if (matchingRoot) {
+							const directoryParts = directory === relParts[0] ? [] : directory.split("/").slice(1);
+							directories.set(directory, vscode.Uri.joinPath(matchingRoot.uri, ...directoryParts));
+						} else {
+							directories.set(
+								directory,
+								vscode.Uri.joinPath(workspaceFolder.uri, ...directory.split("/")),
+							);
+						}
+					}
+				}
+				const selected = await vscode.window.showQuickPick(
+					Array.from(directories.entries())
+						.sort(([a], [b]) => a.localeCompare(b))
+						.map(([relPath, uri]) => ({
+							label: relPath,
+							description: vscode.l10n.t("$(folder)"),
+							relPath,
+							uri: uri.toString(),
+						})),
+					{
+						placeHolder: vscode.l10n.t("Select folders"),
+						canPickMany: true,
+					},
+				);
+				if (!selected) {
+					return;
+				}
+				for (const item of selected) {
+					const uri = vscode.Uri.parse(item.uri);
+					try {
+						await vscode.workspace.fs.stat(uri);
+						const id = makeAttachmentId("folder", uri);
+						this.attachments.set(id, {
+							kind: "folder",
+							relPath: item.relPath,
+							label: item.relPath,
+							uri: item.uri,
+						});
+					} catch {
+						continue;
 					}
 				}
 			}
-			const selected = await vscode.window.showQuickPick(
-				Array.from(directories.entries())
-					.sort(([a], [b]) => a.localeCompare(b))
-					.map(([relPath, uri]) => ({
-						label: relPath,
-						description: vscode.l10n.t("$(folder)"),
-						relPath,
-						uri: uri.toString(),
-					})),
-				{
-					placeHolder: vscode.l10n.t("Select folders"),
-					canPickMany: true,
-				},
-			);
-			if (!selected) {
-				return;
-			}
-			for (const item of selected) {
-				const uri = vscode.Uri.parse(item.uri);
-				try {
-					await vscode.workspace.fs.stat(uri);
-					const id = makeAttachmentId("folder", uri);
-					this.attachments.set(id, {
-						kind: "folder",
-						relPath: item.relPath,
-						label: item.relPath,
-						uri: item.uri,
-					});
-				} catch {
-					continue;
-				}
-			}
+			this.postAttachmentsUpdated();
+		} finally {
+			this.isPickingAttachments = false;
 		}
-		this.postAttachmentsUpdated();
 	}
 
 	private cancelActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
+		this.post({ type: "loading", loading: false });
 	}
 
 	private resetSessionState(operation: () => unknown): void {
 		this.resetActiveRequest();
+		this.lastTarget = undefined;
+		this.lastTextTarget = undefined;
 		try {
 			operation();
 		} finally {
 			this.postHydratedState();
+			if (this.sessionSearchQuery) {
+				this.postSessionSearch(this.sessionSearchQuery);
+			}
 			this.post({ type: "loading", loading: false });
 		}
 	}
@@ -486,17 +570,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private postSessionSearch(query: string): void {
 		const normalized = query.trim().toLowerCase();
 		const sessions = this.sessions.sessions
-			.filter((session) =>
-				!normalized ||
-				session.title.toLowerCase().includes(normalized) ||
-				session.messages.some((message) => message.content.toLowerCase().includes(normalized)),
+			.filter(
+				(session) =>
+					!normalized ||
+					session.title.toLowerCase().includes(normalized) ||
+					session.messages.some((message) => message.content.toLowerCase().includes(normalized)),
 			)
 			.map((session) => ({
 				id: session.id,
 				title: session.title,
 				updatedAt: session.updatedAt,
 			}));
-		this.post({ type: "sessionsUpdated", sessions, activeSessionId: this.sessions.activeSession?.id });
+		this.post({
+			type: "sessionsUpdated",
+			sessions,
+			activeSessionId: this.sessions.activeSession?.id,
+		});
 	}
 
 	private async exportActiveSession(): Promise<void> {
@@ -567,10 +656,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const requestSessionId = session.id;
 		let promptQuestion = displayQuestion;
 		const slashCommand = parseSlashCommand(displayQuestion);
-		if (
-			slashCommand &&
-			["explain", "fix", "tests", "review"].includes(slashCommand.command)
-		) {
+		if (slashCommand && ["explain", "fix", "tests", "review"].includes(slashCommand.command)) {
 			promptQuestion = buildSlashCommandPrompt(
 				slashCommand.command as SlashPromptCommand,
 				slashCommand.argument,
@@ -690,8 +776,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			if (answer.trim().length === 0) {
 				const text = vscode.l10n.t("The model returned an empty response.");
 				this.sessions.removeLastMessage(requestSessionId, "user");
-				this.postHydratedState();
-				this.post({ type: "error", text });
+				if (this.sessions.activeSession?.id === requestSessionId) {
+					this.postHydratedState();
+					this.post({ type: "error", text });
+				}
 				this.output.logError(text);
 				return;
 			}
@@ -759,7 +847,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 	}
 
-	private async prepareCodeContext(): Promise<{ codeContext: string; target: EditTarget | undefined }> {
+	private async prepareCodeContext(): Promise<{
+		codeContext: string;
+		target: EditTarget | undefined;
+	}> {
 		const target = this.getLastTextTarget();
 		let codeContext = "";
 
@@ -785,9 +876,26 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			let attachmentChars = 0;
 			let truncated = false;
 			const binaryExtensions = new Set([
-				".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".vsix",
-				".zip", ".tar", ".gz", ".7z", ".pdf", ".exe", ".dll", ".so",
-				".dylib", ".lock", ".class", ".jar",
+				".png",
+				".jpg",
+				".jpeg",
+				".gif",
+				".webp",
+				".bmp",
+				".ico",
+				".vsix",
+				".zip",
+				".tar",
+				".gz",
+				".7z",
+				".pdf",
+				".exe",
+				".dll",
+				".so",
+				".dylib",
+				".lock",
+				".class",
+				".jar",
 			]);
 			const processedFiles = new Set<string>();
 
@@ -810,15 +918,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					const found = await vscode.workspace.findFiles(
 						new vscode.RelativePattern(folderUri, "**/*"),
 						"{node_modules,.git,out,dist,.vscode}/**",
-						ATTACHMENT_SCAN_LIMIT,
+						ATTACHMENT_SCAN_LIMIT + 1,
 					);
 					for (const uri of found) {
 						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
 						if (
 							relPath.startsWith(`${attachment.relPath}/`) &&
-							!relPath.split("/").some((segment) =>
-								["node_modules", ".git", "out", "dist", ".vscode"].includes(segment),
-							)
+							!relPath
+								.split("/")
+								.some((segment) => ["node_modules", ".git", "out", "dist", ".vscode"].includes(segment))
 						) {
 							uris.push(uri);
 						}
@@ -870,8 +978,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		codeContext: string,
 		fallbackSession: ChatSession,
 	): ApiChatMessage[] {
-		const session =
-			this.sessions.sessions.find((item) => item.id === sessionId) ?? fallbackSession;
+		const session = this.sessions.sessions.find((item) => item.id === sessionId) ?? fallbackSession;
 		const messages: ApiChatMessage[] = session.messages.map((message) => ({
 			role: message.role,
 			content: message.content,
@@ -900,7 +1007,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.activeRequestController?.abort();
 			this.activeRequestController = undefined;
 			this.attachments.clear();
-			const session = this.sessions.createNew();
+			this.lastTarget = undefined;
+			this.lastTextTarget = undefined;
+			const session = this.sessions.clearActiveMessages();
 			this.post({ type: "loading", loading: false });
 			this.postHydratedState();
 			this.postAttachmentsUpdated();
@@ -993,9 +1102,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	private async insertText(text: string): Promise<void> {
 		if (text.length > 1_000_000) {
-			void vscode.window.showWarningMessage(
-				vscode.l10n.t("The text is too large to insert."),
-			);
+			void vscode.window.showWarningMessage(vscode.l10n.t("The text is too large to insert."));
 			return;
 		}
 		const editor = vscode.window.activeTextEditor;
@@ -1015,9 +1122,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	private async applyDiff(code: string): Promise<void> {
 		if (code.length > 1_000_000) {
-			void vscode.window.showWarningMessage(
-				vscode.l10n.t("The proposed code is too large to apply."),
-			);
+			void vscode.window.showWarningMessage(vscode.l10n.t("The proposed code is too large to apply."));
 			return;
 		}
 		if (
@@ -1070,6 +1175,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private postSessionSummaries(): void {
 		const session = this.sessions.activeSession;
 		if (!session) {
+			return;
+		}
+		if (this.sessionSearchQuery) {
+			this.postSessionSearch(this.sessionSearchQuery);
 			return;
 		}
 		this.post({
@@ -1127,7 +1236,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			disposable.dispose();
 		}
 		this.viewDisposables = [];
+		this.viewDisposeDisposable?.dispose();
+		this.viewDisposeDisposable = undefined;
 		this.attachments.clear();
+		this.lastTarget = undefined;
+		this.lastTextTarget = undefined;
 		this.view = undefined;
 	}
 }
