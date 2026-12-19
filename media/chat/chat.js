@@ -15,7 +15,7 @@
 			? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, numericValue))
 			: DEFAULT_FONT_SIZE;
 	}
-	const fontSize = normalizeFontSize(body.dataset.fontSize);
+	let fontSize = normalizeFontSize(body.dataset.fontSize);
 	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
@@ -30,7 +30,7 @@
 
 	const parsedModels = parseJsonDataset(document.body.dataset.models, []);
 	let models = Array.isArray(parsedModels) ? parsedModels : [];
-	const activeModel = document.body.dataset.activeModel || "";
+	let activeModel = document.body.dataset.activeModel || "";
 	const activeReasoningEffort = document.body.dataset.reasoningEffort || "auto";
 	let locale = document.body.dataset.locale || "en";
 	const parsedI18n = parseJsonDataset(document.body.dataset.i18n, {});
@@ -89,7 +89,26 @@
 		return typeof value === "string" && value ? value : fallback;
 	}
 
+	function postMessage(message) {
+		try {
+			vscode.postMessage(message);
+		} catch (error) {
+			console.error("Beget AI chat: failed to post message", message.type, error);
+		}
+	}
+
 	let SLASH_COMMANDS = [];
+	function buildSlashCommands() {
+		SLASH_COMMANDS = [
+			{ cmd: "/remember", desc: t("rememberDesc", "/remember"), instant: false },
+			{ cmd: "/rules", desc: t("rulesDesc", "/rules"), instant: false },
+			{ cmd: "/explain", desc: t("explainDesc", "/explain"), instant: false },
+			{ cmd: "/fix", desc: t("fixDesc", "/fix"), instant: false },
+			{ cmd: "/tests", desc: t("testsDesc", "/tests"), instant: false },
+			{ cmd: "/review", desc: t("reviewDesc", "/review"), instant: false },
+			{ cmd: "/clear", desc: t("clearDesc", "/clear"), instant: false },
+		];
+	}
 
 	let resizeQuestionFrame = null;
 	const resizeQuestion = () => {
@@ -113,10 +132,11 @@
 		});
 	};
 	function applyTranslations() {
-		questionEl.placeholder = t("messagePlaceholder", "");
-		questionEl.title = t("message", "");
-		questionEl.setAttribute("aria-label", t("message", ""));
-		slashMenu.setAttribute("aria-label", t("slashCommands", ""));
+		const messageLabel = t("message", "Message");
+		questionEl.placeholder = t("messagePlaceholder", "Ask me anything");
+		questionEl.title = messageLabel;
+		questionEl.setAttribute("aria-label", messageLabel);
+		slashMenu.setAttribute("aria-label", t("slashCommands", "Slash commands"));
 		manageModelsBtn.title = t("manageModels", "");
 		manageModelsBtn.setAttribute("aria-label", t("manageModels", ""));
 		modelSelect.title = t("model", "");
@@ -145,15 +165,7 @@
 		renameSessionBtn.setAttribute("aria-label", t("renameChat", "Rename chat"));
 		addContextBtn.title = t("addContext", "Add context");
 		addContextBtn.setAttribute("aria-label", t("addContext", "Add context"));
-		SLASH_COMMANDS = [
-			{ cmd: "/remember", desc: t("rememberDesc", "/remember"), instant: false },
-			{ cmd: "/rules", desc: t("rulesDesc", "/rules"), instant: false },
-			{ cmd: "/explain", desc: t("explainDesc", "/explain"), instant: false },
-			{ cmd: "/fix", desc: t("fixDesc", "/fix"), instant: false },
-			{ cmd: "/tests", desc: t("testsDesc", "/tests"), instant: false },
-			{ cmd: "/review", desc: t("reviewDesc", "/review"), instant: false },
-			{ cmd: "/clear", desc: t("clearDesc", "/clear"), instant: false },
-		];
+		buildSlashCommands();
 	}
 	applyTranslations();
 	let roublesFormatter = null;
@@ -196,13 +208,15 @@
 	}
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
-		vscode.postMessage({ type: "switchModel", code: modelSelect.value });
+		if (modelSelect.value && modelSelect.value !== activeModel) {
+			postMessage({ type: "switchModel", code: modelSelect.value });
+		}
 	});
 	reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(activeReasoningEffort)
 		? activeReasoningEffort
 		: "auto";
 	reasoningEffortSelect.addEventListener("change", () => {
-		vscode.postMessage({ type: "switchReasoningEffort", effort: reasoningEffortSelect.value });
+		postMessage({ type: "switchReasoningEffort", effort: reasoningEffortSelect.value });
 	});
 	let activeSessionId = "";
 	function updateSessionButtons() {
@@ -232,20 +246,21 @@
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
 		updateSessionButtons();
-		vscode.postMessage({ type: "switchSession", id: sessionSelect.value });
-		vscode.postMessage({ type: "searchSessions", query: "" });
+		postMessage({ type: "switchSession", id: sessionSelect.value });
 	});
 	newSessionBtn.addEventListener("click", () => {
-		vscode.postMessage({ type: "newSession" });
+		clearSessionSearchTimer();
+		sessionSearch.value = "";
+		postMessage({ type: "newSession" });
 	});
 	deleteSessionBtn.addEventListener("click", () => {
 		if (activeSessionId) {
-			vscode.postMessage({ type: "deleteSession", id: activeSessionId });
+			postMessage({ type: "deleteSession", id: activeSessionId });
 		}
 	});
 	renameSessionBtn.addEventListener("click", () => {
 		if (activeSessionId) {
-			vscode.postMessage({ type: "renameSession" });
+			postMessage({ type: "renameSession" });
 		}
 	});
 	let sessionSearchTimer = null;
@@ -259,14 +274,14 @@
 		clearSessionSearchTimer();
 		sessionSearchTimer = setTimeout(() => {
 			sessionSearchTimer = null;
-			vscode.postMessage({ type: "searchSessions", query: sessionSearch.value.trim() });
+			postMessage({ type: "searchSessions", query: sessionSearch.value.trim() });
 		}, SEARCH_DEBOUNCE_MS);
 	});
 	exportSessionBtn.addEventListener("click", () => {
-		vscode.postMessage({ type: "exportSession" });
+		postMessage({ type: "exportSession" });
 	});
 	manageModelsBtn.addEventListener("click", () => {
-		vscode.postMessage({ type: "manageModels" });
+		postMessage({ type: "manageModels" });
 	});
 	window.addEventListener("blur", () => clearSessionSearchTimer());
 	window.addEventListener("pagehide", () => {
@@ -297,7 +312,7 @@
 		}
 	}
 	addContextBtn.addEventListener("click", () => {
-		vscode.postMessage({ type: "openAttachmentMenu" });
+		postMessage({ type: "openAttachmentMenu" });
 	});
 	let loadingTimer = null;
 	let loadingStartedAt = 0;
@@ -500,14 +515,14 @@
 			diffBtn.textContent = t("applyDiff", "Apply (Diff)");
 			diffBtn.title = t("applyDiff", "Apply (Diff)");
 			diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
-			diffBtn.addEventListener("click", () => vscode.postMessage({ type: "applyDiff", text: cleanCode }));
+			diffBtn.addEventListener("click", () => postMessage({ type: "applyDiff", text: cleanCode }));
 
 			const insertBtn = document.createElement("button");
 			insertBtn.className = "secondary";
 			insertBtn.textContent = t("insert", "Insert");
 			insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
 			insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
-			insertBtn.addEventListener("click", () => vscode.postMessage({ type: "insert", text: cleanCode }));
+			insertBtn.addEventListener("click", () => postMessage({ type: "insert", text: cleanCode }));
 
 			const pre = document.createElement("pre");
 			pre.textContent = cleanCode;
@@ -583,7 +598,7 @@
 
 	function send() {
 		if (isLoading) {
-			vscode.postMessage({ type: "cancel" });
+			postMessage({ type: "cancel" });
 			return;
 		}
 		if (isComposing) {
@@ -593,7 +608,7 @@
 		if (!value) {
 			return;
 		}
-		vscode.postMessage({
+		postMessage({
 			type: "send",
 			request: { question: value },
 		});
@@ -851,10 +866,12 @@
 		}
 		if (message.type === "modelsUpdated") {
 			models = message.models || [];
+			activeModel = message.activeModel || activeModel;
 			renderModels(models, message.activeModel || "");
 		}
 		if (message.type === "configurationUpdated") {
 			const updatedFontSize = normalizeFontSize(message.fontSize);
+			fontSize = updatedFontSize;
 			body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
 			body.style.setProperty(
 				"--beget-chat-font-family",
@@ -874,6 +891,7 @@
 			renderSessions(message.sessions || [], message.activeSessionId || "");
 		}
 		if (message.type === "modelSelected") {
+			activeModel = message.code || "";
 			renderModels(models, message.code || "");
 		}
 		if (message.type === "reasoningEffortSelected") {
@@ -909,7 +927,7 @@
 				remove.title = t("removeAttachment", "Remove attachment");
 				remove.setAttribute("aria-label", t("removeAttachment", "Remove attachment"));
 				remove.addEventListener("click", () => {
-					vscode.postMessage({ type: "removeAttachment", id: item.id });
+					postMessage({ type: "removeAttachment", id: item.id });
 				});
 				pill.appendChild(remove);
 				extraBadges.appendChild(pill);
@@ -925,5 +943,5 @@
 			contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(fileName)}`;
 		}
 	});
-	vscode.postMessage({ type: "ready" });
+	postMessage({ type: "ready" });
 })();

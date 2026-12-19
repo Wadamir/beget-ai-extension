@@ -242,15 +242,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "clear":
 				this.attachments.clear();
+				this.sessionSearchQuery = "";
 				this.resetSessionState(() => this.sessions.clearActiveMessages(), true);
 				this.postAttachmentsUpdated();
 				break;
 			case "newSession":
 				this.attachments.clear();
+				this.sessionSearchQuery = "";
 				this.resetSessionState(() => this.sessions.createNew(), true);
 				this.postAttachmentsUpdated();
 				break;
 			case "switchSession":
+				this.sessionSearchQuery = "";
 				this.resetSessionState(() => this.sessions.setActive(message.id), true);
 				break;
 			case "deleteSession":
