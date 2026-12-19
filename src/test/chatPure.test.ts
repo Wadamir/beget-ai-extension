@@ -9,6 +9,57 @@ import {
 	parseSlashCommand,
 	splitThinkTags,
 } from "../utils/chatPure";
+import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
+
+test("parseChatWebviewMessage validates input lengths", () => {
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "send",
+			request: { question: "x".repeat(CHAT_INPUT_LIMITS.question) },
+		})?.type,
+		"send",
+	);
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "send",
+			request: { question: "x".repeat(CHAT_INPUT_LIMITS.question + 1) },
+		}),
+		undefined,
+	);
+	assert.equal(
+		parseChatWebviewMessage({ type: "insert", text: "x".repeat(CHAT_INPUT_LIMITS.text + 1) }),
+		undefined,
+	);
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "searchSessions",
+			query: "x".repeat(CHAT_INPUT_LIMITS.query + 1),
+		}),
+		undefined,
+	);
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "switchModel",
+			code: "x".repeat(CHAT_INPUT_LIMITS.modelCode + 1),
+		}),
+		undefined,
+	);
+	assert.equal(
+		parseChatWebviewMessage({ type: "switchSession", id: "x".repeat(CHAT_INPUT_LIMITS.id + 1) }),
+		undefined,
+	);
+});
+
+test("parseChatWebviewMessage validates reasoning effort", () => {
+	assert.deepEqual(parseChatWebviewMessage({ type: "switchReasoningEffort", effort: "high" }), {
+		type: "switchReasoningEffort",
+		effort: "high",
+	});
+	assert.equal(
+		parseChatWebviewMessage({ type: "switchReasoningEffort", effort: "extreme" }),
+		undefined,
+	);
+});
 
 test("splitThinkTags separates complete and unfinished think blocks", () => {
 	assert.deepEqual(splitThinkTags("Before <think>reasoning</think>answer"), {
@@ -47,7 +98,7 @@ test("splitThinkTags separates analysis and final channel markers", () => {
 		answer: "answer",
 		reasoning: "reasoning",
 	});
-	assert.deepEqual(splitThinkTags("<meta>{\"model\":\"test\"}</meta>answer"), {
+	assert.deepEqual(splitThinkTags('<meta>{"model":"test"}</meta>answer'), {
 		answer: "answer",
 		reasoning: "",
 	});
@@ -72,10 +123,7 @@ test("parseSlashCommand parses command and argument", () => {
 });
 
 test("buildSmartSessionTitle combines commands, questions, files and selections", () => {
-	assert.equal(
-		buildSmartSessionTitle("/review", "src/chat/chatView.ts"),
-		"/review · chatView.ts",
-	);
+	assert.equal(buildSmartSessionTitle("/review", "src/chat/chatView.ts"), "/review · chatView.ts");
 	assert.equal(
 		buildSmartSessionTitle("/review", "src/chat/chatView.ts", 120, 180, true),
 		"/review · chatView.ts:120-180",
@@ -138,17 +186,11 @@ test("calculateRequestCostRoubles rejects invalid tokens and prices", () => {
 		undefined,
 	);
 	assert.equal(
-		calculateRequestCostRoubles(
-			{ promptTokens: 100, completionTokens: 100 },
-			{ inputPrice: 10 },
-		),
+		calculateRequestCostRoubles({ promptTokens: 100, completionTokens: 100 }, { inputPrice: 10 }),
 		0.001,
 	);
 	assert.equal(
-		calculateRequestCostRoubles(
-			{ promptTokens: 100, completionTokens: 100 },
-			{ outputPrice: 20 },
-		),
+		calculateRequestCostRoubles({ promptTokens: 100, completionTokens: 100 }, { outputPrice: 20 }),
 		0.002,
 	);
 	assert.equal(
@@ -198,12 +240,7 @@ test("formatChatMarkdown formats localized user and assistant sections", () => {
 		{ role: "assistant" as const, content: "World" },
 	];
 	assert.equal(
-		formatChatMarkdown(
-			"Chat",
-			messages,
-			"User",
-			"Assistant",
-		),
+		formatChatMarkdown("Chat", messages, "User", "Assistant"),
 		"# Chat\n\n## User\n\nHello\n\n## Assistant\n\nWorld",
 	);
 	assert.equal(messages.length, 3);

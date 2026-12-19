@@ -9,8 +9,8 @@
 	let models = JSON.parse(document.body.dataset.models || "[]");
 	const activeModel = document.body.dataset.activeModel || "";
 	const activeReasoningEffort = document.body.dataset.reasoningEffort || "auto";
-	const locale = document.body.dataset.locale || "en";
-	const i18n = JSON.parse(document.body.dataset.i18n || "{}");
+	let locale = document.body.dataset.locale || "en";
+	let i18n = JSON.parse(document.body.dataset.i18n || "{}");
 	const modelSelect = document.getElementById("modelSelect");
 	const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
 	const questionEl = document.getElementById("question");
@@ -44,33 +44,36 @@
 			questionEl.style.overflowY = questionEl.scrollHeight > maxHeight ? "auto" : "hidden";
 		});
 	};
-	questionEl.placeholder = i18n.messagePlaceholder || "";
-	questionEl.title = i18n.message || "";
-	questionEl.setAttribute("aria-label", i18n.message || "");
-	slashMenu.setAttribute("aria-label", i18n.slashCommands || "");
-	manageModelsBtn.title = i18n.manageModels || "";
-	manageModelsBtn.setAttribute("aria-label", i18n.manageModels || "");
-	modelSelect.title = i18n.model || "";
-	reasoningEffortSelect.title = i18n.reasoningEffort || "Reasoning effort";
-	reasoningEffortSelect.setAttribute("aria-label", i18n.reasoningEffort || "Reasoning effort");
-	reasoningEffortSelect.options[0].textContent = i18n.reasoningAuto || "Auto";
-	reasoningEffortSelect.options[1].textContent = i18n.reasoningLow || "Low";
-	reasoningEffortSelect.options[2].textContent = i18n.reasoningMedium || "Medium";
-	reasoningEffortSelect.options[3].textContent = i18n.reasoningHigh || "High";
-	sendBtn.title = i18n.send || "";
-	sendBtn.setAttribute("aria-label", i18n.send || "");
-	sessionSelect.title = i18n.sessionTitle || "Chat sessions";
-	sessionSelect.setAttribute("aria-label", i18n.sessionTitle || "Chat sessions");
-	sessionSearch.placeholder = i18n.search || "Search";
-	sessionSearch.setAttribute("aria-label", i18n.search || "Search");
-	exportSessionBtn.title = i18n.exportChat || "Export";
-	exportSessionBtn.setAttribute("aria-label", i18n.exportChat || "Export");
-	newSessionBtn.title = i18n.newChat || "New chat";
-	newSessionBtn.setAttribute("aria-label", i18n.newChat || "New chat");
-	deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
-	deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
-	renameSessionBtn.title = i18n.renameChat || "Rename chat";
-	renameSessionBtn.setAttribute("aria-label", i18n.renameChat || "Rename chat");
+	function applyTranslations() {
+		questionEl.placeholder = i18n.messagePlaceholder || "";
+		questionEl.title = i18n.message || "";
+		questionEl.setAttribute("aria-label", i18n.message || "");
+		slashMenu.setAttribute("aria-label", i18n.slashCommands || "");
+		manageModelsBtn.title = i18n.manageModels || "";
+		manageModelsBtn.setAttribute("aria-label", i18n.manageModels || "");
+		modelSelect.title = i18n.model || "";
+		reasoningEffortSelect.title = i18n.reasoningEffort || "Reasoning effort";
+		reasoningEffortSelect.setAttribute("aria-label", i18n.reasoningEffort || "Reasoning effort");
+		reasoningEffortSelect.options[0].textContent = i18n.reasoningAuto || "Auto";
+		reasoningEffortSelect.options[1].textContent = i18n.reasoningLow || "Low";
+		reasoningEffortSelect.options[2].textContent = i18n.reasoningMedium || "Medium";
+		reasoningEffortSelect.options[3].textContent = i18n.reasoningHigh || "High";
+		sendBtn.title = i18n.send || "";
+		sendBtn.setAttribute("aria-label", i18n.send || "");
+		sessionSelect.title = i18n.sessionTitle || "Chat sessions";
+		sessionSelect.setAttribute("aria-label", i18n.sessionTitle || "Chat sessions");
+		sessionSearch.placeholder = i18n.search || "Search";
+		sessionSearch.setAttribute("aria-label", i18n.search || "Search");
+		exportSessionBtn.title = i18n.exportChat || "Export";
+		exportSessionBtn.setAttribute("aria-label", i18n.exportChat || "Export");
+		newSessionBtn.title = i18n.newChat || "New chat";
+		newSessionBtn.setAttribute("aria-label", i18n.newChat || "New chat");
+		deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
+		deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
+		renameSessionBtn.title = i18n.renameChat || "Rename chat";
+		renameSessionBtn.setAttribute("aria-label", i18n.renameChat || "Rename chat");
+	}
+	applyTranslations();
 	function formatRoubles(value) {
 		const numericValue = Number(value);
 		const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
@@ -731,6 +734,13 @@
 				"--beget-chat-font-family",
 				message.fontFamily || "var(--vscode-font-family)",
 			);
+			if (message.locale === "ru" || message.locale === "en") {
+				locale = message.locale;
+			}
+			if (message.i18n && typeof message.i18n === "object") {
+				i18n = message.i18n;
+				applyTranslations();
+			}
 		}
 		if (message.type === "sessionsUpdated") {
 			renderSessions(message.sessions || [], message.activeSessionId || "");

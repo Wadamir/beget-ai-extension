@@ -1,0 +1,92 @@
+import type { ReasoningEffort } from "../../config/settings";
+
+export const CHAT_INPUT_LIMITS = {
+	question: 20_000,
+	text: 1_000_000,
+	id: 256,
+	query: 500,
+	modelCode: 256,
+} as const;
+
+export type ChatWebviewMessage =
+	| { type: "ready" }
+	| { type: "send"; request: { question: string } }
+	| { type: "clear" }
+	| { type: "newSession" }
+	| { type: "switchSession"; id: string }
+	| { type: "deleteSession"; id: string }
+	| { type: "cancel" }
+	| { type: "insert"; text: string }
+	| { type: "applyDiff"; text: string }
+	| { type: "setApiKey" }
+	| { type: "switchModel"; code: string }
+	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
+	| { type: "manageModels" }
+	| { type: "searchSessions"; query: string }
+	| { type: "exportSession" }
+	| { type: "renameSession" }
+	| { type: "openAttachmentMenu" }
+	| { type: "removeAttachment"; id: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function isLimitedString(value: unknown, limit: number): value is string {
+	return typeof value === "string" && value.length <= limit;
+}
+
+export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | undefined {
+	if (!isRecord(raw) || typeof raw.type !== "string") {
+		return undefined;
+	}
+
+	switch (raw.type) {
+		case "ready":
+		case "clear":
+		case "newSession":
+		case "cancel":
+		case "setApiKey":
+		case "manageModels":
+		case "exportSession":
+		case "renameSession":
+		case "openAttachmentMenu":
+			return { type: raw.type };
+		case "send":
+			if (isRecord(raw.request) && isLimitedString(raw.request.question, CHAT_INPUT_LIMITS.question)) {
+				return { type: "send", request: { question: raw.request.question } };
+			}
+			return undefined;
+		case "switchSession":
+		case "deleteSession":
+		case "removeAttachment":
+			return isLimitedString(raw.id, CHAT_INPUT_LIMITS.id)
+				? { type: raw.type, id: raw.id }
+				: undefined;
+		case "insert":
+		case "applyDiff":
+			return isLimitedString(raw.text, CHAT_INPUT_LIMITS.text)
+				? { type: raw.type, text: raw.text }
+				: undefined;
+		case "switchModel":
+			return isLimitedString(raw.code, CHAT_INPUT_LIMITS.modelCode)
+				? { type: "switchModel", code: raw.code }
+				: undefined;
+		case "switchReasoningEffort":
+			if (
+				raw.effort === "auto" ||
+				raw.effort === "low" ||
+				raw.effort === "medium" ||
+				raw.effort === "high"
+			) {
+				return { type: "switchReasoningEffort", effort: raw.effort };
+			}
+			return undefined;
+		case "searchSessions":
+			return isLimitedString(raw.query, CHAT_INPUT_LIMITS.query)
+				? { type: "searchSessions", query: raw.query }
+				: undefined;
+		default:
+			return undefined;
+	}
+}

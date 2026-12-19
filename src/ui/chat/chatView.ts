@@ -33,6 +33,7 @@ import {
 	normalizeChatRules,
 	parseSlashCommand,
 } from "../../utils/chatPure";
+import { ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 
 export interface ChatRequest {
 	question: string;
@@ -40,83 +41,24 @@ export interface ChatRequest {
 
 export type BegetAiServiceFactory = (config: EnvironmentConfig) => BegetAiService;
 
-const SELECTION_DEBOUNCE_MS = 150;
-const ATTACHMENT_SCAN_LIMIT = 300;
-const MAX_ATTACHMENT_CHARS = 20_000;
-const REASONING_EFFORTS: ReasoningEffort[] = ["auto", "low", "medium", "high"];
+const CHAT_LIMITS = {
+	selectionDebounceMs: 150,
+	attachmentScanLimit: 300,
+	maxAttachmentChars: 20_000,
+	maxTextChars: 1_000_000,
+} as const;
 const BEGET_AI_CONFIG_SECTION = "begetAi";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
-}
 
 function makeAttachmentId(kind: "file" | "folder", uri: vscode.Uri): string {
 	return `${kind}:${uri.toString()}`;
 }
 
-export type ChatWebviewMessage =
-	| { type: "ready" }
-	| { type: "send"; request: ChatRequest }
-	| { type: "clear" }
-	| { type: "newSession" }
-	| { type: "switchSession"; id: string }
-	| { type: "deleteSession"; id: string }
-	| { type: "cancel" }
-	| { type: "insert"; text: string }
-	| { type: "applyDiff"; text: string }
-	| { type: "setApiKey" }
-	| { type: "switchModel"; code: string }
-	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
-	| { type: "manageModels" }
-	| { type: "searchSessions"; query: string }
-	| { type: "exportSession" }
-	| { type: "renameSession" }
-	| { type: "openAttachmentMenu" }
-	| { type: "removeAttachment"; id: string };
+export { ChatWebviewMessage, parseChatWebviewMessage };
 
-export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | undefined {
-	if (!isRecord(raw) || typeof raw.type !== "string") {
-		return undefined;
-	}
-
-	switch (raw.type) {
-		case "ready":
-		case "clear":
-		case "newSession":
-		case "cancel":
-		case "setApiKey":
-		case "manageModels":
-		case "exportSession":
-		case "renameSession":
-		case "openAttachmentMenu":
-			return { type: raw.type };
-		case "send":
-			if (isRecord(raw.request) && typeof raw.request.question === "string") {
-				return { type: "send", request: { question: raw.request.question } };
-			}
-			return undefined;
-		case "switchSession":
-		case "deleteSession":
-		case "removeAttachment":
-			return typeof raw.id === "string" ? { type: raw.type, id: raw.id } : undefined;
-		case "insert":
-		case "applyDiff":
-			return typeof raw.text === "string" ? { type: raw.type, text: raw.text } : undefined;
-		case "switchModel":
-			return typeof raw.code === "string" ? { type: "switchModel", code: raw.code } : undefined;
-		case "switchReasoningEffort":
-			return typeof raw.effort === "string" &&
-				REASONING_EFFORTS.includes(raw.effort as ReasoningEffort)
-				? { type: "switchReasoningEffort", effort: raw.effort as ReasoningEffort }
-				: undefined;
-		case "searchSessions":
-			return typeof raw.query === "string" ? { type: "searchSessions", query: raw.query } : undefined;
-		default:
-			return undefined;
-	}
-}
-
-export function getChatConfiguration(context: vscode.ExtensionContext): {
+export function getChatConfiguration(
+	context: vscode.ExtensionContext,
+	models = getModels(),
+): {
 	fontSize: number;
 	fontFamily: string;
 	width: number;
@@ -128,21 +70,23 @@ export function getChatConfiguration(context: vscode.ExtensionContext): {
 } {
 	const settings = vscode.workspace.getConfiguration(BEGET_AI_CONFIG_SECTION);
 	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
-	const configuredFontSize = settings.get<number>("chatFontSize", 13);
-	const configuredWidth = settings.get<number>("chatWidth", 420);
-	const fontSize = Number.isFinite(configuredFontSize)
-		? Math.min(24, Math.max(10, configuredFontSize))
-		: 13;
-	const width = Number.isFinite(configuredWidth)
-		? Math.min(1200, Math.max(280, configuredWidth))
-		: 420;
+	const configuredFontSize = settings.get<unknown>("chatFontSize", 13);
+	const configuredWidth = settings.get<unknown>("chatWidth", 420);
+	const fontSize =
+		typeof configuredFontSize === "number" && Number.isFinite(configuredFontSize)
+			? Math.min(24, Math.max(10, configuredFontSize))
+			: 13;
+	const width =
+		typeof configuredWidth === "number" && Number.isFinite(configuredWidth)
+			? Math.min(1200, Math.max(280, configuredWidth))
+			: 420;
 	return {
 		fontSize,
 		fontFamily: configuredFontFamily
 			? `${configuredFontFamily}, var(--vscode-font-family)`
 			: "var(--vscode-font-family)",
 		width,
-		models: getModels(),
+		models,
 		activeModel: getModel(context),
 		reasoningEffort: getReasoningEffort(context),
 		locale: getWebviewLocale(),
@@ -158,7 +102,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private lastTextTarget?: EditTarget;
 	private viewDisposables: vscode.Disposable[] = [];
 	private viewDisposeDisposable?: vscode.Disposable;
-	private selectionContextTimer?: NodeJS.Timeout;
+	private selectionContextTimer?: ReturnType<typeof setTimeout>;
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
 	private readonly chatRulesKey = "begetAi.chatRules";
@@ -189,9 +133,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			clearTimeout(this.selectionContextTimer);
 			this.selectionContextTimer = undefined;
 		}
-		for (const disposable of this.viewDisposables) {
-			disposable.dispose();
-		}
+		this.disposeViewDisposables();
 		this.viewDisposables = [];
 		this.viewDisposeDisposable?.dispose();
 		this.viewDisposeDisposable = undefined;
@@ -220,14 +162,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			if (this.selectionContextTimer) {
 				clearTimeout(this.selectionContextTimer);
 			}
-			this.selectionContextTimer = setTimeout(syncContext, SELECTION_DEBOUNCE_MS);
+			this.selectionContextTimer = setTimeout(syncContext, CHAT_LIMITS.selectionDebounceMs);
 		};
 		this.viewDisposables = [
 			receiveMessageDisposable,
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
 			vscode.workspace.onDidChangeConfiguration((event) => {
-				if (event.affectsConfiguration(BEGET_AI_CONFIG_SECTION)) {
+				const affectsChatConfiguration =
+					event.affectsConfiguration("begetAi.chatFontSize") ||
+					event.affectsConfiguration("begetAi.chatFontFamily") ||
+					event.affectsConfiguration("begetAi.chatWidth") ||
+					event.affectsConfiguration("begetAi.models") ||
+					event.affectsConfiguration("begetAi.model") ||
+					event.affectsConfiguration("begetAi.reasoningEffort") ||
+					event.affectsConfiguration("begetAi.activeModel");
+				if (affectsChatConfiguration) {
 					void this.refresh();
 				}
 			}),
@@ -238,9 +188,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				clearTimeout(this.selectionContextTimer);
 				this.selectionContextTimer = undefined;
 			}
-			for (const disposable of this.viewDisposables) {
-				disposable.dispose();
-			}
+			this.disposeViewDisposables();
 			this.viewDisposables = [];
 			this.viewDisposeDisposable = undefined;
 			if (this.view === view) {
@@ -261,20 +209,23 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	async refresh(): Promise<void> {
 		if (this.view) {
+			const models = getModels();
 			this.postHydratedState();
 			this.pushEditorContext();
 			this.postAttachmentsUpdated();
 			this.post({
 				type: "modelsUpdated",
-				models: getModels(),
-				activeModel: this.activeModelCode,
+				models,
+				activeModel: getModel(this.context),
 			});
-			const configuration = getChatConfiguration(this.context);
+			const configuration = getChatConfiguration(this.context, models);
 			this.post({
 				type: "configurationUpdated",
 				fontSize: configuration.fontSize,
 				fontFamily: configuration.fontFamily,
 				width: configuration.width,
+				locale: configuration.locale,
+				i18n: configuration.i18n,
 			});
 		}
 	}
@@ -291,26 +242,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "clear":
 				this.attachments.clear();
-				this.resetSessionState(() => this.sessions.clearActiveMessages());
+				this.resetSessionState(() => this.sessions.clearActiveMessages(), true);
 				this.postAttachmentsUpdated();
 				break;
 			case "newSession":
 				this.attachments.clear();
-				this.resetSessionState(() => this.sessions.createNew());
+				this.resetSessionState(() => this.sessions.createNew(), true);
 				this.postAttachmentsUpdated();
 				break;
 			case "switchSession":
-				this.attachments.clear();
-				this.resetSessionState(() => this.sessions.setActive(message.id));
-				this.postAttachmentsUpdated();
+				this.resetSessionState(() => this.sessions.setActive(message.id), true);
 				break;
 			case "deleteSession":
-				this.attachments.clear();
 				this.resetSessionState(() => {
 					this.sessions.delete(message.id);
 					this.sessions.getOrCreateActive();
-				});
-				this.postAttachmentsUpdated();
+				}, true);
 				break;
 			case "cancel":
 				this.cancelActiveRequest();
@@ -329,16 +276,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				if (message.code && getModels().some((model) => model.code === message.code)) {
 					await setActiveModel(message.code, this.context);
 					this.post({ type: "modelSelected", code: message.code });
+				} else {
+					const text = vscode.l10n.t("The selected model is no longer available.");
+					this.output.logError(`Rejected unavailable chat model: ${message.code}`);
+					this.post({ type: "error", text });
 				}
 				break;
 			case "switchReasoningEffort":
-				if (REASONING_EFFORTS.includes(message.effort)) {
-					await setReasoningEffort(message.effort, this.context);
-					this.post({
-						type: "reasoningEffortSelected",
-						effort: message.effort,
-					});
-				}
+				await setReasoningEffort(message.effort, this.context);
+				this.post({
+					type: "reasoningEffortSelected",
+					effort: message.effort,
+				});
 				break;
 			case "manageModels":
 				await runManageModels(this.context, this.output, (models, activeModel) => {
@@ -362,17 +311,24 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.attachments.delete(message.id);
 				this.postAttachmentsUpdated();
 				break;
-			default: {
-				const exhaustive: never = message;
-				this.output.logError(`Unhandled chat message: ${String(exhaustive)}`);
-				break;
-			}
 		}
 	}
 
 	private resetActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
+	}
+
+	private disposeViewDisposables(): void {
+		for (const disposable of this.viewDisposables) {
+			try {
+				disposable.dispose();
+			} catch (error) {
+				const text = error instanceof Error ? error.message : String(error);
+				this.output.logError(`Chat view disposable failed: ${text}`);
+			}
+		}
+		this.viewDisposables = [];
 	}
 
 	private postAttachmentsUpdated(): void {
@@ -424,17 +380,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const files = await vscode.workspace.findFiles(
 				"**/*",
 				"**/{node_modules,.git,out,dist,.vscode}/**",
-				ATTACHMENT_SCAN_LIMIT + 1,
+				CHAT_LIMITS.attachmentScanLimit + 1,
 			);
-			if (files.length > ATTACHMENT_SCAN_LIMIT) {
+			if (files.length > CHAT_LIMITS.attachmentScanLimit) {
 				void vscode.window.showWarningMessage(
 					vscode.l10n.t(
 						"Only the first {0} project files are shown. Some items may be omitted.",
-						ATTACHMENT_SCAN_LIMIT,
+						CHAT_LIMITS.attachmentScanLimit,
 					),
 				);
 			}
-			const shownFiles = files.slice(0, ATTACHMENT_SCAN_LIMIT);
+			const shownFiles = files.slice(0, CHAT_LIMITS.attachmentScanLimit);
 			if (choice.attachmentKind === "file") {
 				const selected = await vscode.window.showQuickPick(
 					shownFiles
@@ -542,10 +498,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.post({ type: "loading", loading: false });
 	}
 
-	private resetSessionState(operation: () => unknown): void {
+	private resetSessionState(operation: () => unknown, resetSearch = false): void {
 		this.resetActiveRequest();
 		this.lastTarget = undefined;
 		this.lastTextTarget = undefined;
+		if (resetSearch) {
+			this.sessionSearchQuery = "";
+		}
 		try {
 			operation();
 		} finally {
@@ -873,7 +832,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 		if (workspaceFolder && this.attachments.size > 0) {
-			const maxAttachmentChars = MAX_ATTACHMENT_CHARS;
+			const maxAttachmentChars = CHAT_LIMITS.maxAttachmentChars;
 			let attachmentChars = 0;
 			let truncated = false;
 			const binaryExtensions = new Set([
@@ -919,7 +878,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					const found = await vscode.workspace.findFiles(
 						new vscode.RelativePattern(folderUri, "**/*"),
 						"{node_modules,.git,out,dist,.vscode}/**",
-						ATTACHMENT_SCAN_LIMIT + 1,
+						CHAT_LIMITS.attachmentScanLimit + 1,
 					);
 					for (const uri of found) {
 						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
@@ -1102,13 +1061,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async insertText(text: string): Promise<void> {
-		if (text.length > 1_000_000) {
+		if (text.length > CHAT_LIMITS.maxTextChars) {
 			void vscode.window.showWarningMessage(vscode.l10n.t("The text is too large to insert."));
 			return;
 		}
-		const editor = vscode.window.activeTextEditor;
+		const target = this.getLastTextTarget();
+		const editor = target
+			? vscode.window.visibleTextEditors.find((item) => item.document === target.document)
+			: vscode.window.activeTextEditor;
 		if (!editor) {
 			void vscode.window.showWarningMessage(vscode.l10n.t("Open a text editor to insert the answer."));
+			return;
+		}
+		if (editor.document.isClosed) {
+			void vscode.window.showWarningMessage(
+				vscode.l10n.t("The target document is no longer available."),
+			);
 			return;
 		}
 		const applied = await editor.edit((builder) => {
@@ -1122,7 +1090,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async applyDiff(code: string): Promise<void> {
-		if (code.length > 1_000_000) {
+		if (code.length > CHAT_LIMITS.maxTextChars) {
 			void vscode.window.showWarningMessage(vscode.l10n.t("The proposed code is too large to apply."));
 			return;
 		}
@@ -1134,15 +1102,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			await this.diffPreview.openDiff(this.lastTarget, code);
 			return;
 		}
-
-		const editor = vscode.window.activeTextEditor;
-		if (!editor || editor.document.uri.scheme !== "file") {
-			void vscode.window.showWarningMessage(
-				vscode.l10n.t("Open a file in the editor to apply changes."),
-			);
-			return;
-		}
-		await this.diffPreview.openDiff({ document: editor.document, selection: editor.selection }, code);
+		this.lastTarget = undefined;
+		void vscode.window.showWarningMessage(
+			vscode.l10n.t("Open a file in the editor and send a message before applying changes."),
+		);
 	}
 
 	private post(message: unknown): void {
@@ -1236,9 +1199,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			clearTimeout(this.selectionContextTimer);
 			this.selectionContextTimer = undefined;
 		}
-		for (const disposable of this.viewDisposables) {
-			disposable.dispose();
-		}
+		this.disposeViewDisposables();
 		this.viewDisposables = [];
 		this.viewDisposeDisposable?.dispose();
 		this.viewDisposeDisposable = undefined;

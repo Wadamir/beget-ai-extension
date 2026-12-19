@@ -8,7 +8,8 @@ export interface ModelDefinition {
 	cachedInputPrice?: number;
 }
 
-export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+export const REASONING_EFFORTS = ["auto", "low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 export const API_KEY_SECRET = "begetAi.apiKey";
 export const ACTIVE_MODEL_STATE_KEY = "begetAi.activeModel";
@@ -18,10 +19,12 @@ export const BASE_SYSTEM_PROMPT =
 	"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
 
 export function getBaseSystemPrompt(): string {
-	return vscode.workspace
-		.getConfiguration("begetAi")
-		.get<string>("systemPrompt", BASE_SYSTEM_PROMPT)
-		.trim() || BASE_SYSTEM_PROMPT;
+	return (
+		vscode.workspace
+			.getConfiguration("begetAi")
+			.get<string>("systemPrompt", BASE_SYSTEM_PROMPT)
+			.trim() || BASE_SYSTEM_PROMPT
+	);
 }
 
 export function getSystemPrompt(baseInstruction: string): string {
@@ -47,8 +50,10 @@ export function getModel(context?: vscode.ExtensionContext): string {
 			return stored;
 		}
 	}
-	return vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
-		"deepseek-v4.1-flash-1017";
+	return (
+		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
+		"deepseek-v4.1-flash-1017"
+	);
 }
 
 export function getMaxTokens(): number {
@@ -57,10 +62,10 @@ export function getMaxTokens(): number {
 
 export function getReasoningEffort(context?: vscode.ExtensionContext): ReasoningEffort {
 	const stored = context?.globalState.get<string>(REASONING_EFFORT_STATE_KEY);
-	const configured = stored ??
-		vscode.workspace.getConfiguration("begetAi").get<string>("reasoningEffort", "auto");
-	return configured === "low" || configured === "medium" || configured === "high"
-		? configured
+	const configured =
+		stored ?? vscode.workspace.getConfiguration("begetAi").get<string>("reasoningEffort", "auto");
+	return (REASONING_EFFORTS as readonly string[]).includes(configured)
+		? (configured as ReasoningEffort)
 		: "auto";
 }
 
