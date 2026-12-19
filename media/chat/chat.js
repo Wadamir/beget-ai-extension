@@ -6,7 +6,7 @@
     body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
     body.style.setProperty("--beget-chat-font-family", fontFamily);
 
-    const models = JSON.parse(document.body.dataset.models || "[]");
+    let models = JSON.parse(document.body.dataset.models || "[]");
     const activeModel = document.body.dataset.activeModel || "";
     const i18n = JSON.parse(document.body.dataset.i18n || "{}");
     const modelSelect = document.getElementById("modelSelect");
@@ -84,6 +84,43 @@
         return meta;
     }
 
+    async function copyText(button, text) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            const textarea = document.createElement("textarea");
+            textarea.value = text;
+            textarea.style.position = "fixed";
+            textarea.style.opacity = "0";
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand("copy");
+            textarea.remove();
+        }
+        button.classList.add("copied");
+        button.title = i18n.copied || "Copied";
+        button.setAttribute("aria-label", i18n.copied || "Copied");
+        setTimeout(() => {
+            button.classList.remove("copied");
+            button.title = i18n.copy || "Copy answer";
+            button.setAttribute("aria-label", i18n.copy || "Copy answer");
+        }, 1500);
+    }
+
+    function createCopyButton(text) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "copy-btn";
+        button.title = i18n.copy || "Copy answer";
+        button.setAttribute("aria-label", i18n.copy || "Copy answer");
+        button.innerHTML = `
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+                <path fill-rule="evenodd" d="M4 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z"/>
+            </svg>`;
+        button.onclick = () => void copyText(button, text);
+        return button;
+    }
+
     function addMessage(role, text, error, metadata) {
         const block = document.createElement("div");
         block.className = "message-row " + (error ? "error" : role);
@@ -151,6 +188,10 @@
             bubble.appendChild(p);
         }
 
+        const footer = document.createElement("div");
+        footer.className = "message-footer";
+        footer.appendChild(createCopyButton(text));
+
         if (metadata?.model || metadata?.tokens !== undefined || metadata?.cost || metadata?.duration) {
             const details = [];
             if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
@@ -158,8 +199,9 @@
             if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${i18n.tokens || "tokens"}`);
             if (metadata.cost) details.push(metadata.cost);
             if (metadata.duration) details.push(metadata.duration);
-            bubble.appendChild(createMeta(details.join(" · ")));
+            footer.appendChild(createMeta(details.join(" · ")));
         }
+        bubble.appendChild(footer);
 
         messages.appendChild(block);
         messages.scrollTop = messages.scrollHeight;
@@ -231,11 +273,16 @@
         if (isLoading) {
             sendBtn.disabled = false;
             sendBtn.innerHTML = stopIcon;
-            sendBtn.title = i18n.stop || "Stop response";
-            sendBtn.setAttribute("aria-label", i18n.stop || "Stop response");
+            sendBtn.classList.add("stop");
+            const stopLabel = i18n.stop || "Stop response";
+            sendBtn.title = stopLabel;
+            sendBtn.dataset.tooltip = stopLabel;
+            sendBtn.setAttribute("aria-label", stopLabel);
             return;
         }
         sendBtn.innerHTML = sendIcon;
+        sendBtn.classList.remove("stop");
+        delete sendBtn.dataset.tooltip;
         sendBtn.title = i18n.send || "Send";
         sendBtn.setAttribute("aria-label", i18n.send || "Send");
         sendBtn.disabled = isBlank() || isLoading || isComposing;
@@ -373,8 +420,12 @@
             addMessage(message.role, message.text, false, message.metadata);
         }
         if (message.type === "modelsUpdated") {
-            renderModels(message.models || [], message.activeModel || "");
+            models = message.models || [];
+            renderModels(models, message.activeModel || "");
         }
+            if (message.type === "modelSelected") {
+                renderModels(models, message.code || "");
+            }
         if (message.type === "error") {
             addMessage("assistant", message.text, true);
         }

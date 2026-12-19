@@ -95,6 +95,42 @@ header strong {
     text-align: left;
 }
 
+.message-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.message-footer .message-meta {
+    margin: 0;
+    text-align: left;
+}
+
+.copy-btn {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+}
+
+.copy-btn:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.copy-btn.copied {
+    color: var(--vscode-charts-green);
+}
+
 .message.error {
     background: var(--vscode-inputValidation-errorBackground);
     border: 1px solid var(--vscode-inputValidation-errorBorder);
@@ -427,7 +463,8 @@ textarea::placeholder {
     padding: 0;
     background: transparent;
     color: var(--vscode-descriptionForeground);
-    transition: fill 120ms ease, color 120ms ease;
+    position: relative;
+    transition: fill 120ms ease, color 120ms ease, background 120ms ease;
 }
 
 .send>svg {
@@ -452,4 +489,41 @@ textarea::placeholder {
 
 .send:disabled>svg {
     fill: var(--vscode-disabledForeground);
+}
+
+.send.stop>svg {
+    fill: #8b1a1a;
+}
+
+.send.stop:not(:disabled):hover>svg {
+    fill: #d42a2a;
+    filter: brightness(1.12);
+}
+
+.send.stop[data-tooltip]::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: max-content;
+    max-width: 180px;
+    padding: 4px 7px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 4px;
+    background: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+    font-size: 12px;
+    line-height: 1.2;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(2px);
+    transition: opacity 100ms ease, transform 100ms ease;
+    z-index: 200;
+}
+
+.send.stop[data-tooltip]:hover::after,
+.send.stop[data-tooltip]:focus-visible::after {
+    opacity: 1;
+    transform: translateY(0);
 }
