@@ -14,17 +14,20 @@ const SLASH_PROMPTS: Record<
 				`Подробно объясни выделенный код или файл на русском языке. Дополнительный вопрос: ${detail}`,
 		},
 		fix: {
-			base: "Найди и исправь ошибки в выделенном коде или файле. Комментарии и пояснения пиши на русском языке.",
+			base:
+				"Найди и исправь ошибки в выделенном коде или файле. Комментарии и пояснения пиши на русском языке.",
 			withDetail: (detail) =>
 				`Найди и исправь ошибки в выделенном коде или файле. Дополнительное требование: ${detail}`,
 		},
 		tests: {
-			base: "Напиши модульные (unit) тесты для выделенного кода или файла. Пояснения пиши на русском языке.",
+			base:
+				"Напиши модульные (unit) тесты для выделенного кода или файла. Пояснения пиши на русском языке.",
 			withDetail: (detail) =>
 				`Напиши модульные (unit) тесты для выделенного кода или файла. Дополнительное требование: ${detail}`,
 		},
 		review: {
-			base: "Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить",
+			base:
+				"Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить",
 			withDetail: (detail) =>
 				`Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить\n\nДополнительное требование: ${detail}`,
 		},
@@ -46,7 +49,8 @@ const SLASH_PROMPTS: Record<
 				`Write unit tests for the selected code or file. Additional requirement: ${detail}`,
 		},
 		review: {
-			base: "Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements",
+			base:
+				"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements",
 			withDetail: (detail) =>
 				`Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements\n\nAdditional requirement: ${detail}`,
 		},
@@ -94,6 +98,8 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		deleteSession: "Удалить текущий чат",
 		renameChat: "Переименовать чат",
 		sessionTitle: "Список чатов",
+		search: "Поиск",
+		exportChat: "Экспортировать чат",
 		addContext: "Добавить контекст",
 		removeAttachment: "Удалить вложение",
 		largeInsert: "Текст слишком большой для вставки.",
@@ -138,6 +144,8 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		deleteSession: "Delete current chat",
 		renameChat: "Rename chat",
 		sessionTitle: "Chat sessions",
+		search: "Search",
+		exportChat: "Export chat",
 		addContext: "Add context",
 		removeAttachment: "Remove attachment",
 		largeInsert: "The text is too large to insert.",
