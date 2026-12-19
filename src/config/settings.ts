@@ -7,6 +7,15 @@ export interface ModelDefinition {
 
 export const API_KEY_SECRET = "begetAi.apiKey";
 
+export function getSystemPrompt(baseInstruction: string): string {
+	const uiLang = vscode.env.language || "en";
+	const langRule = uiLang.toLowerCase().startsWith("ru")
+		? "Always respond in Russian, even if the code or comments are in English."
+		: `Always respond in the user's VS Code interface language (locale: ${uiLang}), even if the code is in English.`;
+
+	return `${baseInstruction} ${langRule}`;
+}
+
 export function getApiUrl(): string {
 	return (
 		vscode.workspace.getConfiguration("begetAi").get<string>("apiUrl")?.trim() ||

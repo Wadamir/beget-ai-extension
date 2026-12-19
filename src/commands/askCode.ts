@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { BegetAiService } from "../services/begetAi";
+import { getSystemPrompt } from "../config/settings";
 import { OutputChannel } from "../ui/output";
 import { createBegetService } from "./system";
 
@@ -50,8 +51,9 @@ export function registerAskCode(
 					const answer = await service.ask([
 						{
 							role: "system",
-							content:
+							content: getSystemPrompt(
 								"You are a senior software engineer. Explain code clearly and provide precise fixes or improvements.",
+							),
 						},
 						{
 							role: "user",

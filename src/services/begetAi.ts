@@ -48,10 +48,41 @@ export class BegetAiService {
 				totalTokens: response.usage?.total_tokens ?? 0,
 			};
 
-			const answer = response.choices[0]?.message?.content?.trim();
+			const choice = response.choices[0];
+			const message = choice?.message as unknown as
+				| ({
+						content?: unknown;
+						reasoning_content?: unknown;
+						reasoning?: unknown;
+						refusal?: unknown;
+				  } & Record<string, unknown>)
+				| undefined;
+			const answer = this.extractAnswer(message, choice);
 			if (!answer) {
-				console.error("[Beget AI] Response has no message content");
-				throw new Error("Beget AI returned an empty response.");
+				const finishReason =
+					typeof choice?.finish_reason === "string" ? choice.finish_reason : "unknown";
+				const refusal =
+					typeof message?.refusal === "string" && message.refusal.trim()
+						? message.refusal.trim()
+						: undefined;
+				console.error(
+					"[Beget AI] Response has no usable message content",
+					JSON.stringify({
+						choices: response.choices.length,
+						finishReason,
+						contentType: typeof message?.content,
+						refusal: Boolean(refusal),
+					}),
+				);
+				if (refusal) {
+					throw new Error(`Beget AI refused the request: ${refusal}`);
+				}
+				if (finishReason === "length") {
+					throw new Error(
+						"Beget AI returned an empty response because the token limit was reached.",
+					);
+				}
+				throw new Error(`Beget AI returned an empty response (finish_reason: ${finishReason}).`);
 			}
 			console.log("[Beget AI] Message content parsed successfully");
 			return answer;
@@ -87,5 +118,80 @@ export class BegetAiService {
 			return 0;
 		}
 		return Math.max(1, Math.ceil(text.length / 4));
+	}
+
+	private extractAnswer(
+		message:
+			| ({
+					content?: unknown;
+					reasoning_content?: unknown;
+					reasoning?: unknown;
+			  } & Record<string, unknown>)
+			| undefined,
+		choice: unknown,
+	): string | undefined {
+		const content = this.extractText(message?.content);
+		if (content) {
+			return content;
+		}
+
+		const reasoningContent = this.extractText(message?.reasoning_content);
+		if (reasoningContent) {
+			return reasoningContent;
+		}
+
+		const reasoning = this.extractText(message?.reasoning);
+		if (reasoning) {
+			return reasoning;
+		}
+
+		if (typeof choice === "object" && choice !== null && "text" in choice) {
+			const legacyText = this.extractText(choice.text);
+			if (legacyText) {
+				return legacyText;
+			}
+		}
+
+		return undefined;
+	}
+
+	private extractText(value: unknown): string | undefined {
+		if (typeof value === "string") {
+			const text = value.trim();
+			return text || undefined;
+		}
+
+		if (Array.isArray(value)) {
+			const text = value
+				.map((part) => {
+					if (typeof part === "string") {
+						return part;
+					}
+					if (typeof part === "object" && part !== null) {
+						if ("text" in part) {
+							return this.extractText(part.text);
+						}
+						if ("content" in part) {
+							return this.extractText(part.content);
+						}
+					}
+					return "";
+				})
+				.filter((part): part is string => Boolean(part))
+				.join("\n")
+				.trim();
+			return text || undefined;
+		}
+
+		if (typeof value === "object" && value !== null) {
+			if ("text" in value) {
+				return this.extractText(value.text);
+			}
+			if ("content" in value) {
+				return this.extractText(value.content);
+			}
+		}
+
+		return undefined;
 	}
 }
