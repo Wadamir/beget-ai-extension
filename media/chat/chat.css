@@ -37,8 +37,24 @@ header strong {
     padding: 8px 10px 12px;
 }
 
-.message {
+.message-row {
+    display: flex;
+    width: 100%;
     margin: 0 0 12px;
+}
+
+.message-row.user {
+    justify-content: flex-end;
+}
+
+.message-row.assistant,
+.message-row.error {
+    justify-content: flex-start;
+}
+
+.message {
+    max-width: 88%;
+    margin: 0;
     padding: 8px 10px;
     border-radius: 8px;
     white-space: pre-wrap;
@@ -47,17 +63,39 @@ header strong {
     line-height: 1.55;
 }
 
-.user {
+.message.user {
     background: var(--vscode-textBlockQuote-background);
     border-left: 2px solid var(--vscode-focusBorder);
 }
 
-.assistant {
+.message.assistant {
     background: var(--vscode-editor-background);
     border: 1px solid var(--vscode-panel-border);
 }
 
-.error {
+.message-row.user .message {
+    max-width: 82%;
+}
+
+.message-meta {
+    margin-bottom: 4px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 10px;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.message-row.user .message-meta {
+    text-align: right;
+}
+
+.message-row.assistant .message-meta:last-child,
+.message-row.error .message-meta:last-child {
+    margin: 8px 0 0;
+    text-align: left;
+}
+
+.message.error {
     background: var(--vscode-inputValidation-errorBackground);
     border: 1px solid var(--vscode-inputValidation-errorBorder);
 }
@@ -85,9 +123,24 @@ button.secondary {
 
 .loading {
     display: none;
+    align-items: center;
+    gap: 5px;
     padding: 4px 10px;
     color: var(--vscode-descriptionForeground);
     font-size: 12px;
+}
+
+.loading-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--vscode-charts-blue);
+    animation: beget-loading-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes beget-loading-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
 }
 
 .context-badge {

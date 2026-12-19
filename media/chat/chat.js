@@ -24,13 +24,46 @@
     const loading = document.getElementById("loading");
     const contextBadge = document.getElementById("contextBadge");
     const contextBadgeLabel = document.getElementById("contextBadgeLabel");
+    let loadingTimer = null;
+    let loadingStartedAt = 0;
+    let loadingStatusTimer = null;
 
-    function addMessage(role, text, error) {
+    function formatTime(value) {
+        const date = value ? new Date(value) : new Date();
+        return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function formatDuration(milliseconds) {
+        const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+        if (totalSeconds < 60) {
+            return `${totalSeconds} с`;
+        }
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        return seconds ? `${minutes} мин ${seconds} с` : `${minutes} мин`;
+    }
+
+    function createMeta(value) {
+        const meta = document.createElement("div");
+        meta.className = "message-meta";
+        meta.textContent = value;
+        return meta;
+    }
+
+    function addMessage(role, text, error, metadata) {
         const block = document.createElement("div");
-        block.className = "message " + (error ? "error" : role);
+        block.className = "message-row " + (error ? "error" : role);
+
+        const bubble = document.createElement("div");
+        bubble.className = "message " + (error ? "error" : role);
+        block.appendChild(bubble);
+
+        if (role === "user" || error) {
+            bubble.appendChild(createMeta(formatTime(metadata?.timestamp)));
+        }
 
         if (role !== "assistant" || error) {
-            block.textContent = text;
+            bubble.appendChild(document.createTextNode(text));
             messages.appendChild(block);
             messages.scrollTop = messages.scrollHeight;
             return;
@@ -45,7 +78,7 @@
             if (prose.trim()) {
                 const p = document.createElement("div");
                 p.textContent = prose.trim();
-                block.appendChild(p);
+                bubble.appendChild(p);
             }
 
             const cleanCode = match[1].replace(/\r?\n$/, "");
@@ -73,7 +106,7 @@
 
             toolbar.append(diffBtn, insertBtn);
             wrapper.append(toolbar, pre);
-            block.appendChild(wrapper);
+            bubble.appendChild(wrapper);
             lastIndex = codePattern.lastIndex;
         }
 
@@ -81,11 +114,50 @@
         if (remainingText.trim()) {
             const p = document.createElement("div");
             p.textContent = remainingText.trim();
-            block.appendChild(p);
+            bubble.appendChild(p);
+        }
+
+        if (metadata?.model || metadata?.tokens !== undefined || metadata?.duration) {
+            const details = [];
+            if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
+            if (metadata.model) details.push(metadata.model);
+            if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ток.`);
+            if (metadata.duration) details.push(metadata.duration);
+            bubble.appendChild(createMeta(details.join(" · ")));
         }
 
         messages.appendChild(block);
         messages.scrollTop = messages.scrollHeight;
+    }
+
+    function stopLoadingIndicator() {
+        if (loadingTimer) {
+            clearInterval(loadingTimer);
+            loadingTimer = null;
+        }
+        if (loadingStatusTimer) {
+            clearTimeout(loadingStatusTimer);
+            loadingStatusTimer = null;
+        }
+    }
+
+    function startLoadingIndicator() {
+        stopLoadingIndicator();
+        loadingStartedAt = Date.now();
+        loading.className = "loading";
+        loading.innerHTML = '<span class="loading-dot"></span><span id="loadingStatus">Думаю</span><span id="loadingElapsed"></span>';
+
+        const elapsedEl = document.getElementById("loadingElapsed");
+        const statusEl = document.getElementById("loadingStatus");
+        loadingTimer = setInterval(() => {
+            elapsedEl.textContent = ` · ${formatDuration(Date.now() - loadingStartedAt)}`;
+        }, 1000);
+        loadingStatusTimer = setTimeout(() => {
+            statusEl.textContent = "Думаю над ответом";
+            loadingStatusTimer = setTimeout(() => {
+                statusEl.textContent = "Отвечаю";
+            }, 2600);
+        }, 1200);
     }
 
     const questionEl = document.getElementById('question');
@@ -163,11 +235,17 @@
         const message = event.data;
         if (message.type === "loading") {
             isLoading = message.loading;
-            loading.style.display = message.loading ? "block" : "none";
+            if (message.loading) {
+                loading.style.display = "flex";
+                startLoadingIndicator();
+            } else {
+                stopLoadingIndicator();
+                loading.style.display = "none";
+            }
             syncSendState();
         }
         if (message.type === "message") {
-            addMessage(message.role, message.text, false);
+            addMessage(message.role, message.text, false, message.metadata);
         }
         if (message.type === "error") {
             addMessage("assistant", message.text, true);

@@ -117,6 +117,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			return;
 		}
 
+		const requestStartedAt = Date.now();
 		try {
 			let config = await loadEnvironment(this.context);
 			if (!config) {
@@ -154,7 +155,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			}
 
 			this.history.push({ role: "user", content: question });
-			this.post({ type: "message", role: "user", text: question, loading: false });
+			this.post({
+				type: "message",
+				role: "user",
+				text: question,
+				loading: false,
+				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
+			});
 			this.post({ type: "loading", loading: true });
 			this.output.start(
 				`[${new Date().toISOString()}] Sending chat request to ${config.model} (${config.apiUrl})`,
@@ -184,8 +191,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.history.push({ role: "assistant", content: answer });
 			this.activeRequestController = undefined;
 			this.post({ type: "loading", loading: false });
-			this.post({ type: "message", role: "assistant", text: answer, loading: false });
 			const usage = service.getLastUsage();
+			const durationMilliseconds = Date.now() - requestStartedAt;
+			this.post({
+				type: "message",
+				role: "assistant",
+				text: answer,
+				loading: false,
+				metadata: {
+					timestamp: new Date().toISOString(),
+					model: config.model,
+					tokens: usage?.totalTokens ?? 0,
+					duration: this.formatDuration(durationMilliseconds),
+				},
+			});
 			this.output.appendLine(
 				`[${new Date().toISOString()}] Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 			);
@@ -235,6 +254,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private post(message: unknown): void {
 		void this.view?.webview.postMessage(message);
+	}
+
+	private formatDuration(milliseconds: number): string {
+		const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+		if (totalSeconds < 60) {
+			return `${totalSeconds} с`;
+		}
+		const minutes = Math.floor(totalSeconds / 60);
+		const seconds = totalSeconds % 60;
+		return seconds ? `${minutes} мин ${seconds} с` : `${minutes} мин`;
 	}
 
 	private pushEditorContext(): void {
