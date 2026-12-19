@@ -182,6 +182,7 @@ button.secondary {
 }
 
 .composer {
+    position: relative;
     margin: 0 6px;
     border: 1px solid var(--vscode-input-border);
     border-radius: 9px;
@@ -191,6 +192,64 @@ button.secondary {
 
 .composer:focus-within {
     border-color: var(--vscode-focusBorder);
+}
+
+.slash-menu {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--vscode-editorSuggestWidget-background);
+    border: 1px solid var(--vscode-editorSuggestWidget-border);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px var(--vscode-widget-shadow);
+    z-index: 100;
+    padding: 4px;
+}
+
+.slash-menu[hidden] {
+    display: none;
+}
+
+.slash-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.slash-item.active,
+.slash-item:hover {
+    background: var(--vscode-editorSuggestWidget-selectedBackground);
+    color: var(--vscode-editorSuggestWidget-selectedForeground);
+}
+
+.slash-cmd {
+    color: var(--vscode-textLink-foreground);
+    font-family: var(--vscode-editor-font-family);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.slash-item.active .slash-cmd {
+    color: var(--vscode-editorSuggestWidget-selectedForeground);
+}
+
+.slash-desc {
+    color: var(--vscode-descriptionForeground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.slash-item.active .slash-desc {
+    color: var(--vscode-editorSuggestWidget-selectedForeground);
 }
 
 textarea {

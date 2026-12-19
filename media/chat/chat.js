@@ -162,6 +162,7 @@
 
     const questionEl = document.getElementById('question');
     const sendBtn = document.getElementById('send');
+    const slashMenu = document.getElementById("slashMenu");
     const sendIcon = sendBtn.innerHTML;
     const stopIcon = `
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
@@ -208,7 +209,75 @@
         sendBtn.disabled = isBlank() || isLoading || isComposing;
     }
 
-    questionEl.addEventListener('input', syncSendState);
+    const SLASH_COMMANDS = [
+        { cmd: "/remember", desc: "Запомнить постоянное правило", instant: false },
+        { cmd: "/rules", desc: "Показать сохраненные правила", instant: true },
+        { cmd: "/explain", desc: "Подробно объяснить выделенный код или файл", instant: true },
+        { cmd: "/fix", desc: "Найти и исправить ошибки в коде", instant: true },
+        { cmd: "/tests", desc: "Написать unit-тесты для текущего кода", instant: true },
+        { cmd: "/clear", desc: "Очистить историю текущего диалога", instant: true },
+    ];
+
+    let filteredCommands = [];
+    let selectedCmdIndex = 0;
+
+    function renderSlashMenu() {
+        if (!filteredCommands.length) {
+            slashMenu.hidden = true;
+            return;
+        }
+        slashMenu.replaceChildren();
+        filteredCommands.forEach((item, index) => {
+            const row = document.createElement("div");
+            row.className = "slash-item" + (index === selectedCmdIndex ? " active" : "");
+            row.setAttribute("role", "option");
+
+            const cmdSpan = document.createElement("span");
+            cmdSpan.className = "slash-cmd";
+            cmdSpan.textContent = item.cmd;
+
+            const descSpan = document.createElement("span");
+            descSpan.className = "slash-desc";
+            descSpan.textContent = item.desc;
+
+            row.append(cmdSpan, descSpan);
+            row.onmousedown = (event) => {
+                event.preventDefault();
+                applySlashCommand(item);
+            };
+            slashMenu.appendChild(row);
+        });
+        slashMenu.hidden = false;
+        const activeRow = slashMenu.querySelector(".slash-item.active");
+        activeRow?.scrollIntoView({ block: "nearest" });
+    }
+
+    function applySlashCommand(item) {
+        slashMenu.hidden = true;
+        filteredCommands = [];
+        if (item.instant) {
+            questionEl.value = item.cmd;
+            send();
+        } else {
+            questionEl.value = item.cmd + " ";
+            questionEl.focus();
+            syncSendState();
+        }
+    }
+
+    questionEl.addEventListener('input', () => {
+        syncSendState();
+        const val = questionEl.value;
+        if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
+            const query = val.toLowerCase();
+            filteredCommands = SLASH_COMMANDS.filter((command) => command.cmd.startsWith(query));
+            selectedCmdIndex = 0;
+            renderSlashMenu();
+        } else {
+            slashMenu.hidden = true;
+            filteredCommands = [];
+        }
+    });
     questionEl.addEventListener('compositionstart', () => {
         isComposing = true;
         syncSendState();
@@ -226,6 +295,31 @@
         vscode.postMessage({ type: "clear" });
     };
     questionEl.addEventListener("keydown", (event) => {
+        if (!slashMenu.hidden && filteredCommands.length > 0) {
+            if (event.key === "ArrowDown") {
+                event.preventDefault();
+                selectedCmdIndex = (selectedCmdIndex + 1) % filteredCommands.length;
+                renderSlashMenu();
+                return;
+            }
+            if (event.key === "ArrowUp") {
+                event.preventDefault();
+                selectedCmdIndex = (selectedCmdIndex - 1 + filteredCommands.length) % filteredCommands.length;
+                renderSlashMenu();
+                return;
+            }
+            if (event.key === "Enter" || event.key === "Tab") {
+                event.preventDefault();
+                applySlashCommand(filteredCommands[selectedCmdIndex]);
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                slashMenu.hidden = true;
+                filteredCommands = [];
+                return;
+            }
+        }
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
             send();
@@ -233,6 +327,14 @@
     });
     window.addEventListener("message", (event) => {
         const message = event.data;
+        if (message.type === "history") {
+            messages.replaceChildren();
+            for (const historyMessage of message.messages || []) {
+                if (historyMessage.role === "user" || historyMessage.role === "assistant") {
+                    addMessage(historyMessage.role, historyMessage.content, false);
+                }
+            }
+        }
         if (message.type === "loading") {
             isLoading = message.loading;
             if (message.loading) {

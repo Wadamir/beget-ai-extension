@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { loadEnvironment } from "../../config/env";
-import { getApiUrl, getModels, getModel, setActiveModel, setApiKey } from "../../config/settings";
+import { getApiUrl, getModels, getModel, getSystemPrompt, setActiveModel, setApiKey } from "../../config/settings";
 import { BegetAiService, ChatMessage } from "../../services/begetAi";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
@@ -38,6 +38,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private requestWasCancelled = false;
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
+	private readonly chatRulesKey = "begetAi.chatRules";
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
@@ -87,8 +88,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}): Promise<void> {
 		if (message.type === "ready") {
 			this.pushEditorContext();
+			this.post({ type: "history", messages: this.history });
 		} else if (message.type === "send" && message.request) {
-			await this.sendMessage(message.request);
+			const handled = await this.handleSlashCommand(message.request.question);
+			if (!handled) {
+				await this.sendMessage(message.request);
+			}
 		} else if (message.type === "clear") {
 			this.activeRequestController?.abort();
 			this.activeRequestController = undefined;
@@ -112,9 +117,27 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async sendMessage(request: ChatRequest): Promise<void> {
-		const question = request.question.trim();
+		let question = request.question.trim();
 		if (!question) {
 			return;
+		}
+		const slashMatch = /^\/(explain|fix|tests)(?:\s+([\s\S]*))?$/i.exec(question);
+		if (slashMatch) {
+			const command = slashMatch[1].toLowerCase();
+			const detail = (slashMatch[2] || "").trim();
+			if (command === "explain") {
+				question = detail
+					? `Подробно объясни выделенный код или файл. Дополнительный вопрос: ${detail}`
+					: "Подробно объясни выделенный код или файл.";
+			} else if (command === "fix") {
+				question = detail
+					? `Найди и исправь ошибки в выделенном коде или файле. Дополнительное условие: ${detail}`
+					: "Найди и исправь ошибки в выделенном коде или файле.";
+			} else {
+				question = detail
+					? `Напиши unit-тесты для выделенного кода или файла. Дополнительное условие: ${detail}`
+					: "Напиши unit-тесты для выделенного кода или файла.";
+			}
 		}
 
 		const requestStartedAt = Date.now();
@@ -181,8 +204,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				[
 					{
 						role: "system",
-						content:
-							"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.",
+						content: getSystemPrompt(
+							this.buildSystemPrompt(),
+						),
 					},
 					...messagesForRequest,
 				],
@@ -225,6 +249,72 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({ type: "error", text });
 			this.output.fail(`[${new Date().toISOString()}] Chat request failed: ${text}`);
 		}
+	}
+
+	private async handleSlashCommand(question: string): Promise<boolean> {
+		const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(question.trim());
+		if (!match) {
+			return false;
+		}
+
+		const command = match[1].toLowerCase();
+		const argument = (match[2] || "").trim();
+		if (command === "clear") {
+			this.activeRequestController?.abort();
+			this.activeRequestController = undefined;
+			this.requestWasCancelled = true;
+			this.history.length = 0;
+			this.post({ type: "history", messages: [] });
+			this.post({ type: "loading", loading: false });
+			return true;
+		}
+		if (command === "remember") {
+			if (!argument) {
+				this.post({ type: "error", text: "Укажите правило после команды /remember." });
+				return true;
+			}
+			const rules = this.getChatRules();
+			if (!rules.some((rule) => rule.toLowerCase() === argument.toLowerCase())) {
+				rules.push(argument);
+				await this.context.workspaceState.update(this.chatRulesKey, rules);
+			}
+			this.history.push({ role: "user", content: `/remember ${argument}` });
+			this.history.push({ role: "assistant", content: "Правило сохранено." });
+			this.post({
+				type: "message",
+				role: "user",
+				text: `/remember ${argument}`,
+				metadata: { timestamp: new Date().toISOString() },
+			});
+			this.post({ type: "message", role: "assistant", text: "Правило сохранено." });
+			return true;
+		}
+		if (command === "rules") {
+			const rules = this.getChatRules();
+			const text = rules.length
+				? `Сохраненные правила:\n${rules.map((rule) => `• ${rule}`).join("\n")}`
+				: "Сохраненных правил пока нет.";
+			this.post({ type: "message", role: "assistant", text });
+			return true;
+		}
+		return false;
+	}
+
+	private getChatRules(): string[] {
+		const rules = this.context.workspaceState.get<unknown>(this.chatRulesKey, []);
+		return Array.isArray(rules)
+			? rules.filter((rule): rule is string => typeof rule === "string").map((rule) => rule.trim()).filter(Boolean)
+			: [];
+	}
+
+	private buildSystemPrompt(): string {
+		const rules = this.getChatRules();
+		const base =
+			"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
+		if (!rules.length) {
+			return base;
+		}
+		return `${base}\n\nPersistent user rules:\n${rules.map((rule) => `- ${rule}`).join("\n")}`;
 	}
 
 	private async insertText(text: string): Promise<void> {
