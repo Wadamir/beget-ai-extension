@@ -61,7 +61,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = "begetAi.chatView";
 	private view?: vscode.WebviewView;
 	private activeRequestController?: AbortController;
-	private requestWasCancelled = false;
 	private activeModelCode: string;
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
@@ -93,8 +92,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		};
 		view.webview.html = buildChatHtml(this.context, view.webview);
 		const receiveMessageDisposable = view.webview.onDidReceiveMessage(
-			(message: { type: string; request?: ChatRequest; text?: string; code?: string }) =>
-				this.handleMessage(message),
+			(message: {
+				type: string;
+				request?: ChatRequest;
+				text?: string;
+				code?: string;
+				id?: string;
+				query?: string;
+			}) => {
+				void this.handleMessage(message).catch((error) => {
+					const text = error instanceof Error ? error.message : "Unknown chat error";
+					this.output.logError(`Chat action failed: ${text}`);
+					this.post({ type: "error", text });
+				});
+			},
 			undefined,
 		);
 		const syncContext = () => this.pushEditorContext();
@@ -214,12 +225,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private resetActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
-		this.requestWasCancelled = true;
 	}
 
 	private cancelActiveRequest(): void {
 		this.activeRequestController?.abort();
-		this.requestWasCancelled = true;
 	}
 
 	private async routeSend(request: ChatRequest): Promise<void> {
@@ -364,7 +373,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({ type: "loading", loading: true });
 			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
-			this.requestWasCancelled = false;
 			const service = new BegetAiService(config);
 			requestController = new AbortController();
 			this.activeRequestController = requestController;
@@ -455,10 +463,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				this.post({ type: "loading", loading: false });
 			}
 			if (
-				this.requestWasCancelled ||
+				requestController?.signal.aborted ||
 				(error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError"))
 			) {
-				this.requestWasCancelled = false;
 				this.sessions.markLastMessageCancelled(requestSessionId ?? "", "user");
 				this.postSessionSummaries();
 				if (isActiveRequestSession) {
@@ -470,6 +477,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.postSessionSummaries();
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			if (isActiveRequestSession) {
+				this.postHydratedState();
 				this.post({ type: "error", text });
 				this.output.logError(`Chat request failed: ${text}`);
 			}
@@ -487,7 +495,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (command === "clear") {
 			this.activeRequestController?.abort();
 			this.activeRequestController = undefined;
-			this.requestWasCancelled = true;
 			this.sessions.createNew();
 			this.post({ type: "loading", loading: false });
 			this.postHydratedState();
