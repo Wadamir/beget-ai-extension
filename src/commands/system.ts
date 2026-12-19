@@ -21,7 +21,11 @@ export async function createBegetService(
 		}
 		config = await loadEnvironment(context);
 	}
-	return config ? new BegetAiService(config) : undefined;
+	return config
+		? new BegetAiService(config, (chunk) => {
+				output.logRawNetworkChunk(chunk);
+			})
+		: undefined;
 }
 
 export function registerSystemCommands(

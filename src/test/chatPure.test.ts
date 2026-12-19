@@ -28,6 +28,26 @@ test("splitThinkTags separates complete and unfinished think blocks", () => {
 	});
 });
 
+test("splitThinkTags separates analysis and final channel markers", () => {
+	assert.deepEqual(
+		splitThinkTags(
+			"<|channel|>analysis<|message|>We need to inspect this.<|end_of_sentence|><|channel|>final<|message|>Final answer",
+		),
+		{
+			answer: "Final answer",
+			reasoning: "We need to inspect this.",
+		},
+	);
+	assert.deepEqual(splitThinkTags("<analysis>reasoning</analysis>answer"), {
+		answer: "answer",
+		reasoning: "reasoning",
+	});
+	assert.deepEqual(splitThinkTags("<meta>{\"model\":\"test\"}</meta>answer"), {
+		answer: "answer",
+		reasoning: "",
+	});
+});
+
 test("parseSlashCommand parses command and argument", () => {
 	assert.deepEqual(parseSlashCommand("/FIX  selected code"), {
 		command: "fix",

@@ -14,6 +14,7 @@ export interface StreamSnapshot {
 
 export class BegetAiService {
 	private readonly client: OpenAI;
+	private readonly onRawChunk?: (chunk: unknown) => void;
 	private lastUsage?: {
 		promptTokens: number;
 		completionTokens: number;
@@ -21,12 +22,16 @@ export class BegetAiService {
 		cachedTokens: number;
 	};
 
-	constructor(private readonly config: EnvironmentConfig) {
+	constructor(
+		private readonly config: EnvironmentConfig,
+		onRawChunk?: (chunk: unknown) => void,
+	) {
 		this.client = new OpenAI({
 			apiKey: config.apiKey,
 			baseURL: config.apiUrl.replace(/\/$/, ""),
 			timeout: config.timeoutSeconds * 1000,
 		});
+		this.onRawChunk = onRawChunk;
 	}
 
 	async testConnection(): Promise<string> {
@@ -140,6 +145,7 @@ export class BegetAiService {
 			let finishReason = "unknown";
 			let refusal: string | undefined;
 			for await (const chunk of stream) {
+				this.onRawChunk?.(chunk);
 				const usage = chunk.usage as
 					| {
 							prompt_tokens?: number;

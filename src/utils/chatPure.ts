@@ -9,62 +9,128 @@ export interface ThinkTagSplit {
 }
 
 export function splitThinkTags(rawText: string): ThinkTagSplit {
+	const normalizedText = normalizeChannelMarkers(rawText);
 	let answer = "";
 	let reasoning = "";
 	let index = 0;
-	let inThink = false;
+	let mode: "answer" | "reasoning" | "meta" = "answer";
+	const tagPattern = /<\/?(?:think(?:ing)?|analysis(?:_channel)?|reasoning|final|answer|response|meta(?:data)?|tool_call)>/gi;
 
-	const lowerText = rawText.toLowerCase();
-	while (index < rawText.length) {
-		if (inThink) {
-			const closeIndex = lowerText.indexOf("</think>", index);
-			if (closeIndex >= 0) {
-				reasoning += rawText.slice(index, closeIndex);
-				index = closeIndex + "</think>".length;
-				inThink = false;
-				continue;
-			}
-
-			const remaining = rawText.slice(index);
-			const partialCloseLength = getPartialTagSuffixLength(remaining, "</think>");
-			if (partialCloseLength > 0) {
-				reasoning += remaining.slice(0, -partialCloseLength);
-			} else {
-				reasoning += remaining;
-			}
+	for (;;) {
+		tagPattern.lastIndex = index;
+		const match = tagPattern.exec(normalizedText);
+		if (!match) {
+			const remaining = normalizedText.slice(index);
+			appendVisibleText(remaining, mode, (text) => {
+				if (mode === "reasoning") {
+					reasoning += text;
+				} else if (mode === "answer") {
+					answer += text;
+				}
+			});
 			break;
 		}
 
-		const openIndex = lowerText.indexOf("<think>", index);
-		if (openIndex < 0) {
-			const remaining = rawText.slice(index);
-			const partialOpenLength = getPartialTagSuffixLength(remaining, "<think>");
-			if (partialOpenLength > 0) {
-				answer += remaining.slice(0, -partialOpenLength);
-			} else {
-				answer += remaining;
+		const textBeforeTag = normalizedText.slice(index, match.index);
+		appendVisibleText(textBeforeTag, mode, (text) => {
+			if (mode === "reasoning") {
+				reasoning += text;
+			} else if (mode === "answer") {
+				answer += text;
 			}
-			break;
-		}
+		});
 
-		answer += rawText.slice(index, openIndex);
-		index = openIndex + "<think>".length;
-		inThink = true;
+		const tag = match[0].toLowerCase();
+		if (tag.startsWith("</")) {
+			const name = tag.slice(2, -1);
+			if (
+				name === "think"
+				|| name === "thinking"
+				|| name === "analysis"
+				|| name === "analysis_channel"
+				|| name === "reasoning"
+			) {
+				mode = "answer";
+			} else if (name === "meta" || name === "metadata" || name === "tool_call") {
+				mode = "answer";
+			} else if (name === "final" || name === "answer" || name === "response") {
+				mode = "answer";
+			}
+		} else {
+			const name = tag.slice(1, -1);
+			if (
+				name === "think"
+				|| name === "thinking"
+				|| name === "analysis"
+				|| name === "analysis_channel"
+				|| name === "reasoning"
+			) {
+				mode = "reasoning";
+			} else if (name === "meta" || name === "metadata" || name === "tool_call") {
+				mode = "meta";
+			} else if (name === "final" || name === "answer" || name === "response") {
+				mode = "answer";
+			}
+		}
+		index = tagPattern.lastIndex;
 	}
 
 	return { answer, reasoning };
 }
 
-function getPartialTagSuffixLength(text: string, tag: string): number {
+function normalizeChannelMarkers(text: string): string {
+	return text
+		.replace(/<\|channel\|>\s*analysis\s*<\|message\|>/gi, "<analysis>")
+		.replace(/<\|channel\|>\s*reasoning\s*<\|message\|>/gi, "<reasoning>")
+		.replace(/<\|channel\|>\s*(?:final|answer|response)\s*<\|message\|>/gi, "<final>")
+		.replace(/<\|(?:begin(?:_|▁)?of(?:_|▁)?sentence|assistant|end(?:_|▁)?of(?:_|▁)?sentence|channel|message)\|>/gi, "");
+}
+
+function appendVisibleText(
+	text: string,
+	mode: "answer" | "reasoning" | "meta",
+	append: (visibleText: string) => void,
+): void {
+	if (mode === "meta") {
+		return;
+	}
+
+	const withoutMarkers = text
+		.replace(/<\|[^<>]*\|>/g, "")
+		.replace(/<\|/g, "");
+	if (!withoutMarkers) {
+		return;
+	}
+
+	const partialTagLength = getLongestPartialTagSuffixLength(withoutMarkers);
+	append(partialTagLength > 0 ? withoutMarkers.slice(0, -partialTagLength) : withoutMarkers);
+}
+
+function getLongestPartialTagSuffixLength(text: string): number {
+	const markerPrefixes = [
+		"<think>", "</think>",
+		"<thinking>", "</thinking>",
+		"<analysis>", "</analysis>",
+		"<analysis_channel>", "</analysis_channel>",
+		"<reasoning>", "</reasoning>",
+		"<final>", "</final>",
+		"<answer>", "</answer>",
+		"<response>", "</response>",
+		"<meta>", "</meta>",
+		"<metadata>", "</metadata>",
+		"<tool_call>", "</tool_call>",
+	];
 	const lowerText = text.toLowerCase();
-	const lowerTag = tag.toLowerCase();
-	const maxLength = Math.min(lowerText.length, lowerTag.length - 1);
-	for (let length = maxLength; length > 0; length--) {
-		if (lowerTag.startsWith(lowerText.slice(-length))) {
-			return length;
+	let longest = 0;
+	for (const marker of markerPrefixes) {
+		const lowerMarker = marker.toLowerCase();
+		for (let length = 1; length < lowerMarker.length; length++) {
+			if (lowerText.endsWith(lowerMarker.slice(0, length))) {
+				longest = Math.max(longest, length);
+			}
 		}
 	}
-	return 0;
+	return longest;
 }
 
 export function parseSlashCommand(question: string): SlashCommand | undefined {
