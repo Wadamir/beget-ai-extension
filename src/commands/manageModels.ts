@@ -87,7 +87,11 @@ export async function runManageModels(
 				description: id,
 				detail:
 					saved && (saved.inputPrice || saved.outputPrice)
-						? vscode.l10n.t("Price: {0} / {1} RUB per 1M tokens", String(saved.inputPrice ?? 0), String(saved.outputPrice ?? 0))
+						? vscode.l10n.t(
+								"Price: {0} / {1} ₽ per 1M tokens",
+								formatPrice(saved.inputPrice ?? 0),
+								formatPrice(saved.outputPrice ?? 0),
+							)
 						: undefined,
 				picked: existingMap.has(id),
 			};
@@ -132,9 +136,9 @@ export async function runManageModels(
 				label: model.name,
 				description: model.code,
 				detail: vscode.l10n.t(
-					"Current price: {0} / {1} RUB per 1M tokens",
-					String(model.inputPrice ?? 0),
-					String(model.outputPrice ?? 0),
+					"Current price: {0} / {1} ₽ per 1M tokens",
+					formatPrice(model.inputPrice ?? 0),
+					formatPrice(model.outputPrice ?? 0),
 				),
 				model,
 			})),
@@ -154,7 +158,7 @@ export async function runManageModels(
 		}
 
 		const priceInput = await vscode.window.showInputBox({
-			prompt: vscode.l10n.t("Price per 1M tokens in RUB (input/output, for example 150/600)"),
+			prompt: vscode.l10n.t("Price per 1M tokens in ₽ (input/output, for example 150/600)"),
 			value: `${target.model.inputPrice ?? 0}/${target.model.outputPrice ?? 0}`,
 			ignoreFocusOut: true,
 		});
@@ -204,5 +208,15 @@ export async function runManageModels(
 
 function parsePrice(rawValue: string | undefined): number {
 	const parsed = Number(rawValue?.trim().replace(",", "."));
-	return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+	if (!Number.isFinite(parsed)) {
+		return 0;
+	}
+	return Math.round(Math.max(0, parsed) * 100) / 100;
+}
+
+function formatPrice(value: number): string {
+	const rounded = Math.round(value * 100) / 100;
+	return rounded
+		.toFixed(2)
+		.replace(/\.?0+$/, "");
 }

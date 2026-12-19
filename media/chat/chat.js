@@ -23,6 +23,12 @@
     modelSelect.title = i18n.model || "";
     sendBtn.title = i18n.send || "";
     sendBtn.setAttribute("aria-label", i18n.send || "");
+    function formatRoubles(value) {
+        const rounded = Math.round((Number(value) || 0) * 100) / 100;
+        return rounded
+            .toFixed(2)
+            .replace(/\.?0+$/, "");
+    }
     function renderModels(list, currentCode) {
         modelSelect.replaceChildren();
         for (const model of list) {
@@ -30,7 +36,7 @@
             option.value = model.code;
             const priceHint =
                 model.inputPrice || model.outputPrice
-                    ? ` · ${model.inputPrice ?? 0}/${model.outputPrice ?? 0} ₽`
+                    ? ` · ${formatRoubles(model.inputPrice ?? 0)}/${formatRoubles(model.outputPrice ?? 0)} ₽`
                     : "";
             option.textContent = `${model.name}${priceHint}`;
             option.selected = model.code === currentCode;

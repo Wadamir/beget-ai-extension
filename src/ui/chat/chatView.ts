@@ -40,6 +40,13 @@ export function getChatConfiguration(): {
 	};
 }
 
+function formatRoubles(value: number): string {
+	const rounded = Math.round(value * 100) / 100;
+	return rounded
+		.toFixed(2)
+		.replace(/\.?0+$/, "");
+}
+
 export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = "begetAi.chatView";
 	private view?: vscode.WebviewView;
@@ -233,11 +240,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
 			let costLabel = "";
-			if (usage && modelMeta && (modelMeta.inputPrice || modelMeta.outputPrice)) {
+			if (
+				usage &&
+				modelMeta &&
+				(modelMeta.inputPrice !== undefined || modelMeta.outputPrice !== undefined)
+			) {
 				const cost =
 					(usage.promptTokens / 1_000_000) * (modelMeta.inputPrice ?? 0) +
 					(usage.completionTokens / 1_000_000) * (modelMeta.outputPrice ?? 0);
-				costLabel = `${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)} ₽`;
+				costLabel = `${formatRoubles(cost)} ₽`;
 			}
 			this.post({
 				type: "message",

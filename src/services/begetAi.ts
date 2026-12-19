@@ -24,16 +24,47 @@ export class BegetAiService {
 	}
 
 	async fetchAvailableModels(): Promise<string[]> {
-		const response = await this.client.models.list();
-		const ids: string[] = [];
+		const modelsUrl = `${this.config.apiUrl.replace(/\/$/, "")}/models`;
+		const controller = new AbortController();
+		const timeout = setTimeout(
+			() => controller.abort(),
+			this.config.timeoutSeconds * 1000,
+		);
 
-		for await (const item of response) {
-			if (!item.id.toLowerCase().includes("embedding")) {
-				ids.push(item.id);
+		try {
+			const response = await fetch(modelsUrl, {
+				method: "GET",
+				headers: {
+					Accept: "application/json",
+					Authorization: `Bearer ${this.config.apiKey}`,
+				},
+				signal: controller.signal,
+			});
+
+			const payload = await response.json() as unknown;
+			if (!response.ok) {
+				const message = this.extractApiError(payload);
+				throw new Error(message);
 			}
-		}
 
-		return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+			const data = this.extractModelsPayload(payload);
+			const ids = data
+				.map((item) => item.id)
+				.filter((id): id is string => typeof id === "string")
+				.filter((id) => id.trim().length > 0)
+				.filter((id) => !id.toLowerCase().includes("embedding"));
+
+			return [...new Set(ids.map((id) => id.trim()))].sort((a, b) =>
+				a.localeCompare(b),
+			);
+		} catch (error) {
+			if (error instanceof Error && error.name === "AbortError") {
+				throw new Error("Beget AI model loading timed out.");
+			}
+			throw error;
+		} finally {
+			clearTimeout(timeout);
+		}
 	}
 
 	async ask(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
@@ -124,6 +155,41 @@ export class BegetAiService {
 	getLastUsage():
 		{ promptTokens: number; completionTokens: number; totalTokens: number } | undefined {
 		return this.lastUsage;
+	}
+
+	private extractModelsPayload(payload: unknown): Array<{ id?: unknown }> {
+		if (Array.isArray(payload)) {
+			return payload.filter(
+				(item): item is { id?: unknown } =>
+					typeof item === "object" && item !== null,
+			);
+		}
+		if (
+			typeof payload === "object" &&
+			payload !== null &&
+			"data" in payload &&
+			Array.isArray(payload.data)
+		) {
+			return payload.data.filter(
+				(item): item is { id?: unknown } =>
+					typeof item === "object" && item !== null,
+			);
+		}
+		return [];
+	}
+
+	private extractApiError(payload: unknown): string {
+		if (typeof payload === "object" && payload !== null) {
+			if ("error" in payload && typeof payload.error === "object" && payload.error !== null) {
+				if ("message" in payload.error && typeof payload.error.message === "string") {
+					return payload.error.message;
+				}
+			}
+			if ("message" in payload && typeof payload.message === "string") {
+				return payload.message;
+			}
+		}
+		return "Failed to load models.";
 	}
 
 	static estimateTokens(text: string): number {
