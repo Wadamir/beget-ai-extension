@@ -291,10 +291,6 @@
     syncSendState(); // Send button disabled initially if blank
 
     document.getElementById("send").onclick = send;
-    document.getElementById("clear").onclick = () => {
-        messages.replaceChildren();
-        vscode.postMessage({ type: "clear" });
-    };
     questionEl.addEventListener("keydown", (event) => {
         if (!slashMenu.hidden && filteredCommands.length > 0) {
             if (event.key === "ArrowDown") {
