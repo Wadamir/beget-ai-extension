@@ -37,8 +37,13 @@
 			? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, numericValue))
 			: DEFAULT_FONT_SIZE;
 	}
+	function normalizeFontFamily(value) {
+		if (typeof value !== "string") return "var(--vscode-font-family)";
+		const normalized = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+		return normalized || "var(--vscode-font-family)";
+	}
 	let fontSize = normalizeFontSize(body.dataset.fontSize);
-	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
+	const fontFamily = normalizeFontFamily(body.dataset.fontFamily);
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
 
@@ -55,7 +60,7 @@
 		? parsedModels.filter((model) => model && typeof model === "object")
 		: [];
 	let activeModel = body.dataset.activeModel || "";
-	const activeReasoningEffort = body.dataset.reasoningEffort || "auto";
+	let activeReasoningEffort = body.dataset.reasoningEffort || "auto";
 	let locale = body.dataset.locale || "en";
 	const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
 	let i18n = parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
@@ -110,7 +115,9 @@
 
 	function t(key, fallback) {
 		const value = i18n[key];
-		return typeof value === "string" && value ? value : fallback;
+		return typeof value === "string" && value
+			? value
+			: fallback || key;
 	}
 
 	function setAriaLabel(element, key, fallback) {
@@ -177,9 +184,8 @@
 		setAriaLabel(questionEl, "message", messageLabel);
 		setAriaLabel(slashMenu, "slashCommands", "Slash commands");
 		setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
-		modelSelect.title = t("model", "");
-		reasoningEffortSelect.title = t("reasoningEffort", "Reasoning effort");
-		reasoningEffortSelect.setAttribute("aria-label", t("reasoningEffort", "Reasoning effort"));
+		setAriaLabel(modelSelect, "model", "Beget AI model");
+		setAriaLabel(reasoningEffortSelect, "reasoningEffort", "Reasoning effort");
 		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
 			const key = option.dataset.i18nKey;
 			if (!option.dataset.fallbackText) {
@@ -187,28 +193,28 @@
 			}
 			option.textContent = t(key, option.dataset.fallbackText);
 		});
-		sendBtn.title = t("send", "");
-		sendBtn.setAttribute("aria-label", t("send", ""));
-		sessionSelect.title = t("sessionTitle", "Chat sessions");
-		sessionSelect.setAttribute("aria-label", t("sessionTitle", "Chat sessions"));
+		setAriaLabel(sendBtn, "send", "Send");
+		setAriaLabel(sessionSelect, "sessionTitle", "Chat sessions");
 		sessionSearch.placeholder = t("search", "Search");
-		sessionSearch.setAttribute("aria-label", t("search", "Search"));
-		exportSessionBtn.title = t("exportChat", "Export");
-		exportSessionBtn.setAttribute("aria-label", t("exportChat", "Export"));
-		newSessionBtn.title = t("newChat", "New chat");
-		newSessionBtn.setAttribute("aria-label", t("newChat", "New chat"));
-		deleteSessionBtn.title = t("deleteSession", "Delete current chat");
-		deleteSessionBtn.setAttribute("aria-label", t("deleteSession", "Delete current chat"));
-		renameSessionBtn.title = t("renameChat", "Rename chat");
-		renameSessionBtn.setAttribute("aria-label", t("renameChat", "Rename chat"));
-		addContextBtn.title = t("addContext", "Add context");
-		addContextBtn.setAttribute("aria-label", t("addContext", "Add context"));
+		setAriaLabel(sessionSearch, "search", "Search");
+		setAriaLabel(exportSessionBtn, "exportChat", "Export");
+		setAriaLabel(newSessionBtn, "newChat", "New chat");
+		setAriaLabel(deleteSessionBtn, "deleteSession", "Delete current chat");
+		setAriaLabel(renameSessionBtn, "renameChat", "Rename chat");
+		setAriaLabel(addContextBtn, "addContext", "Add context");
 		const updatedSlashCommands = buildSlashCommands();
 		SLASH_COMMANDS.splice(0, SLASH_COMMANDS.length, ...updatedSlashCommands);
+		if (!slashMenu.hidden) {
+			renderSlashMenu();
+		}
 	}
 	applyTranslations();
 	let roublesFormatter = null;
 	let roublesFormatterLocale = "";
+	let pendingModelCode = null;
+	let pendingReasoningEffort = null;
+	let pendingModelTimer = null;
+	let pendingReasoningTimer = null;
 	function resolveLocale() {
 		return locale === "ru" ? "ru-RU" : locale || "en-US";
 	}
@@ -233,6 +239,14 @@
 			: [];
 		modelSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
+		if (validModels.length === 0) {
+			const placeholder = document.createElement("option");
+			placeholder.value = "";
+			placeholder.disabled = true;
+			placeholder.selected = true;
+			placeholder.textContent = t("noModels", "No models available");
+			fragment.appendChild(placeholder);
+		}
 		for (const model of validModels) {
 			const option = document.createElement("option");
 			option.value = model.code;
@@ -253,7 +267,14 @@
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
 		if (modelSelect.value && modelSelect.value !== activeModel) {
+			const previousModel = activeModel;
 			activeModel = modelSelect.value;
+			pendingModelCode = { code: activeModel, previousCode: previousModel };
+			if (pendingModelTimer) clearTimeout(pendingModelTimer);
+			pendingModelTimer = setTimeout(() => {
+				pendingModelCode = null;
+				pendingModelTimer = null;
+			}, 3000);
 			postMessage({ type: MESSAGE_TYPES.switchModel, code: activeModel });
 		}
 	});
@@ -261,7 +282,17 @@
 		? activeReasoningEffort
 		: "auto";
 	reasoningEffortSelect.addEventListener("change", () => {
-		postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: reasoningEffortSelect.value });
+		const previousEffort = activeReasoningEffort;
+		activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(reasoningEffortSelect.value)
+			? reasoningEffortSelect.value
+			: "auto";
+		pendingReasoningEffort = { effort: activeReasoningEffort, previousEffort };
+		if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+		pendingReasoningTimer = setTimeout(() => {
+			pendingReasoningEffort = null;
+			pendingReasoningTimer = null;
+		}, 3000);
+		postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: activeReasoningEffort });
 	});
 	let activeSessionId = "";
 	function updateSessionButtons() {
@@ -279,6 +310,14 @@
 				: sessionList[0]?.id || "";
 		sessionSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
+		if (sessionList.length === 0) {
+			const placeholder = document.createElement("option");
+			placeholder.value = "";
+			placeholder.disabled = true;
+			placeholder.selected = true;
+			placeholder.textContent = t("noSessions", "No chat sessions");
+			fragment.appendChild(placeholder);
+		}
 		for (const session of sessionList) {
 			const option = document.createElement("option");
 			option.value = session.id;
@@ -337,6 +376,10 @@
 	});
 	const lifecycleController = new AbortController();
 	window.addEventListener("blur", () => clearSessionSearchTimer(), { signal: lifecycleController.signal });
+	window.addEventListener("resize", () => {
+		textareaMetrics = null;
+		resizeQuestion();
+	}, { signal: lifecycleController.signal });
 	window.addEventListener("pagehide", () => {
 		clearSessionSearchTimer();
 		if (resizeQuestionFrame !== null) {
@@ -943,7 +986,7 @@
 			body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
 			body.style.setProperty(
 				"--beget-chat-font-family",
-				message.fontFamily || "var(--vscode-font-family)",
+				normalizeFontFamily(message.fontFamily),
 			);
 			if (message.locale === "ru" || message.locale === "en") {
 				locale = message.locale;
@@ -960,14 +1003,35 @@
 		}
 		if (message.type === "modelSelected") {
 			activeModel = message.code || "";
+			if (pendingModelTimer) clearTimeout(pendingModelTimer);
+			pendingModelCode = null;
+			pendingModelTimer = null;
 			renderModels(models, message.code || "");
 		}
 		if (message.type === "reasoningEffortSelected") {
-			reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(message.effort)
+			activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(message.effort)
 				? message.effort
 				: "auto";
+			reasoningEffortSelect.value = activeReasoningEffort;
+			if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+			pendingReasoningEffort = null;
+			pendingReasoningTimer = null;
 		}
 		if (message.type === "error") {
+			if (pendingModelCode) {
+				activeModel = pendingModelCode.previousCode;
+				pendingModelCode = null;
+				if (pendingModelTimer) clearTimeout(pendingModelTimer);
+				pendingModelTimer = null;
+				renderModels(models, activeModel);
+			}
+			if (pendingReasoningEffort) {
+				activeReasoningEffort = pendingReasoningEffort.previousEffort;
+				reasoningEffortSelect.value = activeReasoningEffort;
+				pendingReasoningEffort = null;
+				if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+				pendingReasoningTimer = null;
+			}
 			addMessage("assistant", message.text, true);
 		}
 		if (message.type === "attachmentsUpdated") {
