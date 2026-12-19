@@ -62,6 +62,7 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 	ru: {
 		loading: "Думаю...",
 		loadingAnswer: "Думаю над ответом",
+		thinkingTitle: "Мышление",
 		answering: "Отвечаю",
 		slashCommands: "Команды",
 		message: "Сообщение",
@@ -95,6 +96,7 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 	en: {
 		loading: "Thinking...",
 		loadingAnswer: "Thinking about the answer",
+		thinkingTitle: "Thinking process",
 		answering: "Responding",
 		slashCommands: "Slash commands",
 		message: "Message",

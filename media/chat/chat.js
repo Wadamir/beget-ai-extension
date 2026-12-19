@@ -511,11 +511,18 @@
                 streamingAssistantRow.className = "message-row assistant";
                 const bubble = document.createElement("div");
                 bubble.className = "message assistant";
+                bubble.innerHTML = `<details class="thinking-box"><summary>${i18n.thinkingTitle || "Thinking process"}</summary><div class="thinking-body"></div></details><div class="stream-text"></div>`;
                 streamingAssistantRow.appendChild(bubble);
                 messages.appendChild(streamingAssistantRow);
             }
-            const bubble = streamingAssistantRow.querySelector(".message.assistant");
-            bubble.textContent = message.text || "";
+            const box = streamingAssistantRow.querySelector(".thinking-box");
+            const bodyEl = streamingAssistantRow.querySelector(".thinking-body");
+            const textEl = streamingAssistantRow.querySelector(".stream-text");
+
+            box.hidden = !message.reasoning;
+            bodyEl.textContent = message.reasoning || "";
+            bodyEl.scrollTop = bodyEl.scrollHeight;
+            textEl.textContent = message.text || "";
             messages.scrollTop = messages.scrollHeight;
         }
         if (message.type === "modelsUpdated") {

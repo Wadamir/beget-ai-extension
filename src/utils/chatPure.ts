@@ -3,6 +3,70 @@ export interface SlashCommand {
 	readonly argument: string;
 }
 
+export interface ThinkTagSplit {
+	readonly answer: string;
+	readonly reasoning: string;
+}
+
+export function splitThinkTags(rawText: string): ThinkTagSplit {
+	let answer = "";
+	let reasoning = "";
+	let index = 0;
+	let inThink = false;
+
+	const lowerText = rawText.toLowerCase();
+	while (index < rawText.length) {
+		if (inThink) {
+			const closeIndex = lowerText.indexOf("</think>", index);
+			if (closeIndex >= 0) {
+				reasoning += rawText.slice(index, closeIndex);
+				index = closeIndex + "</think>".length;
+				inThink = false;
+				continue;
+			}
+
+			const remaining = rawText.slice(index);
+			const partialCloseLength = getPartialTagSuffixLength(remaining, "</think>");
+			if (partialCloseLength > 0) {
+				reasoning += remaining.slice(0, -partialCloseLength);
+			} else {
+				reasoning += remaining;
+			}
+			break;
+		}
+
+		const openIndex = lowerText.indexOf("<think>", index);
+		if (openIndex < 0) {
+			const remaining = rawText.slice(index);
+			const partialOpenLength = getPartialTagSuffixLength(remaining, "<think>");
+			if (partialOpenLength > 0) {
+				answer += remaining.slice(0, -partialOpenLength);
+			} else {
+				answer += remaining;
+			}
+			break;
+		}
+
+		answer += rawText.slice(index, openIndex);
+		index = openIndex + "<think>".length;
+		inThink = true;
+	}
+
+	return { answer, reasoning };
+}
+
+function getPartialTagSuffixLength(text: string, tag: string): number {
+	const lowerText = text.toLowerCase();
+	const lowerTag = tag.toLowerCase();
+	const maxLength = Math.min(lowerText.length, lowerTag.length - 1);
+	for (let length = maxLength; length > 0; length--) {
+		if (lowerTag.startsWith(lowerText.slice(-length))) {
+			return length;
+		}
+	}
+	return 0;
+}
+
 export function parseSlashCommand(question: string): SlashCommand | undefined {
 	const match = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(question.trim());
 	return match

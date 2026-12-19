@@ -424,12 +424,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					...messagesForRequest,
 				],
 				requestController.signal,
-				(_chunk, completeAnswer) => {
-					streamedAnswer = completeAnswer;
+				(_chunk, snapshot) => {
+					streamedAnswer = snapshot.answer;
 					if (this.sessions.activeSession?.id === requestSessionId) {
 						this.post({
 							type: "assistantChunk",
 							text: streamedAnswer,
+							reasoning: snapshot.reasoning,
 							loading: true,
 						});
 					}

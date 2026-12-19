@@ -1,9 +1,15 @@
 import { EnvironmentConfig } from "../config/env";
 import OpenAI from "openai";
+import { splitThinkTags } from "../utils/chatPure";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
 	content: string;
+}
+
+export interface StreamSnapshot {
+	answer: string;
+	reasoning: string;
 }
 
 export class BegetAiService {
@@ -107,7 +113,7 @@ export class BegetAiService {
 	async ask(
 		messages: ChatMessage[],
 		signal?: AbortSignal,
-		onChunk?: (chunk: string, answer: string) => void,
+		onChunk?: (chunk: string, snapshot: StreamSnapshot) => void,
 	): Promise<string> {
 		console.log("[Beget AI] Preparing chat completion request");
 		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);
@@ -129,6 +135,8 @@ export class BegetAiService {
 				{ signal },
 			);
 			let answer = "";
+			let rawContent = "";
+			let rawReasoning = "";
 			let finishReason = "unknown";
 			let refusal: string | undefined;
 			for await (const chunk of stream) {
@@ -160,10 +168,32 @@ export class BegetAiService {
 							refusal?: unknown;
 					  } & Record<string, unknown>)
 					| undefined;
-				const piece = this.extractAnswer(delta, choice);
-				if (piece) {
-					answer += piece;
-					onChunk?.(piece, answer);
+				const contentPiece = this.extractText(delta?.content);
+				const reasoningContentPiece = this.extractText(delta?.reasoning_content);
+				const reasoningPiece = this.extractText(delta?.reasoning);
+				let legacyPiece: string | undefined;
+				if (typeof choice === "object" && choice !== null && "text" in choice) {
+					legacyPiece = this.extractText(choice.text);
+				}
+				if (contentPiece) {
+					rawContent += contentPiece;
+				}
+				if (legacyPiece) {
+					rawContent += legacyPiece;
+				}
+				if (reasoningContentPiece) {
+					rawReasoning += reasoningContentPiece;
+				}
+				if (reasoningPiece) {
+					rawReasoning += reasoningPiece;
+				}
+				if (contentPiece || reasoningContentPiece || reasoningPiece || legacyPiece) {
+					const split = splitThinkTags(rawContent);
+					answer = split.answer;
+					onChunk?.(contentPiece || legacyPiece || "", {
+						answer,
+						reasoning: rawReasoning + split.reasoning,
+					});
 				}
 				if (typeof delta?.refusal === "string" && delta.refusal.trim()) {
 					refusal = delta.refusal.trim();
@@ -275,45 +305,9 @@ export class BegetAiService {
 		return Math.max(1, Math.ceil(text.length / 4));
 	}
 
-	private extractAnswer(
-		message:
-			| ({
-					content?: unknown;
-					reasoning_content?: unknown;
-					reasoning?: unknown;
-			  } & Record<string, unknown>)
-			| undefined,
-		choice: unknown,
-	): string | undefined {
-		const content = this.extractText(message?.content);
-		if (content) {
-			return content;
-		}
-
-		const reasoningContent = this.extractText(message?.reasoning_content);
-		if (reasoningContent) {
-			return reasoningContent;
-		}
-
-		const reasoning = this.extractText(message?.reasoning);
-		if (reasoning) {
-			return reasoning;
-		}
-
-		if (typeof choice === "object" && choice !== null && "text" in choice) {
-			const legacyText = this.extractText(choice.text);
-			if (legacyText) {
-				return legacyText;
-			}
-		}
-
-		return undefined;
-	}
-
 	private extractText(value: unknown): string | undefined {
 		if (typeof value === "string") {
-			const text = value.trim();
-			return text || undefined;
+			return value.length > 0 ? value : undefined;
 		}
 
 		if (Array.isArray(value)) {
@@ -333,8 +327,7 @@ export class BegetAiService {
 					return "";
 				})
 				.filter((part): part is string => Boolean(part))
-				.join("\n")
-				.trim();
+				.join("\n");
 			return text || undefined;
 		}
 

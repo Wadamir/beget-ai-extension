@@ -6,7 +6,27 @@ import {
 	formatRoubles,
 	normalizeChatRules,
 	parseSlashCommand,
+	splitThinkTags,
 } from "../utils/chatPure";
+
+test("splitThinkTags separates complete and unfinished think blocks", () => {
+	assert.deepEqual(splitThinkTags("Before <think>reasoning</think>answer"), {
+		answer: "Before answer",
+		reasoning: "reasoning",
+	});
+	assert.deepEqual(splitThinkTags("Before <thi"), {
+		answer: "Before ",
+		reasoning: "",
+	});
+	assert.deepEqual(splitThinkTags("Before <think>unfinished reasoning"), {
+		answer: "Before ",
+		reasoning: "unfinished reasoning",
+	});
+	assert.deepEqual(splitThinkTags("Before <think>reasoning</thi"), {
+		answer: "Before ",
+		reasoning: "reasoning",
+	});
+});
 
 test("parseSlashCommand parses command and argument", () => {
 	assert.deepEqual(parseSlashCommand("/FIX  selected code"), {
