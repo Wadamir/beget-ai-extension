@@ -11,8 +11,10 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - Dedicated **Beget AI: Chat** view in the VS Code Activity Bar.
 - Automatic inclusion of the active editor's selected text or, when nothing is selected, the full file.
 - Live context badge showing the current file and selection range.
-- Conversation history for the lifetime of the chat view.
-- Cancel, clear, and restart controls.
+- Persistent chat sessions stored in VS Code workspace state.
+- A session selector in the chat header, plus buttons to create or delete a session.
+- Up to 50 most recently updated sessions are retained.
+- Cancel and restart controls.
 - Answer metadata with model name, token count, request duration, and calculated cost when pricing is configured.
 - Send with the button or `Enter`; use `Shift+Enter` for a new line.
 - Insert an answer, or individual code blocks, directly into the editor.
@@ -48,9 +50,17 @@ The chat composer supports these commands:
 | `/explain [question]`   | Explain the selected code or file                 |
 | `/fix [requirements]`   | Find and fix issues in the selected code or file  |
 | `/tests [requirements]` | Generate unit tests for the selected code or file |
-| `/clear`                | Clear the conversation and start again            |
+| `/clear`                | Archive the conversation as a session and start a new one |
 
-Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` clears the conversation history but does not delete saved rules.
+Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` does not delete saved rules; it creates a new chat session and leaves the previous session available in the session selector.
+
+### Chat sessions
+
+- Sessions are saved automatically in `context.workspaceState`, so chat history survives closing or restarting VS Code.
+- The workspace session list is available to the chat view without sending conversation data outside the Beget API request flow.
+- Use the session selector in the header to switch between conversations.
+- Use `+` to create an empty session or the trash button to delete the active session.
+- Chat responses preserve timestamps and response metadata, including model, token count, cost, and duration.
 
 ### Internationalization
 
@@ -152,6 +162,7 @@ The result is displayed in the assistant message metadata. It is an estimate bas
 6. Continue the conversation; code context is included automatically.
 7. Use **Apply (Diff)** to inspect an answer's code block before changes are applied.
 8. Use **Insert** to place a code block at the editor cursor.
+9. Use the session selector in the header to switch conversations, or create/delete sessions with `+` and the trash button.
 
 When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.
 
@@ -198,6 +209,8 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
 │       └── chat.js
 └── src/
     ├── extension.ts
+    ├── chat/
+    │   └── sessionStore.ts
     ├── config/
     │   ├── env.ts
     │   ├── localization.ts
@@ -237,4 +250,6 @@ The compiled extension is written to `out/`. The VSIX package is generated in th
 - **Model is not available:** synchronize models or verify the exact `code` value in `begetAi.models`.
 - **No active model is selected:** set `begetAi.model` or select another model in the chat.
 - **No code appears in the context:** focus a file in the editor and select text or leave the selection empty to include the full file.
+- **Previous chat sessions are missing:** sessions are stored for the current workspace. Opening another workspace uses that workspace's separate session history.
+- **A session was removed automatically:** the extension retains only the 50 most recently updated sessions.
 - **Localization is not applied:** close and reopen the chat webview after changing the VS Code language/locale.

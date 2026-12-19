@@ -3,6 +3,7 @@ import { OutputChannel } from "./ui/output";
 import { BegetChatViewProvider } from "./ui/chat/chatView";
 import { registerCommands } from "./commands";
 import { DiffPreviewProvider } from "./ui/diffPreview";
+import { SessionStore } from "./chat/sessionStore";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const output = new OutputChannel();
@@ -12,8 +13,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		context.subscriptions.push(
 			vscode.workspace.registerTextDocumentContentProvider(DiffPreviewProvider.scheme, diffPreview),
 		);
+		const sessionStore = new SessionStore(context.workspaceState);
+		context.subscriptions.push(sessionStore);
 		output.start(`[${new Date().toISOString()}] Beget AI extension activated`);
-		const chatProvider = new BegetChatViewProvider(context, diffPreview, output);
+		const chatProvider = new BegetChatViewProvider(context, diffPreview, output, sessionStore);
 		context.subscriptions.push(
 			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
 		);

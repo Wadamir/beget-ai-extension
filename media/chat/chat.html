@@ -14,6 +14,16 @@
     data-models="{{MODELS_JSON}}" data-locale="{{LOCALE}}" data-i18n="{{I18N_JSON}}">
     <header>
         <strong>Beget AI Chat</strong>
+        <div class="session-controls">
+            <select id="sessionSelect" class="session-select"></select>
+            <button id="newSession" class="session-btn" type="button">+</button>
+            <button id="deleteSession" class="session-btn" type="button" aria-label="Delete">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z"/>
+                    <path d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1 0-2H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1M4.118 4 4 12.5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1L11.882 4zM2.5 3h11-.5V2h-3V1H6v1h-3z"/>
+                </svg>
+            </button>
+        </div>
     </header>
     <div id="messages"></div>
     <div id="loading" class="loading"></div>

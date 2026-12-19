@@ -28,6 +28,7 @@
 	"Write unit tests for the selected code or file. Additional requirement: {0}": "Напиши unit-тесты для выделенного кода или файла. Дополнительное условие: {0}",
 	"Write unit tests for the selected code or file.": "Напиши unit-тесты для выделенного кода или файла.",
 	"Context closed. Starting a new conversation.": "Контекст закрыт. Начинаем новый диалог.",
+	"New chat": "Новый чат",
 	"Specify a rule after the /remember command.": "Укажите правило после команды /remember.",
 	"Rule saved.": "Правило сохранено.",
 	"Saved rules:\n{0}": "Сохраненные правила:\n{0}",

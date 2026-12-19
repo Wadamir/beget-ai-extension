@@ -31,6 +31,50 @@ header strong {
     font-weight: 600;
 }
 
+.session-controls {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.session-select {
+    max-width: 180px;
+    height: 26px;
+    border: 0;
+    border-radius: 4px;
+    outline: 0;
+    padding: 0 22px 0 7px;
+    color: var(--vscode-descriptionForeground);
+    background: var(--vscode-dropdown-background);
+    font-size: 11px;
+}
+
+.session-select:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+}
+
+.session-btn {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font-size: 18px;
+    line-height: 1;
+}
+
+.session-btn:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
 #messages {
     flex: 1;
     overflow-y: auto;

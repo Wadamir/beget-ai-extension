@@ -14,6 +14,9 @@
     const slashMenu = document.getElementById("slashMenu");
     const manageModelsBtn = document.getElementById("manageModels");
     const sendBtn = document.getElementById("send");
+    const sessionSelect = document.getElementById("sessionSelect");
+    const newSessionBtn = document.getElementById("newSession");
+    const deleteSessionBtn = document.getElementById("deleteSession");
     const resizeQuestion = () => {
         const style = getComputedStyle(questionEl);
         const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15;
@@ -37,6 +40,12 @@
     modelSelect.title = i18n.model || "";
     sendBtn.title = i18n.send || "";
     sendBtn.setAttribute("aria-label", i18n.send || "");
+    sessionSelect.title = i18n.sessionTitle || "Chat sessions";
+    sessionSelect.setAttribute("aria-label", i18n.sessionTitle || "Chat sessions");
+    newSessionBtn.title = i18n.newChat || "New chat";
+    newSessionBtn.setAttribute("aria-label", i18n.newChat || "New chat");
+    deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
+    deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
     function formatRoubles(value) {
         const rounded = Math.round((Number(value) || 0) * 100) / 100;
         return rounded
@@ -60,6 +69,29 @@
     renderModels(models, activeModel);
     modelSelect.addEventListener("change", () => {
         vscode.postMessage({ type: "switchModel", code: modelSelect.value });
+    });
+    let activeSessionId = "";
+    function renderSessions(sessions, currentId) {
+        activeSessionId = currentId || "";
+        sessionSelect.replaceChildren();
+        for (const session of sessions || []) {
+            const option = document.createElement("option");
+            option.value = session.id;
+            option.textContent = session.title || i18n.newChat || "New chat";
+            option.selected = session.id === activeSessionId;
+            sessionSelect.appendChild(option);
+        }
+    }
+    sessionSelect.addEventListener("change", () => {
+        vscode.postMessage({ type: "switchSession", id: sessionSelect.value });
+    });
+    newSessionBtn.addEventListener("click", () => {
+        vscode.postMessage({ type: "newSession" });
+    });
+    deleteSessionBtn.addEventListener("click", () => {
+        if (activeSessionId) {
+            vscode.postMessage({ type: "deleteSession", id: activeSessionId });
+        }
     });
     document.getElementById("manageModels").onclick = () => {
         vscode.postMessage({ type: "manageModels" });
@@ -416,11 +448,20 @@
     });
     window.addEventListener("message", (event) => {
         const message = event.data;
+        if (message.type === "hydrate") {
+            renderSessions(message.sessions || [], message.activeSessionId || "");
+            messages.replaceChildren();
+            for (const historyMessage of message.messages || []) {
+                if (historyMessage.role === "user" || historyMessage.role === "assistant") {
+                    addMessage(historyMessage.role, historyMessage.content, false, historyMessage.metadata);
+                }
+            }
+        }
         if (message.type === "history") {
             messages.replaceChildren();
             for (const historyMessage of message.messages || []) {
                 if (historyMessage.role === "user" || historyMessage.role === "assistant") {
-                    addMessage(historyMessage.role, historyMessage.content, false);
+                    addMessage(historyMessage.role, historyMessage.content, false, historyMessage.metadata);
                 }
             }
         }
@@ -441,6 +482,9 @@
         if (message.type === "modelsUpdated") {
             models = message.models || [];
             renderModels(models, message.activeModel || "");
+        }
+        if (message.type === "sessionsUpdated") {
+            renderSessions(message.sessions || [], message.activeSessionId || "");
         }
             if (message.type === "modelSelected") {
                 renderModels(models, message.code || "");
