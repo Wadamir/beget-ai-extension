@@ -28,12 +28,14 @@
 		}
 	}
 
-	const parsedModels = parseJsonDataset(document.body.dataset.models, []);
-	let models = Array.isArray(parsedModels) ? parsedModels : [];
-	let activeModel = document.body.dataset.activeModel || "";
-	const activeReasoningEffort = document.body.dataset.reasoningEffort || "auto";
-	let locale = document.body.dataset.locale || "en";
-	const parsedI18n = parseJsonDataset(document.body.dataset.i18n, {});
+	const parsedModels = parseJsonDataset(body.dataset.models, []);
+	let models = Array.isArray(parsedModels)
+		? parsedModels.filter((model) => model && typeof model === "object")
+		: [];
+	let activeModel = body.dataset.activeModel || "";
+	const activeReasoningEffort = body.dataset.reasoningEffort || "auto";
+	let locale = body.dataset.locale || "en";
+	const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
 	let i18n = parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
 	const modelSelect = document.getElementById("modelSelect");
 	const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
@@ -126,9 +128,10 @@
 			const maxHeight = lineHeight * MAX_VISIBLE_LINES + verticalPadding;
 
 			questionEl.style.height = "auto";
-			const nextHeight = Math.min(maxHeight, Math.max(minHeight, questionEl.scrollHeight));
+			const contentHeight = questionEl.scrollHeight;
+			const nextHeight = Math.min(maxHeight, Math.max(minHeight, contentHeight));
 			questionEl.style.height = `${nextHeight}px`;
-			questionEl.style.overflowY = questionEl.scrollHeight > maxHeight ? "auto" : "hidden";
+			questionEl.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
 		});
 	};
 	function applyTranslations() {
@@ -188,9 +191,12 @@
 		return roublesFormatter.format(safeValue);
 	}
 	function renderModels(list, currentCode) {
+		const validModels = Array.isArray(list)
+			? list.filter((model) => model && typeof model === "object" && typeof model.code === "string")
+			: [];
 		modelSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
-		for (const model of list) {
+		for (const model of validModels) {
 			const option = document.createElement("option");
 			option.value = model.code;
 			const priceHint =
@@ -201,15 +207,16 @@
 			fragment.appendChild(option);
 		}
 		modelSelect.appendChild(fragment);
-		const targetCode = list.some((model) => model.code === currentCode)
+		const targetCode = validModels.some((model) => model.code === currentCode)
 			? currentCode
-			: list[0]?.code || "";
+			: validModels[0]?.code || "";
 		modelSelect.value = targetCode;
 	}
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
 		if (modelSelect.value && modelSelect.value !== activeModel) {
-			postMessage({ type: "switchModel", code: modelSelect.value });
+			activeModel = modelSelect.value;
+			postMessage({ type: "switchModel", code: activeModel });
 		}
 	});
 	reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(activeReasoningEffort)
@@ -225,10 +232,13 @@
 		renameSessionBtn.disabled = !hasActiveSession;
 	}
 	function renderSessions(sessions, currentId) {
-		const sessionList = Array.isArray(sessions) ? sessions : [];
-		activeSessionId = sessionList.some((session) => session.id === currentId)
-			? currentId
-			: "";
+		const sessionList = Array.isArray(sessions)
+			? sessions.filter((session) => session && typeof session === "object" && typeof session.id === "string")
+			: [];
+		activeSessionId =
+			sessionList.some((session) => session.id === currentId)
+				? currentId
+				: sessionList[0]?.id || "";
 		sessionSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
 		for (const session of sessionList) {
@@ -242,11 +252,15 @@
 		updateSessionButtons();
 	}
 	sessionSelect.addEventListener("change", () => {
-		activeSessionId = sessionSelect.value;
+		const selectedSessionId = sessionSelect.value;
+		if (!selectedSessionId) {
+			return;
+		}
+		activeSessionId = selectedSessionId;
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
 		updateSessionButtons();
-		postMessage({ type: "switchSession", id: sessionSelect.value });
+		postMessage({ type: "switchSession", id: selectedSessionId });
 	});
 	newSessionBtn.addEventListener("click", () => {
 		clearSessionSearchTimer();
@@ -865,7 +879,9 @@
 			scrollToBottomIfNear();
 		}
 		if (message.type === "modelsUpdated") {
-			models = message.models || [];
+			models = Array.isArray(message.models)
+				? message.models.filter((model) => model && typeof model === "object")
+				: [];
 			activeModel = message.activeModel || activeModel;
 			renderModels(models, message.activeModel || "");
 		}
@@ -880,7 +896,7 @@
 			if (message.locale === "ru" || message.locale === "en") {
 				locale = message.locale;
 			}
-			if (message.i18n && typeof message.i18n === "object") {
+			if (message.i18n && typeof message.i18n === "object" && !Array.isArray(message.i18n)) {
 				i18n = message.i18n;
 				applyTranslations();
 			}
