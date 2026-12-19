@@ -1,22 +1,24 @@
 (function () {
 	const vscode = acquireVsCodeApi();
 	const body = document.body;
-	function normalizeFontSize(value) {
-		const numericValue = Number.parseFloat(String(value));
-		return Number.isFinite(numericValue) && numericValue > 0
-			? Math.min(24, Math.max(10, numericValue))
-			: 13;
-	}
-	const fontSize = normalizeFontSize(body.dataset.fontSize);
-	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
-	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
-	body.style.setProperty("--beget-chat-font-family", fontFamily);
-
 	const SCROLL_NEAR_BOTTOM_PX = 32;
 	const SEARCH_DEBOUNCE_MS = 150;
 	const COPY_FEEDBACK_MS = 1500;
 	const MAX_VISIBLE_LINES = 11;
 	const ALLOWED_REASONING_EFFORTS = ["auto", "low", "medium", "high"];
+	const MIN_FONT_SIZE = 10;
+	const MAX_FONT_SIZE = 24;
+	const DEFAULT_FONT_SIZE = 13;
+	function normalizeFontSize(value) {
+		const numericValue = Number.parseFloat(value);
+		return Number.isFinite(numericValue) && numericValue > 0
+			? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, numericValue))
+			: DEFAULT_FONT_SIZE;
+	}
+	const fontSize = normalizeFontSize(body.dataset.fontSize);
+	const fontFamily = body.dataset.fontFamily || "var(--vscode-font-family)";
+	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
+	body.style.setProperty("--beget-chat-font-family", fontFamily);
 
 	function parseJsonDataset(value, fallback) {
 		try {
@@ -53,34 +55,31 @@
 	const addContextBtn = document.getElementById("addContextBtn");
 	const extraBadges = document.getElementById("extraBadges");
 
-	const requiredElements = [
-		modelSelect,
-		reasoningEffortSelect,
-		questionEl,
-		slashMenu,
-		manageModelsBtn,
-		sendBtn,
-		sessionSelect,
-		newSessionBtn,
-		deleteSessionBtn,
-		renameSessionBtn,
-		sessionSearch,
-		exportSessionBtn,
-		messages,
-		loading,
-		activeBadge,
-		contextBadgeLabel,
-		contextBadgeIcon,
-		addContextBtn,
-		extraBadges,
-	];
-	if (requiredElements.some((element) => !element)) {
-		const missingIds = [
-			"modelSelect", "reasoningEffortSelect", "question", "slashMenu", "manageModels",
-			"send", "sessionSelect", "newSession", "deleteSession", "renameSession",
-			"sessionSearch", "exportSession", "messages", "loading", "activeBadge",
-			"contextBadgeLabel", "contextBadgeIcon", "addContextBtn", "extraBadges",
-		].filter((_, index) => !requiredElements[index]);
+	const requiredElements = new Map([
+		["modelSelect", modelSelect],
+		["reasoningEffortSelect", reasoningEffortSelect],
+		["question", questionEl],
+		["slashMenu", slashMenu],
+		["manageModels", manageModelsBtn],
+		["send", sendBtn],
+		["sessionSelect", sessionSelect],
+		["newSession", newSessionBtn],
+		["deleteSession", deleteSessionBtn],
+		["renameSession", renameSessionBtn],
+		["sessionSearch", sessionSearch],
+		["exportSession", exportSessionBtn],
+		["messages", messages],
+		["loading", loading],
+		["activeBadge", activeBadge],
+		["contextBadgeLabel", contextBadgeLabel],
+		["contextBadgeIcon", contextBadgeIcon],
+		["addContextBtn", addContextBtn],
+		["extraBadges", extraBadges],
+	]);
+	const missingIds = [...requiredElements]
+		.filter(([, element]) => !element)
+		.map(([id]) => id);
+	if (missingIds.length > 0) {
 		console.error("Beget AI chat: missing required DOM elements:", missingIds);
 		return;
 	}
@@ -125,7 +124,10 @@
 		reasoningEffortSelect.setAttribute("aria-label", t("reasoningEffort", "Reasoning effort"));
 		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
 			const key = option.dataset.i18nKey;
-			option.textContent = t(key, option.textContent);
+			if (!option.dataset.fallbackText) {
+				option.dataset.fallbackText = option.textContent;
+			}
+			option.textContent = t(key, option.dataset.fallbackText);
 		});
 		sendBtn.title = t("send", "");
 		sendBtn.setAttribute("aria-label", t("send", ""));
@@ -183,17 +185,14 @@
 				model.inputPrice || model.outputPrice
 					? ` · ${formatRoubles(model.inputPrice ?? 0)}/${formatRoubles(model.outputPrice ?? 0)} ₽`
 					: "";
-			option.textContent = `${model.name}${priceHint}`;
+			option.textContent = `${model.name || model.code || "—"}${priceHint}`;
 			fragment.appendChild(option);
 		}
 		modelSelect.appendChild(fragment);
-		if (list.some((model) => model.code === currentCode)) {
-			modelSelect.value = currentCode;
-		} else if (list.length > 0) {
-			modelSelect.value = list[0].code;
-		} else {
-			modelSelect.value = "";
-		}
+		const targetCode = list.some((model) => model.code === currentCode)
+			? currentCode
+			: list[0]?.code || "";
+		modelSelect.value = targetCode;
 	}
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
@@ -212,10 +211,13 @@
 		renameSessionBtn.disabled = !hasActiveSession;
 	}
 	function renderSessions(sessions, currentId) {
-		activeSessionId = currentId || "";
+		const sessionList = Array.isArray(sessions) ? sessions : [];
+		activeSessionId = sessionList.some((session) => session.id === currentId)
+			? currentId
+			: "";
 		sessionSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
-		for (const session of sessions || []) {
+		for (const session of sessionList) {
 			const option = document.createElement("option");
 			option.value = session.id;
 			option.textContent = session.title || t("newChat", "New chat");
@@ -237,13 +239,12 @@
 		vscode.postMessage({ type: "newSession" });
 	});
 	deleteSessionBtn.addEventListener("click", () => {
-		const selectedSessionId = sessionSelect.value;
-		if (selectedSessionId) {
-			vscode.postMessage({ type: "deleteSession", id: selectedSessionId });
+		if (activeSessionId) {
+			vscode.postMessage({ type: "deleteSession", id: activeSessionId });
 		}
 	});
 	renameSessionBtn.addEventListener("click", () => {
-		if (sessionSelect.value) {
+		if (activeSessionId) {
 			vscode.postMessage({ type: "renameSession" });
 		}
 	});
