@@ -264,8 +264,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.activeRequestController = undefined;
 			this.requestWasCancelled = true;
 			this.history.length = 0;
-			this.post({ type: "history", messages: [] });
 			this.post({ type: "loading", loading: false });
+			this.post({
+				type: "message",
+				role: "user",
+				text: "/clear",
+				metadata: { timestamp: new Date().toISOString() },
+			});
+			this.post({
+				type: "message",
+				role: "assistant",
+				text: "Контекст закрыт. Начинаем новый диалог.",
+			});
 			return true;
 		}
 		if (command === "remember") {

@@ -212,11 +212,11 @@
 
     const SLASH_COMMANDS = [
         { cmd: "/remember", desc: "Запомнить постоянное правило", instant: false },
-        { cmd: "/rules", desc: "Показать сохраненные правила", instant: true },
-        { cmd: "/explain", desc: "Подробно объяснить выделенный код или файл", instant: true },
-        { cmd: "/fix", desc: "Найти и исправить ошибки в коде", instant: true },
-        { cmd: "/tests", desc: "Написать unit-тесты для текущего кода", instant: true },
-        { cmd: "/clear", desc: "Очистить историю текущего диалога", instant: true },
+        { cmd: "/rules", desc: "Показать сохраненные правила", instant: false },
+        { cmd: "/explain", desc: "Подробно объяснить выделенный код или файл", instant: false },
+        { cmd: "/fix", desc: "Найти и исправить ошибки в коде", instant: false },
+        { cmd: "/tests", desc: "Написать unit-тесты для текущего кода", instant: false },
+        { cmd: "/clear", desc: "Закрыть контекст и начать диалог заново", instant: false },
     ];
 
     let filteredCommands = [];
@@ -256,14 +256,9 @@
     function applySlashCommand(item) {
         slashMenu.hidden = true;
         filteredCommands = [];
-        if (item.instant) {
-            questionEl.value = item.cmd;
-            send();
-        } else {
-            questionEl.value = item.cmd + " ";
-            questionEl.focus();
-            syncSendState();
-        }
+        questionEl.value = item.cmd + " ";
+        questionEl.focus();
+        syncSendState();
     }
 
     questionEl.addEventListener('input', () => {
