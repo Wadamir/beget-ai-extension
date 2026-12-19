@@ -53,6 +53,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private readonly history: ChatMessage[] = [];
 	private activeRequestController?: AbortController;
 	private requestWasCancelled = false;
+	private activeModelCode = getModel();
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
 	private readonly chatRulesKey = "begetAi.chatRules";
@@ -92,6 +93,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	async refresh(): Promise<void> {
+		this.activeModelCode = getModel();
 		if (this.view) {
 			this.view.webview.html = buildChatHtml(this.context, this.view.webview);
 		}
@@ -129,12 +131,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			await setApiKey(this.context);
 		} else if (message.type === "switchModel" && message.code) {
 			await setActiveModel(message.code);
-			await this.refresh();
+			this.activeModelCode = message.code;
 			this.post({ type: "modelSelected", code: message.code });
 		} else if (message.type === "manageModels") {
 			await runManageModels(this.context, this.output, (models, activeModel) => {
+				this.activeModelCode = activeModel;
 				this.post({ type: "modelsUpdated", models, activeModel });
-				void this.refresh();
 			});
 		}
 	}
@@ -185,6 +187,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				this.output.fail(`[${new Date().toISOString()}] ${text}`);
 				return;
 			}
+			config.model = this.activeModelCode;
 
 			let codeContext = "";
 			const target = this.getLastTextTarget();
