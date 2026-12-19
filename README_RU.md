@@ -95,7 +95,7 @@ npm run package
 |---|---|---|
 | `begetAi.apiUrl` | `https://api-llm.beget.com/v1` | Базовый OpenAI-compatible URL |
 | `begetAi.model` | `deepseek-v4.1-flash-1017` | Точный идентификатор модели в API |
-| `begetAi.models` | DeepSeek V4.1 Flash | Модели в выпадающем списке чата |
+| `begetAi.models` | DeepSeek V4.1 Flash 1017 | Модели в выпадающем списке чата |
 | `begetAi.maxTokens` | `2000` | Максимальное количество токенов ответа |
 | `begetAi.timeoutSeconds` | `300` | Таймаут запроса в секундах |
 | `begetAi.chatFontSize` | `13` | Размер шрифта чата |
@@ -112,7 +112,7 @@ API-ключ не хранится в настройках. Выполните *
 {
   "begetAi.models": [
     {
-      "name": "DeepSeek V4.1 Flash",
+      "name": "DeepSeek V4.1 Flash 1017",
       "code": "deepseek-v4.1-flash-1017",
       "inputPrice": 150,
       "outputPrice": 600

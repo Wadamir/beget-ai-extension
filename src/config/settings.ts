@@ -44,7 +44,7 @@ export function getModels(): ModelDefinition[] {
 	return vscode.workspace
 		.getConfiguration("begetAi")
 		.get<ModelDefinition[]>("models", [
-			{ name: "DeepSeek V4.1 Flash", code: "deepseek-v4.1-flash-1017" },
+			{ name: "DeepSeek V4.1 Flash 1017", code: "deepseek-v4.1-flash-1017" },
 		]);
 }
 

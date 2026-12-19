@@ -1,6 +1,6 @@
 # Beget AI Extension
 
-**English** | [Русский](README_RU.md)
+**English** | [Russian](README_RU.md)
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
@@ -41,14 +41,14 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 
 The chat composer supports these commands:
 
-| Command | Description |
-|---|---|
-| `/remember <rule>` | Save a persistent workspace rule |
-| `/rules` | Show saved workspace rules |
-| `/explain [question]` | Explain the selected code or file |
-| `/fix [requirements]` | Find and fix issues in the selected code or file |
+| Command                 | Description                                       |
+| ----------------------- | ------------------------------------------------- |
+| `/remember <rule>`      | Save a persistent workspace rule                  |
+| `/rules`                | Show saved workspace rules                        |
+| `/explain [question]`   | Explain the selected code or file                 |
+| `/fix [requirements]`   | Find and fix issues in the selected code or file  |
 | `/tests [requirements]` | Generate unit tests for the selected code or file |
-| `/clear` | Clear the conversation and start again |
+| `/clear`                | Clear the conversation and start again            |
 
 Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` clears the conversation history but does not delete saved rules.
 
@@ -85,16 +85,16 @@ In VS Code, open **Extensions**, select **Install from VSIX...**, and choose the
 
 Open **Settings → Extensions → Beget AI** or add values to VS Code `settings.json`.
 
-| Setting | Default | Description |
-|---|---|---|
-| `begetAi.apiUrl` | `https://api-llm.beget.com/v1` | OpenAI-compatible API base URL |
-| `begetAi.model` | `deepseek-v4.1-flash-1017` | API model identifier |
-| `begetAi.models` | DeepSeek V4.1 Flash | Models shown in the chat selector |
-| `begetAi.maxTokens` | `2000` | Maximum response tokens |
-| `begetAi.timeoutSeconds` | `300` | Request timeout in seconds |
-| `begetAi.chatFontSize` | `13` | Chat font size |
-| `begetAi.chatFontFamily` | VS Code font | Optional chat font family |
-| `begetAi.chatWidth` | `420` | Maximum chat content width |
+| Setting                  | Default                        | Description                       |
+| ------------------------ | ------------------------------ | --------------------------------- |
+| `begetAi.apiUrl`         | `https://api-llm.beget.com/v1` | OpenAI-compatible API base URL    |
+| `begetAi.model`          | `deepseek-v4.1-flash-1017`     | API model identifier              |
+| `begetAi.models`         | DeepSeek V4.1 Flash 1017       | Models shown in the chat selector |
+| `begetAi.maxTokens`      | `2000`                         | Maximum response tokens           |
+| `begetAi.timeoutSeconds` | `300`                          | Request timeout in seconds        |
+| `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
+| `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
+| `begetAi.chatWidth`      | `420`                          | Maximum chat content width        |
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 
@@ -104,15 +104,15 @@ API keys are never read from settings. Run **Beget AI: Set API Key** or use the 
 
 ```json
 {
-  "begetAi.models": [
-    {
-      "name": "DeepSeek V4.1 Flash",
-      "code": "deepseek-v4.1-flash-1017",
-      "inputPrice": 150,
-      "outputPrice": 600
-    }
-  ],
-  "begetAi.model": "deepseek-v4.1-flash-1017"
+	"begetAi.models": [
+		{
+			"name": "DeepSeek V4.1 Flash 1017",
+			"code": "deepseek-v4.1-flash-1017",
+			"inputPrice": 150,
+			"outputPrice": 600
+		}
+	],
+	"begetAi.model": "deepseek-v4.1-flash-1017"
 }
 ```
 
@@ -164,14 +164,14 @@ Use **Beget AI: Test Connection** to check the API key and endpoint.
 
 ## Commands
 
-| Command ID | Palette title |
-|---|---|
-| `beget-ai.openChat` | Beget AI: Open Chat |
-| `beget-ai.askCode` | Ask Beget AI |
-| `beget-ai.fixCode` | Fix with Beget |
-| `beget-ai.setApiKey` | Beget AI: Set API Key |
+| Command ID                | Palette title             |
+| ------------------------- | ------------------------- |
+| `beget-ai.openChat`       | Beget AI: Open Chat       |
+| `beget-ai.askCode`        | Ask Beget AI              |
+| `beget-ai.fixCode`        | Fix with Beget            |
+| `beget-ai.setApiKey`      | Beget AI: Set API Key     |
 | `beget-ai.testConnection` | Beget AI: Test Connection |
-| `beget-ai.selectModel` | Beget AI: Select Model |
+| `beget-ai.selectModel`    | Beget AI: Select Model    |
 
 The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs **Ask Beget AI** while an editor has focus.
 
