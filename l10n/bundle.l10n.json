@@ -35,6 +35,7 @@
 	"Write unit tests for the selected code or file.": "Write unit tests for the selected code or file.",
 	"Context closed. Starting a new conversation.": "Context closed. Starting a new conversation.",
 	"New chat": "New chat",
+	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "Chat history could not be saved. Storage may be full or temporarily unavailable.",
 	"Specify a rule after the /remember command.": "Specify a rule after the /remember command.",
 	"Rule saved.": "Rule saved.",
 	"Saved rules:\n{0}": "Saved rules:\n{0}",

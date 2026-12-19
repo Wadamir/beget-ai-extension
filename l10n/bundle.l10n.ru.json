@@ -35,6 +35,7 @@
 	"Write unit tests for the selected code or file.": "Напиши unit-тесты для выделенного кода или файла.",
 	"Context closed. Starting a new conversation.": "Контекст закрыт. Начинаем новый диалог.",
 	"New chat": "Новый чат",
+	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "История чата не сохранена. Возможно переполнено или временно недоступно хранилище.",
 	"Specify a rule after the /remember command.": "Укажите правило после команды /remember.",
 	"Rule saved.": "Правило сохранено.",
 	"Saved rules:\n{0}": "Сохраненные правила:\n{0}",

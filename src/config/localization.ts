@@ -30,6 +30,8 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		newChat: "Новый чат",
 		deleteSession: "Удалить текущий чат",
 		sessionTitle: "Список чатов",
+		sessionPersistWarning:
+			"История чата не сохранена. Возможно переполнено или временно недоступно хранилище.",
 		seconds: "с",
 		minutes: "мин",
 	},
@@ -60,6 +62,8 @@ const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 		newChat: "New chat",
 		deleteSession: "Delete current chat",
 		sessionTitle: "Chat sessions",
+		sessionPersistWarning:
+			"Chat history could not be saved. Storage may be full or temporarily unavailable.",
 		seconds: "s",
 		minutes: "min",
 	},

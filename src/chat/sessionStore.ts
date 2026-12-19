@@ -19,6 +19,7 @@ export interface ChatMessage {
 export interface ChatSession {
 	id: string;
 	title: string;
+	titleIsDefault?: boolean;
 	createdAt: number;
 	updatedAt: number;
 	messages: ChatMessage[];
@@ -32,6 +33,8 @@ interface PersistedState {
 
 const STORAGE_KEY = "begetAi.chat.sessions";
 const MAX_SESSIONS = 50;
+const MAX_MESSAGES_PER_SESSION = 500;
+const MAX_MESSAGE_CHARS = 100_000;
 const SAVE_DEBOUNCE_MS = 300;
 const EMPTY_STATE: PersistedState = {
 	version: 1,
@@ -43,17 +46,21 @@ export class SessionStore implements vscode.Disposable {
 	private state: PersistedState;
 	private timer: NodeJS.Timeout | undefined;
 	private disposed = false;
+	private persistErrorNotified = false;
 
 	constructor(private readonly memento: vscode.Memento) {
 		this.state = this.load();
 	}
 
 	get sessions(): readonly ChatSession[] {
-		return this.state.sessions;
+		return this.state.sessions.map((session) => ({
+			...session,
+			messages: session.messages.map((message) => ({ ...message })),
+		}));
 	}
 
 	get activeSession(): ChatSession | undefined {
-		return this.state.sessions.find((session) => session.id === this.state.activeSessionId);
+		return this.state.sessions.find((item) => item.id === this.state.activeSessionId);
 	}
 
 	getOrCreateActive(): ChatSession {
@@ -65,10 +72,23 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	createNew(): ChatSession {
+		if (this.disposed) {
+			return (
+				this.activeSession ?? {
+					id: randomUUID(),
+					title: vscode.l10n.t("New chat"),
+					titleIsDefault: true,
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+					messages: [],
+				}
+			);
+		}
 		const now = Date.now();
 		const session: ChatSession = {
 			id: randomUUID(),
 			title: vscode.l10n.t("New chat"),
+			titleIsDefault: true,
 			createdAt: now,
 			updatedAt: now,
 			messages: [],
@@ -81,6 +101,9 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	setActive(sessionId: string): ChatSession | undefined {
+		if (this.disposed) {
+			return this.activeSession;
+		}
 		const session = this.state.sessions.find((item) => item.id === sessionId);
 		if (!session) {
 			return undefined;
@@ -91,19 +114,34 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	appendMessage(sessionId: string, message: ChatMessage): void {
+		if (this.disposed) {
+			return;
+		}
 		const session = this.state.sessions.find((item) => item.id === sessionId);
 		if (!session) {
 			return;
 		}
-		session.messages.push(message);
+		const normalizedMessage: ChatMessage = {
+			...message,
+			content: message.content.slice(0, MAX_MESSAGE_CHARS),
+			createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
+		};
+		session.messages.push(normalizedMessage);
+		if (session.messages.length > MAX_MESSAGES_PER_SESSION) {
+			session.messages.splice(0, session.messages.length - MAX_MESSAGES_PER_SESSION);
+		}
 		session.updatedAt = Date.now();
-		if (session.title === vscode.l10n.t("New chat") && message.role === "user") {
-			session.title = message.content.slice(0, 60).trim() || vscode.l10n.t("New chat");
+		if (session.titleIsDefault && normalizedMessage.role === "user") {
+			session.title = this.createTitle(normalizedMessage.content);
+			session.titleIsDefault = false;
 		}
 		this.scheduleSave();
 	}
 
 	removeLastMessage(sessionId: string, role: ChatMessage["role"]): void {
+		if (this.disposed) {
+			return;
+		}
 		const session = this.state.sessions.find((item) => item.id === sessionId);
 		if (!session) {
 			return;
@@ -116,9 +154,12 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	delete(sessionId: string): ChatSession | undefined {
+		if (this.disposed) {
+			return this.activeSession;
+		}
 		this.state.sessions = this.state.sessions.filter((session) => session.id !== sessionId);
 		if (this.state.activeSessionId === sessionId) {
-			this.state.activeSessionId = this.state.sessions[0]?.id ?? null;
+			this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
 		}
 		this.scheduleSave();
 		return this.activeSession;
@@ -126,7 +167,12 @@ export class SessionStore implements vscode.Disposable {
 
 	clearActiveMessages(): ChatSession {
 		const session = this.getOrCreateActive();
+		if (this.disposed) {
+			return session;
+		}
 		session.messages = [];
+		session.title = vscode.l10n.t("New chat");
+		session.titleIsDefault = true;
 		session.updatedAt = Date.now();
 		this.scheduleSave();
 		return session;
@@ -137,7 +183,20 @@ export class SessionStore implements vscode.Disposable {
 			clearTimeout(this.timer);
 			this.timer = undefined;
 		}
-		await this.memento.update(STORAGE_KEY, this.state);
+		try {
+			await this.memento.update(STORAGE_KEY, this.state);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Unknown storage error";
+			console.error("[Beget AI] Failed to persist chat sessions:", message);
+			if (!this.persistErrorNotified) {
+				this.persistErrorNotified = true;
+				void vscode.window.showWarningMessage(
+					vscode.l10n.t(
+						"Chat history could not be saved. Storage may be full or temporarily unavailable.",
+					),
+				);
+			}
+		}
 	}
 
 	dispose(): void {
@@ -152,6 +211,9 @@ export class SessionStore implements vscode.Disposable {
 		}
 
 		const candidate = raw as Partial<PersistedState>;
+		if (candidate.version !== undefined && candidate.version !== 1) {
+			return { ...EMPTY_STATE, sessions: [] };
+		}
 		if (!Array.isArray(candidate.sessions)) {
 			return { ...EMPTY_STATE, sessions: [] };
 		}
@@ -167,6 +229,10 @@ export class SessionStore implements vscode.Disposable {
 			)
 			.map((session) => ({
 				...session,
+				titleIsDefault:
+					typeof session.titleIsDefault === "boolean"
+						? session.titleIsDefault
+						: session.title === "New chat" || session.title === "Новый чат",
 				createdAt: typeof session.createdAt === "number" ? session.createdAt : Date.now(),
 				updatedAt: typeof session.updatedAt === "number" ? session.updatedAt : Date.now(),
 				messages: session.messages
@@ -179,17 +245,43 @@ export class SessionStore implements vscode.Disposable {
 					)
 					.map((message) => ({
 						...message,
+						content: message.content.slice(0, MAX_MESSAGE_CHARS),
 						createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
-					})),
+					}))
+					.slice(-MAX_MESSAGES_PER_SESSION),
 			}));
+
+		const uniqueSessions = new Map<string, ChatSession>();
+		for (const session of sessions) {
+			if (!uniqueSessions.has(session.id)) {
+				uniqueSessions.set(session.id, session);
+			}
+		}
+		const sortedSessions = [...uniqueSessions.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+		const trimmedSessions = sortedSessions.slice(0, MAX_SESSIONS);
 
 		const activeSessionId =
 			typeof candidate.activeSessionId === "string" &&
-			sessions.some((session) => session.id === candidate.activeSessionId)
+			trimmedSessions.some((session) => session.id === candidate.activeSessionId)
 				? candidate.activeSessionId
-				: (sessions[0]?.id ?? null);
+				: (trimmedSessions[0]?.id ?? null);
 
-		return { version: 1, activeSessionId, sessions };
+		return { version: 1, activeSessionId, sessions: trimmedSessions };
+	}
+
+	private getMostRecentSession(): ChatSession | undefined {
+		return [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+	}
+
+	private createTitle(content: string): string {
+		const normalized = content.replace(/\s+/g, " ").trim();
+		if (normalized.length <= 60) {
+			return normalized || vscode.l10n.t("New chat");
+		}
+		const truncated = normalized.slice(0, 60);
+		const lastSpace = truncated.lastIndexOf(" ");
+		const title = (lastSpace >= 30 ? truncated.slice(0, lastSpace) : truncated).trim();
+		return `${title}…`;
 	}
 
 	private trim(): void {
@@ -199,7 +291,7 @@ export class SessionStore implements vscode.Disposable {
 		const sorted = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
 		this.state.sessions = sorted.slice(0, MAX_SESSIONS);
 		if (!this.state.sessions.some((session) => session.id === this.state.activeSessionId)) {
-			this.state.activeSessionId = this.state.sessions[0]?.id ?? null;
+			this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
 		}
 	}
 

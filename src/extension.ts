@@ -5,6 +5,8 @@ import { registerCommands } from "./commands";
 import { DiffPreviewProvider } from "./ui/diffPreview";
 import { SessionStore } from "./chat/sessionStore";
 
+let activeSessionStore: SessionStore | undefined;
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const output = new OutputChannel();
 	const diffPreview = new DiffPreviewProvider();
@@ -14,6 +16,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			vscode.workspace.registerTextDocumentContentProvider(DiffPreviewProvider.scheme, diffPreview),
 		);
 		const sessionStore = new SessionStore(context.workspaceState);
+		activeSessionStore = sessionStore;
 		context.subscriptions.push(sessionStore);
 		output.start(`[${new Date().toISOString()}] Beget AI extension activated`);
 		const chatProvider = new BegetChatViewProvider(context, diffPreview, output, sessionStore);
@@ -28,4 +31,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	}
 }
 
-export function deactivate(): void {}
+export async function deactivate(): Promise<void> {
+	await activeSessionStore?.flush();
+	activeSessionStore = undefined;
+}
