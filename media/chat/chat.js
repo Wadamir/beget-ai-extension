@@ -5,6 +5,10 @@
 
 	const vscode = acquireVsCodeApi();
 	const body = document.body;
+	if (!body) {
+		console.error("Beget AI chat: document.body is not available.");
+		return;
+	}
 	const SCROLL_NEAR_BOTTOM_PX = 32;
 	const SEARCH_DEBOUNCE_MS = 150;
 	const COPY_FEEDBACK_MS = 1500;
@@ -128,6 +132,10 @@
 
 	/** @param {ChatWebviewMessage} message */
 	function postMessage(message) {
+		if (!Object.values(MESSAGE_TYPES).includes(message.type)) {
+			console.error("Beget AI chat: unsupported message type", message.type);
+			return;
+		}
 		try {
 			vscode.postMessage(message);
 		} catch (error) {
@@ -146,7 +154,7 @@
 			{ cmd: "/clear", desc: t("clearDesc", "/clear"), instant: false },
 		];
 	}
-	const SLASH_COMMANDS = buildSlashCommands();
+	let SLASH_COMMANDS = buildSlashCommands();
 
 	let resizeQuestionFrame = null;
 	let textareaMetrics = null;
@@ -178,6 +186,19 @@
 			questionEl.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
 		});
 	};
+	let textareaObservedWidth = 0;
+	let textareaResizeObserver = null;
+	if ("ResizeObserver" in window) {
+		textareaResizeObserver = new ResizeObserver((entries) => {
+			const width = entries[0]?.contentRect.width || 0;
+			if (width && width !== textareaObservedWidth) {
+				textareaObservedWidth = width;
+				textareaMetrics = null;
+				resizeQuestion();
+			}
+		});
+		textareaResizeObserver.observe(questionEl);
+	}
 	function applyTranslations() {
 		const messageLabel = t("message", "Message");
 		questionEl.placeholder = t("messagePlaceholder", "Ask me anything");
@@ -188,7 +209,7 @@
 		setAriaLabel(reasoningEffortSelect, "reasoningEffort", "Reasoning effort");
 		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
 			const key = option.dataset.i18nKey;
-			if (!option.dataset.fallbackText) {
+			if (option.dataset.fallbackText === undefined) {
 				option.dataset.fallbackText = option.textContent;
 			}
 			option.textContent = t(key, option.dataset.fallbackText);
@@ -203,7 +224,7 @@
 		setAriaLabel(renameSessionBtn, "renameChat", "Rename chat");
 		setAriaLabel(addContextBtn, "addContext", "Add context");
 		const updatedSlashCommands = buildSlashCommands();
-		SLASH_COMMANDS.splice(0, SLASH_COMMANDS.length, ...updatedSlashCommands);
+		SLASH_COMMANDS = updatedSlashCommands;
 		if (!slashMenu.hidden) {
 			renderSlashMenu();
 		}
@@ -216,7 +237,13 @@
 	let pendingModelTimer = null;
 	let pendingReasoningTimer = null;
 	function resolveLocale() {
-		return locale === "ru" ? "ru-RU" : locale || "en-US";
+		const candidate = locale === "ru" ? "ru-RU" : locale || "en-US";
+		try {
+			const supported = Intl.NumberFormat.supportedLocalesOf([candidate], { localeMatcher: "best fit" });
+			return supported[0] || "en-US";
+		} catch {
+			return "en-US";
+		}
 	}
 	function formatRoubles(value) {
 		const numericValue = Number(value);
@@ -224,11 +251,20 @@
 		const numberLocale = resolveLocale();
 		if (!roublesFormatter || roublesFormatterLocale !== numberLocale) {
 			roublesFormatterLocale = numberLocale;
-			roublesFormatter = new Intl.NumberFormat(numberLocale, {
-				useGrouping: true,
-				minimumFractionDigits: 0,
-				maximumFractionDigits: 4,
-			});
+			try {
+				roublesFormatter = new Intl.NumberFormat(numberLocale, {
+					useGrouping: true,
+					minimumFractionDigits: 0,
+					maximumFractionDigits: 4,
+				});
+			} catch {
+				roublesFormatterLocale = "en-US";
+				roublesFormatter = new Intl.NumberFormat("en-US", {
+					useGrouping: true,
+					minimumFractionDigits: 0,
+					maximumFractionDigits: 4,
+				});
+			}
 		}
 		return roublesFormatter.format(safeValue);
 	}
@@ -259,10 +295,12 @@
 			fragment.appendChild(option);
 		}
 		modelSelect.appendChild(fragment);
-		const targetCode = validModels.some((model) => model.code === currentCode)
-			? currentCode
+		const preferredCode = pendingModelCode?.code || currentCode;
+		const targetCode = validModels.some((model) => model.code === preferredCode)
+			? preferredCode
 			: validModels[0]?.code || "";
 		modelSelect.value = targetCode;
+		activeModel = targetCode;
 	}
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
@@ -272,7 +310,11 @@
 			pendingModelCode = { code: activeModel, previousCode: previousModel };
 			if (pendingModelTimer) clearTimeout(pendingModelTimer);
 			pendingModelTimer = setTimeout(() => {
-				pendingModelCode = null;
+				if (pendingModelCode) {
+					activeModel = pendingModelCode.previousCode;
+					pendingModelCode = null;
+					renderModels(models, activeModel);
+				}
 				pendingModelTimer = null;
 			}, 3000);
 			postMessage({ type: MESSAGE_TYPES.switchModel, code: activeModel });
@@ -289,6 +331,10 @@
 		pendingReasoningEffort = { effort: activeReasoningEffort, previousEffort };
 		if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
 		pendingReasoningTimer = setTimeout(() => {
+			if (pendingReasoningEffort) {
+				activeReasoningEffort = pendingReasoningEffort.previousEffort;
+				reasoningEffortSelect.value = activeReasoningEffort;
+			}
 			pendingReasoningEffort = null;
 			pendingReasoningTimer = null;
 		}, 3000);
@@ -382,6 +428,14 @@
 	}, { signal: lifecycleController.signal });
 	window.addEventListener("pagehide", () => {
 		clearSessionSearchTimer();
+		if (pendingModelTimer) clearTimeout(pendingModelTimer);
+		if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+		pendingModelTimer = null;
+		pendingReasoningTimer = null;
+		if (textareaResizeObserver) {
+			textareaResizeObserver.disconnect();
+			textareaResizeObserver = null;
+		}
 		if (resizeQuestionFrame !== null) {
 			cancelAnimationFrame(resizeQuestionFrame);
 			resizeQuestionFrame = null;
@@ -426,10 +480,18 @@
 		const numberLocale = resolveLocale();
 		if (!timeFormatter || timeFormatterLocale !== numberLocale) {
 			timeFormatterLocale = numberLocale;
-			timeFormatter = new Intl.DateTimeFormat(numberLocale, {
-				hour: "2-digit",
-				minute: "2-digit",
-			});
+			try {
+				timeFormatter = new Intl.DateTimeFormat(numberLocale, {
+					hour: "2-digit",
+					minute: "2-digit",
+				});
+			} catch {
+				timeFormatterLocale = "en-US";
+				timeFormatter = new Intl.DateTimeFormat("en-US", {
+					hour: "2-digit",
+					minute: "2-digit",
+				});
+			}
 		}
 		return timeFormatter.format(date);
 	}
