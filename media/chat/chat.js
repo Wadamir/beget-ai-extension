@@ -182,11 +182,17 @@
 			fragment.appendChild(option);
 		}
 		sessionSelect.appendChild(fragment);
+		deleteSessionBtn.disabled = !activeSessionId;
+		renameSessionBtn.disabled = !activeSessionId;
 	}
 	sessionSelect.addEventListener("change", () => {
 		activeSessionId = sessionSelect.value;
 		clearSessionSearchTimer();
+		sessionSearch.value = "";
+		deleteSessionBtn.disabled = !activeSessionId;
+		renameSessionBtn.disabled = !activeSessionId;
 		vscode.postMessage({ type: "switchSession", id: sessionSelect.value });
+		vscode.postMessage({ type: "searchSessions", query: "" });
 	});
 	newSessionBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "newSession" });
@@ -222,6 +228,16 @@
 		vscode.postMessage({ type: "manageModels" });
 	});
 	window.addEventListener("blur", clearSessionSearchTimer);
+	window.addEventListener("pagehide", () => {
+		clearSessionSearchTimer();
+		stopLoadingIndicator();
+	});
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) {
+			clearSessionSearchTimer();
+			stopLoadingIndicator();
+		}
+	});
 
 	function isNearBottom() {
 		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < SCROLL_NEAR_BOTTOM_PX;
@@ -233,9 +249,9 @@
 	}
 	addContextBtn.title = i18n.addContext || "Add context";
 	addContextBtn.setAttribute("aria-label", i18n.addContext || "Add context");
-	addContextBtn.onclick = () => {
+	addContextBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "openAttachmentMenu" });
-	};
+	});
 	let loadingTimer = null;
 	let loadingStartedAt = 0;
 	let loadingStatusTimer = null;
@@ -246,7 +262,10 @@
 		if (Number.isNaN(date.getTime())) {
 			return "—";
 		}
-		return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		return date.toLocaleTimeString(locale === "ru" ? "ru-RU" : locale || "en-US", {
+			hour: "2-digit",
+			minute: "2-digit",
+		});
 	}
 
 	function formatDuration(milliseconds) {
@@ -310,7 +329,15 @@
 	};
 
 	function getFileMeta(fileName) {
-		const extension = fileName.includes(".") ? fileName.split(".").pop().toLowerCase() : "";
+		if (typeof fileName !== "string" || !fileName.trim()) {
+			return { icon: "FILE", color: "gray" };
+		}
+		const normalizedName = fileName.trim();
+		const dotIndex = normalizedName.lastIndexOf(".");
+		const extension =
+			dotIndex > 0 && dotIndex < normalizedName.length - 1
+				? normalizedName.slice(dotIndex + 1).toLowerCase()
+				: "";
 		return FILE_META[extension] || {
 			icon: extension ? extension.toUpperCase().slice(0, 3) : "FILE",
 			color: "gray",
@@ -380,7 +407,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                 <path fill-rule="evenodd" d="M4 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z"/>
             </svg>`;
-		button.onclick = () => void copyText(button, text);
+		button.addEventListener("click", () => void copyText(button, text));
 		return button;
 	}
 
@@ -426,14 +453,14 @@
 			diffBtn.textContent = i18n.applyDiff || "Apply (Diff)";
 			diffBtn.title = i18n.applyDiff || "Apply (Diff)";
 			diffBtn.setAttribute("aria-label", i18n.applyDiff || "Apply (Diff)");
-			diffBtn.onclick = () => vscode.postMessage({ type: "applyDiff", text: cleanCode });
+			diffBtn.addEventListener("click", () => vscode.postMessage({ type: "applyDiff", text: cleanCode }));
 
 			const insertBtn = document.createElement("button");
 			insertBtn.className = "secondary";
 			insertBtn.textContent = i18n.insert || "Insert";
 			insertBtn.title = i18n.insertTitle || "Insert snippet at the cursor";
 			insertBtn.setAttribute("aria-label", i18n.insertAria || "Insert code snippet");
-			insertBtn.onclick = () => vscode.postMessage({ type: "insert", text: cleanCode });
+			insertBtn.addEventListener("click", () => vscode.postMessage({ type: "insert", text: cleanCode }));
 
 			const pre = document.createElement("pre");
 			pre.textContent = cleanCode;
@@ -585,10 +612,10 @@
 			descSpan.textContent = item.desc;
 
 			row.append(cmdSpan, descSpan);
-			row.onmousedown = (event) => {
+			row.addEventListener("mousedown", (event) => {
 				event.preventDefault();
 				applySlashCommand(item);
-			};
+			});
 			slashMenu.appendChild(row);
 		});
 		slashMenu.hidden = false;
@@ -669,6 +696,7 @@
 		const message = event.data;
 		if (message.type === "hydrate") {
 			clearSessionSearchTimer();
+			sessionSearch.value = "";
 			if (message.activeModel) {
 				renderModels(models, message.activeModel);
 			}
@@ -841,18 +869,19 @@
 				remove.textContent = "×";
 				remove.title = i18n.removeAttachment || "Remove attachment";
 				remove.setAttribute("aria-label", i18n.removeAttachment || "Remove attachment");
-				remove.onclick = () => {
+				remove.addEventListener("click", () => {
 					vscode.postMessage({ type: "removeAttachment", id: item.id });
-				};
+				});
 				pill.appendChild(remove);
 				extraBadges.appendChild(pill);
 			}
 		}
 		if (message.type === "contextUpdate") {
-			const label = (message.label || "").trim();
+			const label = typeof message.label === "string" ? message.label.trim() : "";
 			contextBadgeLabel.textContent = label;
 			activeBadge.hidden = !label;
-			const fileName = (message.fileName || label).trim();
+			const fileName =
+				(typeof message.fileName === "string" ? message.fileName : label).trim();
 			contextBadgeIcon.textContent = getFileIcon(fileName);
 			contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(fileName)}`;
 		}
