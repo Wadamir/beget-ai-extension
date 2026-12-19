@@ -16,9 +16,11 @@ import { DiffPreviewProvider, EditTarget } from "../diffPreview";
 import { OutputChannel } from "../output";
 import { runManageModels } from "../../commands/manageModels";
 import {
+	buildSlashCommandPrompt,
 	formatLocalizedDuration,
 	getWebviewLocale,
 	getWebviewTranslations,
+	SlashPromptCommand,
 } from "../../config/localization";
 import {
 	calculateRequestCostRoubles,
@@ -272,46 +274,23 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async sendMessage(request: ChatRequest): Promise<void> {
-		let question = request.question.trim();
-		if (!question) {
+		const displayQuestion = request.question.trim();
+		if (!displayQuestion) {
 			return;
 		}
 		this.activeModelCode = getModel(this.context);
 		let requestSessionId: string | undefined;
 		let requestController: AbortController | undefined;
-		const slashCommand = parseSlashCommand(question);
-		if (slashCommand && ["explain", "fix", "tests", "review"].includes(slashCommand.command)) {
-			const command = slashCommand.command;
-			const detail = slashCommand.argument;
-			if (command === "explain") {
-				question = detail
-					? vscode.l10n.t(
-							"Explain the selected code or file in detail. Additional question: {0}",
-							detail,
-						)
-					: vscode.l10n.t("Explain the selected code or file in detail.");
-			} else if (command === "fix") {
-				question = detail
-					? vscode.l10n.t(
-							"Find and fix errors in the selected code or file. Additional requirement: {0}",
-							detail,
-						)
-					: vscode.l10n.t("Find and fix errors in the selected code or file.");
-			} else if (command === "tests") {
-				question = detail
-					? vscode.l10n.t(
-							"Write unit tests for the selected code or file. Additional requirement: {0}",
-							detail,
-						)
-					: vscode.l10n.t("Write unit tests for the selected code or file.");
-			} else {
-				const baseReviewPrompt = vscode.l10n.t(
-					"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)",
-				);
-				question = detail
-					? vscode.l10n.t("{0}\n\nAdditional requirement: {1}", baseReviewPrompt, detail)
-					: baseReviewPrompt;
-			}
+		let promptQuestion = displayQuestion;
+		const slashCommand = parseSlashCommand(displayQuestion);
+		if (
+			slashCommand &&
+			["explain", "fix", "tests", "review"].includes(slashCommand.command)
+		) {
+			promptQuestion = buildSlashCommandPrompt(
+				slashCommand.command as SlashPromptCommand,
+				slashCommand.argument,
+			);
 		}
 
 		const requestStartedAt = Date.now();
@@ -369,7 +348,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					: undefined;
 			this.sessions.appendMessage(session.id, {
 				role: "user",
-				content: question,
+				content: displayQuestion,
 				createdAt: requestStartedAt,
 				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
 				context: contextReference,
@@ -378,7 +357,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({
 				type: "message",
 				role: "user",
-				text: question,
+				text: displayQuestion,
 				loading: false,
 				metadata: { timestamp: new Date(requestStartedAt).toISOString() },
 			});
@@ -394,10 +373,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				role: message.role,
 				content: message.content,
 			}));
+			if (messagesForRequest.length) {
+				messagesForRequest[messagesForRequest.length - 1] = {
+					role: "user",
+					content: promptQuestion,
+				};
+			}
 			if (codeContext) {
 				messagesForRequest[messagesForRequest.length - 1] = {
 					role: "user",
-					content: `${question}${codeContext}`,
+					content: `${promptQuestion}${codeContext}`,
 				};
 			}
 			let streamedAnswer = "";

@@ -33,8 +33,6 @@
 	"Find and fix errors in the selected code or file.": "Найди и исправь ошибки в выделенном коде или файле.",
 	"Write unit tests for the selected code or file. Additional requirement: {0}": "Напиши unit-тесты для выделенного кода или файла. Дополнительное условие: {0}",
 	"Write unit tests for the selected code or file.": "Напиши unit-тесты для выделенного кода или файла.",
-	"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)": "Проведи ревью выделенного кода или файла. НЕ пиши и не переписывай весь код целиком; дай аналитическую оценку того, что следует улучшить. Строго форматируй ответ в четыре нумерованных раздела:\n1. Сделано верно (Done well)\n2. Критичные ошибки (Critical bugs)\n3. Желательно исправить (Recommended fixes)\n4. Можно улучшить (Possible improvements)",
-	"{0}\n\nAdditional requirement: {1}": "{0}\n\nДополнительное условие: {1}",
 	"Context closed. Starting a new conversation.": "Контекст закрыт. Начинаем новый диалог.",
 	"New chat": "Новый чат",
 	"Chat history could not be saved. Storage may be full or temporarily unavailable.": "История чата не сохранена. Возможно переполнено или временно недоступно хранилище.",

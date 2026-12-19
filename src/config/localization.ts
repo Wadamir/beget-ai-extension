@@ -1,6 +1,62 @@
 import * as vscode from "vscode";
 
 export type WebviewLocale = "ru" | "en";
+export type SlashPromptCommand = "explain" | "fix" | "tests" | "review";
+
+const SLASH_PROMPTS: Record<
+	WebviewLocale,
+	Record<SlashPromptCommand, { base: string; withDetail: (detail: string) => string }>
+> = {
+	ru: {
+		explain: {
+			base: "Подробно объясни выделенный код или файл на русском языке.",
+			withDetail: (detail) =>
+				`Подробно объясни выделенный код или файл на русском языке. Дополнительный вопрос: ${detail}`,
+		},
+		fix: {
+			base: "Найди и исправь ошибки в выделенном коде или файле. Комментарии и пояснения пиши на русском языке.",
+			withDetail: (detail) =>
+				`Найди и исправь ошибки в выделенном коде или файле. Дополнительное требование: ${detail}`,
+		},
+		tests: {
+			base: "Напиши модульные (unit) тесты для выделенного кода или файла. Пояснения пиши на русском языке.",
+			withDetail: (detail) =>
+				`Напиши модульные (unit) тесты для выделенного кода или файла. Дополнительное требование: ${detail}`,
+		},
+		review: {
+			base: "Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить",
+			withDetail: (detail) =>
+				`Сделай аналитическое ревью выделенного кода или файла строго на русском языке. НЕ пиши и не переписывай код целиком — дай только оценку того, что стоит улучшить. Оформи ответ строго в виде четырёх нумерованных разделов:\n1. Сделано верно\n2. Критичные ошибки\n3. Желательно исправить\n4. Можно улучшить\n\nДополнительное требование: ${detail}`,
+		},
+	},
+	en: {
+		explain: {
+			base: "Explain the selected code or file in detail.",
+			withDetail: (detail) =>
+				`Explain the selected code or file in detail. Additional question: ${detail}`,
+		},
+		fix: {
+			base: "Find and fix errors in the selected code or file.",
+			withDetail: (detail) =>
+				`Find and fix errors in the selected code or file. Additional requirement: ${detail}`,
+		},
+		tests: {
+			base: "Write unit tests for the selected code or file.",
+			withDetail: (detail) =>
+				`Write unit tests for the selected code or file. Additional requirement: ${detail}`,
+		},
+		review: {
+			base: "Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements",
+			withDetail: (detail) =>
+				`Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well\n2. Critical bugs\n3. Recommended fixes\n4. Possible improvements\n\nAdditional requirement: ${detail}`,
+		},
+	},
+};
+
+export function buildSlashCommandPrompt(command: SlashPromptCommand, detail: string): string {
+	const template = SLASH_PROMPTS[getWebviewLocale()][command];
+	return detail ? template.withDetail(detail) : template.base;
+}
 
 const webviewTranslations: Record<WebviewLocale, Record<string, string>> = {
 	ru: {
