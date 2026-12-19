@@ -193,7 +193,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		this.activeModelCode = getModel(this.context);
 		let requestSessionId: string | undefined;
 		let requestController: AbortController | undefined;
-		const slashMatch = /^\/(explain|fix|tests)(?:\s+([\s\S]*))?$/i.exec(question);
+		const slashMatch = /^\/(explain|fix|tests|review)(?:\s+([\s\S]*))?$/i.exec(question);
 		if (slashMatch) {
 			const command = slashMatch[1].toLowerCase();
 			const detail = (slashMatch[2] || "").trim();
@@ -211,13 +211,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 							detail,
 						)
 					: vscode.l10n.t("Find and fix errors in the selected code or file.");
-			} else {
+			} else if (command === "tests") {
 				question = detail
 					? vscode.l10n.t(
 							"Write unit tests for the selected code or file. Additional requirement: {0}",
 							detail,
 						)
 					: vscode.l10n.t("Write unit tests for the selected code or file.");
+			} else {
+				const baseReviewPrompt = vscode.l10n.t(
+					"Review the selected code or file. Do NOT write or rewrite the full code; provide an analytical assessment of what should be improved. Format your response strictly into four numbered sections:\n1. Done well (Сделано верно)\n2. Critical bugs (Критичные ошибки)\n3. Recommended fixes (Желательно исправить)\n4. Possible improvements (Можно улучшить)",
+				);
+				question = detail
+					? `${baseReviewPrompt}\n\nAdditional requirement: ${detail}`
+					: baseReviewPrompt;
 			}
 		}
 

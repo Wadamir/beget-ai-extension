@@ -341,6 +341,7 @@
         { cmd: "/explain", desc: i18n.explainDesc, instant: false },
         { cmd: "/fix", desc: i18n.fixDesc, instant: false },
         { cmd: "/tests", desc: i18n.testsDesc, instant: false },
+        { cmd: "/review", desc: i18n.reviewDesc, instant: false },
         { cmd: "/clear", desc: i18n.clearDesc, instant: false },
     ];
 
