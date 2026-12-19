@@ -23,7 +23,7 @@ export class BegetAiService {
 		return this.ask([{ role: "user", content: "Reply with exactly: OK" }]);
 	}
 
-	async fetchAvailableModels(): Promise<string[]> {
+	async fetchAvailableModels(onLog?: (line: string) => void): Promise<string[]> {
 		const modelsUrl = `${this.config.apiUrl.replace(/\/$/, "")}/models`;
 		const controller = new AbortController();
 		const timeout = setTimeout(
@@ -31,7 +31,13 @@ export class BegetAiService {
 			this.config.timeoutSeconds * 1000,
 		);
 
+		const log = (line: string): void => {
+			console.log(`[Beget AI] ${line}`);
+			onLog?.(line);
+		};
+
 		try {
+			log(`GET ${modelsUrl}`);
 			const response = await fetch(modelsUrl, {
 				method: "GET",
 				headers: {
@@ -41,25 +47,51 @@ export class BegetAiService {
 				signal: controller.signal,
 			});
 
-			const payload = await response.json() as unknown;
+			log(`HTTP ${response.status} ${response.statusText || ""}`.trim());
+			const responseText = await response.text();
+			log(`Response body length: ${responseText.length}`);
+			log(
+				`Response preview: ${responseText.length > 2000
+					? `${responseText.slice(0, 2000)}...`
+					: responseText || "<empty>"}`,
+			);
+
+			let payload: unknown;
+			try {
+				payload = responseText ? JSON.parse(responseText) as unknown : {};
+			} catch {
+				payload = responseText;
+			}
 			if (!response.ok) {
 				const message = this.extractApiError(payload);
+				log(`Model loading failed: ${message}`);
 				throw new Error(message);
 			}
 
 			const data = this.extractModelsPayload(payload);
+			log(`Parsed model entries: ${data.length}`);
 			const ids = data
 				.map((item) => item.id)
 				.filter((id): id is string => typeof id === "string")
 				.filter((id) => id.trim().length > 0)
 				.filter((id) => !id.toLowerCase().includes("embedding"));
 
-			return [...new Set(ids.map((id) => id.trim()))].sort((a, b) =>
+			const uniqueIds = [...new Set(ids.map((id) => id.trim()))].sort((a, b) =>
 				a.localeCompare(b),
 			);
+			log(`Available chat models: ${uniqueIds.length}`);
+			for (const id of uniqueIds) {
+				log(`Model: ${id}`);
+			}
+			return uniqueIds;
 		} catch (error) {
 			if (error instanceof Error && error.name === "AbortError") {
-				throw new Error("Beget AI model loading timed out.");
+				const message = "Beget AI model loading timed out.";
+				log(message);
+				throw new Error(message);
+			}
+			if (error instanceof Error) {
+				log(`Model loading error: ${error.name}: ${error.message}`);
 			}
 			throw error;
 		} finally {
@@ -167,10 +199,21 @@ export class BegetAiService {
 		if (
 			typeof payload === "object" &&
 			payload !== null &&
-			"data" in payload &&
-			Array.isArray(payload.data)
+			(
+				("data" in payload && Array.isArray(payload.data)) ||
+				("models" in payload && Array.isArray(payload.models)) ||
+				("items" in payload && Array.isArray(payload.items))
+			)
 		) {
-			return payload.data.filter(
+			const items =
+				"data" in payload && Array.isArray(payload.data)
+					? payload.data
+					: "models" in payload && Array.isArray(payload.models)
+						? payload.models
+						: "items" in payload && Array.isArray(payload.items)
+							? payload.items
+							: [];
+			return items.filter(
 				(item): item is { id?: unknown } =>
 					typeof item === "object" && item !== null,
 			);

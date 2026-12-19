@@ -9,9 +9,11 @@ import {
 	setApiKey,
 } from "../config/settings";
 import { BegetAiService } from "../services/begetAi";
+import { OutputChannel } from "../ui/output";
 
 export async function runManageModels(
 	context: vscode.ExtensionContext,
+	output: OutputChannel,
 	onUpdated: (models: ModelDefinition[], activeModel: string) => void,
 ): Promise<void> {
 	const action = await vscode.window.showQuickPick(
@@ -42,8 +44,10 @@ export async function runManageModels(
 	const currentModels = getModels();
 
 	if (action.id === "sync") {
+		output.start(`[${new Date().toISOString()}] Loading Beget AI models...`);
 		let config = await loadEnvironment(context);
 		if (!config) {
+			output.appendLine(`[${new Date().toISOString()}] API key is not configured.`);
 			const choice = await vscode.window.showWarningMessage(
 				vscode.l10n.t("Set a Beget AI API key first."),
 				vscode.l10n.t("Set API key"),
@@ -65,16 +69,20 @@ export async function runManageModels(
 					location: vscode.ProgressLocation.Notification,
 					title: vscode.l10n.t("Loading models from Beget AI..."),
 				},
-				() => service.fetchAvailableModels(),
+				() => service.fetchAvailableModels((line) =>
+					output.appendLine(`[${new Date().toISOString()}] ${line}`),
+				),
 			);
 		} catch (error) {
 			const message =
 				error instanceof Error ? error.message : vscode.l10n.t("Failed to load models.");
+			output.appendLine(`[${new Date().toISOString()}] Model loading failed: ${message}`);
 			void vscode.window.showErrorMessage(`Beget AI: ${message}`);
 			return;
 		}
 
 		if (!remoteIds.length) {
+			output.appendLine(`[${new Date().toISOString()}] Beget AI returned no usable chat models.`);
 			void vscode.window.showWarningMessage(vscode.l10n.t("Beget AI returned no available models."));
 			return;
 		}

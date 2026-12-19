@@ -131,7 +131,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			await setActiveModel(message.code);
 			this.post({ type: "modelSelected", code: message.code });
 		} else if (message.type === "manageModels") {
-			await runManageModels(this.context, (models, activeModel) => {
+			await runManageModels(this.context, this.output, (models, activeModel) => {
 				this.post({ type: "modelsUpdated", models, activeModel });
 			});
 		}
