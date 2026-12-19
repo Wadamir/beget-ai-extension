@@ -23,6 +23,19 @@ export class BegetAiService {
 		return this.ask([{ role: "user", content: "Reply with exactly: OK" }]);
 	}
 
+	async fetchAvailableModels(): Promise<string[]> {
+		const response = await this.client.models.list();
+		const ids: string[] = [];
+
+		for await (const item of response) {
+			if (!item.id.toLowerCase().includes("embedding")) {
+				ids.push(item.id);
+			}
+		}
+
+		return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+	}
+
 	async ask(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
 		console.log("[Beget AI] Preparing chat completion request");
 		console.log(`[Beget AI] Endpoint: ${this.config.apiUrl.replace(/\/$/, "")}`);

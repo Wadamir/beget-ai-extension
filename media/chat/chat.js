@@ -8,17 +8,43 @@
 
     const models = JSON.parse(document.body.dataset.models || "[]");
     const activeModel = document.body.dataset.activeModel || "";
+    const i18n = JSON.parse(document.body.dataset.i18n || "{}");
     const modelSelect = document.getElementById("modelSelect");
-    for (const model of models) {
-        const option = document.createElement("option");
-        option.value = model.code;
-        option.textContent = model.name;
-        option.selected = model.code === activeModel;
-        modelSelect.appendChild(option);
+    const questionEl = document.getElementById("question");
+    const slashMenu = document.getElementById("slashMenu");
+    const manageModelsBtn = document.getElementById("manageModels");
+    const sendBtn = document.getElementById("send");
+    questionEl.placeholder = i18n.messagePlaceholder || "";
+    questionEl.title = i18n.message || "";
+    questionEl.setAttribute("aria-label", i18n.message || "");
+    slashMenu.setAttribute("aria-label", i18n.slashCommands || "");
+    manageModelsBtn.title = i18n.manageModels || "";
+    manageModelsBtn.setAttribute("aria-label", i18n.manageModels || "");
+    modelSelect.title = i18n.model || "";
+    sendBtn.title = i18n.send || "";
+    sendBtn.setAttribute("aria-label", i18n.send || "");
+    loading.textContent = i18n.loading || "";
+    function renderModels(list, currentCode) {
+        modelSelect.replaceChildren();
+        for (const model of list) {
+            const option = document.createElement("option");
+            option.value = model.code;
+            const priceHint =
+                model.inputPrice || model.outputPrice
+                    ? ` · ${model.inputPrice ?? 0}/${model.outputPrice ?? 0} ₽`
+                    : "";
+            option.textContent = `${model.name}${priceHint}`;
+            option.selected = model.code === currentCode;
+            modelSelect.appendChild(option);
+        }
     }
+    renderModels(models, activeModel);
     modelSelect.addEventListener("change", () => {
         vscode.postMessage({ type: "switchModel", code: modelSelect.value });
     });
+    document.getElementById("manageModels").onclick = () => {
+        vscode.postMessage({ type: "manageModels" });
+    };
 
     const messages = document.getElementById("messages");
     const loading = document.getElementById("loading");
@@ -37,11 +63,13 @@
     function formatDuration(milliseconds) {
         const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
         if (totalSeconds < 60) {
-            return `${totalSeconds} с`;
+            return `${totalSeconds} ${i18n.seconds || "s"}`;
         }
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = totalSeconds % 60;
-        return seconds ? `${minutes} мин ${seconds} с` : `${minutes} мин`;
+        return seconds
+            ? `${minutes} ${i18n.minutes || "min"} ${seconds} ${i18n.seconds || "s"}`
+            : `${minutes} ${i18n.minutes || "min"}`;
     }
 
     function createMeta(value) {
@@ -90,16 +118,16 @@
             toolbar.className = "code-actions";
 
             const diffBtn = document.createElement("button");
-            diffBtn.textContent = "Apply (Diff)";
-            diffBtn.title = "Preview and apply changes to the saved editor selection";
-            diffBtn.setAttribute("aria-label", "Preview and apply changes");
+            diffBtn.textContent = i18n.applyDiff || "Apply (Diff)";
+            diffBtn.title = i18n.applyDiff || "Apply (Diff)";
+            diffBtn.setAttribute("aria-label", i18n.applyDiff || "Apply (Diff)");
             diffBtn.onclick = () => vscode.postMessage({ type: "applyDiff", text: cleanCode });
 
             const insertBtn = document.createElement("button");
             insertBtn.className = "secondary";
-            insertBtn.textContent = "Insert";
-            insertBtn.title = "Insert snippet at the cursor";
-            insertBtn.setAttribute("aria-label", "Insert code snippet");
+            insertBtn.textContent = i18n.insert || "Insert";
+            insertBtn.title = i18n.insertTitle || "Insert snippet at the cursor";
+            insertBtn.setAttribute("aria-label", i18n.insertAria || "Insert code snippet");
             insertBtn.onclick = () => vscode.postMessage({ type: "insert", text: cleanCode });
 
             const pre = document.createElement("pre");
@@ -118,11 +146,12 @@
             bubble.appendChild(p);
         }
 
-        if (metadata?.model || metadata?.tokens !== undefined || metadata?.duration) {
+        if (metadata?.model || metadata?.tokens !== undefined || metadata?.cost || metadata?.duration) {
             const details = [];
             if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
             if (metadata.model) details.push(metadata.model);
-            if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ток.`);
+            if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${i18n.tokens || "tokens"}`);
+            if (metadata.cost) details.push(metadata.cost);
             if (metadata.duration) details.push(metadata.duration);
             bubble.appendChild(createMeta(details.join(" · ")));
         }
@@ -146,7 +175,7 @@
         stopLoadingIndicator();
         loadingStartedAt = Date.now();
         loading.className = "loading";
-        loading.innerHTML = '<span class="loading-dot"></span><span id="loadingStatus">Думаю</span><span id="loadingElapsed"></span>';
+        loading.innerHTML = `<span class="loading-dot"></span><span id="loadingStatus">${i18n.loadingAnswer || "Thinking"}</span><span id="loadingElapsed"></span>`;
 
         const elapsedEl = document.getElementById("loadingElapsed");
         const statusEl = document.getElementById("loadingStatus");
@@ -154,16 +183,13 @@
             elapsedEl.textContent = ` · ${formatDuration(Date.now() - loadingStartedAt)}`;
         }, 1000);
         loadingStatusTimer = setTimeout(() => {
-            statusEl.textContent = "Думаю над ответом";
+            statusEl.textContent = i18n.loadingAnswer || "Thinking";
             loadingStatusTimer = setTimeout(() => {
-                statusEl.textContent = "Отвечаю";
+                statusEl.textContent = i18n.answering || "Responding";
             }, 2600);
         }, 1200);
     }
 
-    const questionEl = document.getElementById('question');
-    const sendBtn = document.getElementById('send');
-    const slashMenu = document.getElementById("slashMenu");
     const sendIcon = sendBtn.innerHTML;
     const stopIcon = `
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
@@ -200,23 +226,23 @@
         if (isLoading) {
             sendBtn.disabled = false;
             sendBtn.innerHTML = stopIcon;
-            sendBtn.title = "Stop response";
-            sendBtn.setAttribute("aria-label", "Stop response");
+            sendBtn.title = i18n.stop || "Stop response";
+            sendBtn.setAttribute("aria-label", i18n.stop || "Stop response");
             return;
         }
         sendBtn.innerHTML = sendIcon;
-        sendBtn.title = "Send";
-        sendBtn.setAttribute("aria-label", "Send");
+        sendBtn.title = i18n.send || "Send";
+        sendBtn.setAttribute("aria-label", i18n.send || "Send");
         sendBtn.disabled = isBlank() || isLoading || isComposing;
     }
 
     const SLASH_COMMANDS = [
-        { cmd: "/remember", desc: "Запомнить постоянное правило", instant: false },
-        { cmd: "/rules", desc: "Показать сохраненные правила", instant: false },
-        { cmd: "/explain", desc: "Подробно объяснить выделенный код или файл", instant: false },
-        { cmd: "/fix", desc: "Найти и исправить ошибки в коде", instant: false },
-        { cmd: "/tests", desc: "Написать unit-тесты для текущего кода", instant: false },
-        { cmd: "/clear", desc: "Закрыть контекст и начать диалог заново", instant: false },
+        { cmd: "/remember", desc: i18n.rememberDesc, instant: false },
+        { cmd: "/rules", desc: i18n.rulesDesc, instant: false },
+        { cmd: "/explain", desc: i18n.explainDesc, instant: false },
+        { cmd: "/fix", desc: i18n.fixDesc, instant: false },
+        { cmd: "/tests", desc: i18n.testsDesc, instant: false },
+        { cmd: "/clear", desc: i18n.clearDesc, instant: false },
     ];
 
     let filteredCommands = [];
@@ -340,6 +366,9 @@
         }
         if (message.type === "message") {
             addMessage(message.role, message.text, false, message.metadata);
+        }
+        if (message.type === "modelsUpdated") {
+            renderModels(message.models || [], message.activeModel || "");
         }
         if (message.type === "error") {
             addMessage("assistant", message.text, true);

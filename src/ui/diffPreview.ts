@@ -39,16 +39,16 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 		);
 
 		const choice = await vscode.window.showInformationMessage(
-			"Apply the proposed Beget AI changes?",
-			"Apply",
-			"Cancel",
+			vscode.l10n.t("Apply the proposed Beget AI changes?"),
+			vscode.l10n.t("Apply"),
+			vscode.l10n.t("Cancel"),
 		);
 
 		// Close the preview tab and release its temporary content.
 		await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 		this.contents.delete(previewUri.toString());
 
-		if (choice === "Apply") {
+		if (choice === vscode.l10n.t("Apply")) {
 			const edit = new vscode.WorkspaceEdit();
 			const fullRange = new vscode.Range(
 				document.positionAt(0),

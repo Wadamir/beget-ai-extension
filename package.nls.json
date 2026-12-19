@@ -1,0 +1,8 @@
+{
+	"begetAi.extension.askCode": "Ask Beget AI",
+	"begetAi.extension.fixCode": "Fix with Beget",
+	"begetAi.extension.testConnection": "Beget AI: Test Connection",
+	"begetAi.extension.setApiKey": "Beget AI: Set API Key",
+	"begetAi.extension.openChat": "Beget AI: Open Chat",
+	"begetAi.extension.selectModel": "Beget AI: Select Model"
+}

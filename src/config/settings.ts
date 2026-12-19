@@ -3,6 +3,8 @@ import * as vscode from "vscode";
 export interface ModelDefinition {
 	name: string;
 	code: string;
+	inputPrice?: number;
+	outputPrice?: number;
 }
 
 export const API_KEY_SECRET = "begetAi.apiKey";
@@ -46,13 +48,19 @@ export function getModels(): ModelDefinition[] {
 		]);
 }
 
+export async function saveModels(models: ModelDefinition[]): Promise<void> {
+	await vscode.workspace
+		.getConfiguration("begetAi")
+		.update("models", models, vscode.ConfigurationTarget.Global);
+}
+
 export async function getApiKey(context: vscode.ExtensionContext): Promise<string | undefined> {
 	return (await context.secrets.get(API_KEY_SECRET))?.trim();
 }
 
 export async function setApiKey(context: vscode.ExtensionContext): Promise<boolean> {
 	const apiKey = await vscode.window.showInputBox({
-		prompt: "Enter your Beget AI API key",
+		prompt: vscode.l10n.t("Enter your Beget AI API key"),
 		password: true,
 		ignoreFocusOut: true,
 	});
@@ -61,11 +69,11 @@ export async function setApiKey(context: vscode.ExtensionContext): Promise<boole
 	}
 	const trimmed = apiKey.trim();
 	if (!trimmed) {
-		void vscode.window.showWarningMessage("API key cannot be empty.");
+		void vscode.window.showWarningMessage(vscode.l10n.t("API key cannot be empty."));
 		return false;
 	}
 	await context.secrets.store(API_KEY_SECRET, trimmed);
-	void vscode.window.showInformationMessage("Beget AI API key saved securely.");
+	void vscode.window.showInformationMessage(vscode.l10n.t("Beget AI API key saved securely."));
 	return true;
 }
 

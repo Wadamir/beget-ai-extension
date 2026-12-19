@@ -2,8 +2,8 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.1.14",
-	"publisher": "wadamir",
+	"version": "0.2.1",
+	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
 	"repository": {
@@ -78,6 +78,16 @@
 							},
 							"code": {
 								"type": "string"
+							},
+							"inputPrice": {
+								"type": "number",
+								"minimum": 0,
+								"description": "Price per 1M input tokens (RUB)"
+							},
+							"outputPrice": {
+								"type": "number",
+								"minimum": 0,
+								"description": "Price per 1M output tokens (RUB)"
 							}
 						},
 						"additionalProperties": false
@@ -120,27 +130,27 @@
 		"commands": [
 			{
 				"command": "beget-ai.askCode",
-				"title": "Объяснить с Beget AI"
+				"title": "%begetAi.extension.askCode%"
 			},
 			{
 				"command": "beget-ai.fixCode",
-				"title": "Fix with Beget"
+				"title": "%begetAi.extension.fixCode%"
 			},
 			{
 				"command": "beget-ai.testConnection",
-				"title": "Beget AI: Test Connection"
+				"title": "%begetAi.extension.testConnection%"
 			},
 			{
 				"command": "beget-ai.setApiKey",
-				"title": "Beget AI: Set API Key"
+				"title": "%begetAi.extension.setApiKey%"
 			},
 			{
 				"command": "beget-ai.openChat",
-				"title": "Beget AI: Open Chat"
+				"title": "%begetAi.extension.openChat%"
 			},
 			{
 				"command": "beget-ai.selectModel",
-				"title": "Beget AI: Select Model"
+				"title": "%begetAi.extension.selectModel%"
 			}
 		],
 		"menus": {

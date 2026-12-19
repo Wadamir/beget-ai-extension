@@ -9,7 +9,7 @@ export function registerFixCode(
 	return vscode.commands.registerCommand("beget-ai.fixCode", async () => {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor || editor.selection.isEmpty) {
-			void vscode.window.showWarningMessage("Select code to fix first.");
+			void vscode.window.showWarningMessage(vscode.l10n.t("Select code to fix first."));
 			return;
 		}
 
@@ -52,10 +52,13 @@ export function registerFixCode(
 					);
 					output.show(codeToInsert);
 
-					const choice = await vscode.window.showQuickPick(["Replace selection", "Cancel"], {
-						title: "Apply Beget AI fix?",
-					});
-					if (choice === "Replace selection") {
+					const choice = await vscode.window.showQuickPick(
+						[vscode.l10n.t("Replace selection"), vscode.l10n.t("Cancel")],
+						{
+							title: vscode.l10n.t("Apply Beget AI fix?"),
+						},
+					);
+					if (choice === vscode.l10n.t("Replace selection")) {
 						await editor.edit((editBuilder) => {
 							editBuilder.replace(editor.selection, codeToInsert);
 						});

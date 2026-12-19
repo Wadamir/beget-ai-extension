@@ -5,6 +5,12 @@ import { BegetAiService, ChatMessage } from "../../services/begetAi";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
 import { OutputChannel } from "../output";
+import { runManageModels } from "../../commands/manageModels";
+import {
+	formatLocalizedDuration,
+	getWebviewLocale,
+	getWebviewTranslations,
+} from "../../config/localization";
 
 export interface ChatRequest {
 	question: string;
@@ -14,8 +20,10 @@ export function getChatConfiguration(): {
 	fontSize: number;
 	fontFamily: string;
 	width: number;
-	models: Array<{ name: string; code: string }>;
+	models: Array<{ name: string; code: string; inputPrice?: number; outputPrice?: number }>;
 	activeModel: string;
+	locale: "ru" | "en";
+	i18n: Record<string, string>;
 } {
 	const settings = vscode.workspace.getConfiguration("begetAi");
 	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
@@ -27,6 +35,8 @@ export function getChatConfiguration(): {
 		width: settings.get<number>("chatWidth", 420),
 		models: getModels(),
 		activeModel: getModel(),
+		locale: getWebviewLocale(),
+		i18n: getWebviewTranslations(),
 	};
 }
 
@@ -113,6 +123,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		} else if (message.type === "switchModel" && message.code) {
 			await setActiveModel(message.code);
 			this.post({ type: "modelSelected", code: message.code });
+		} else if (message.type === "manageModels") {
+			await runManageModels(this.context, (models, activeModel) => {
+				this.post({ type: "modelsUpdated", models, activeModel });
+			});
 		}
 	}
 
@@ -127,16 +141,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			const detail = (slashMatch[2] || "").trim();
 			if (command === "explain") {
 				question = detail
-					? `Подробно объясни выделенный код или файл. Дополнительный вопрос: ${detail}`
-					: "Подробно объясни выделенный код или файл.";
+					? vscode.l10n.t("Explain the selected code or file in detail. Additional question: {0}", detail)
+					: vscode.l10n.t("Explain the selected code or file in detail.");
 			} else if (command === "fix") {
 				question = detail
-					? `Найди и исправь ошибки в выделенном коде или файле. Дополнительное условие: ${detail}`
-					: "Найди и исправь ошибки в выделенном коде или файле.";
+					? vscode.l10n.t("Find and fix errors in the selected code or file. Additional requirement: {0}", detail)
+					: vscode.l10n.t("Find and fix errors in the selected code or file.");
 			} else {
 				question = detail
-					? `Напиши unit-тесты для выделенного кода или файла. Дополнительное условие: ${detail}`
-					: "Напиши unit-тесты для выделенного кода или файла.";
+					? vscode.l10n.t("Write unit tests for the selected code or file. Additional requirement: {0}", detail)
+					: vscode.l10n.t("Write unit tests for the selected code or file.");
 			}
 		}
 
@@ -217,6 +231,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({ type: "loading", loading: false });
 			const usage = service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
+			const modelMeta = getModels().find((model) => model.code === config.model);
+			let costLabel = "";
+			if (usage && modelMeta && (modelMeta.inputPrice || modelMeta.outputPrice)) {
+				const cost =
+					(usage.promptTokens / 1_000_000) * (modelMeta.inputPrice ?? 0) +
+					(usage.completionTokens / 1_000_000) * (modelMeta.outputPrice ?? 0);
+				costLabel = `${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)} ₽`;
+			}
 			this.post({
 				type: "message",
 				role: "assistant",
@@ -224,8 +246,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				loading: false,
 				metadata: {
 					timestamp: new Date().toISOString(),
-					model: config.model,
+					model: modelMeta?.name || config.model,
 					tokens: usage?.totalTokens ?? 0,
+					cost: costLabel,
 					duration: this.formatDuration(durationMilliseconds),
 				},
 			});
@@ -274,13 +297,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({
 				type: "message",
 				role: "assistant",
-				text: "Контекст закрыт. Начинаем новый диалог.",
+				text: vscode.l10n.t("Context closed. Starting a new conversation."),
 			});
 			return true;
 		}
 		if (command === "remember") {
 			if (!argument) {
-				this.post({ type: "error", text: "Укажите правило после команды /remember." });
+				this.post({ type: "error", text: vscode.l10n.t("Specify a rule after the /remember command.") });
 				return true;
 			}
 			const rules = this.getChatRules();
@@ -289,21 +312,21 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				await this.context.workspaceState.update(this.chatRulesKey, rules);
 			}
 			this.history.push({ role: "user", content: `/remember ${argument}` });
-			this.history.push({ role: "assistant", content: "Правило сохранено." });
+			this.history.push({ role: "assistant", content: vscode.l10n.t("Rule saved.") });
 			this.post({
 				type: "message",
 				role: "user",
 				text: `/remember ${argument}`,
 				metadata: { timestamp: new Date().toISOString() },
 			});
-			this.post({ type: "message", role: "assistant", text: "Правило сохранено." });
+			this.post({ type: "message", role: "assistant", text: vscode.l10n.t("Rule saved.") });
 			return true;
 		}
 		if (command === "rules") {
 			const rules = this.getChatRules();
 			const text = rules.length
-				? `Сохраненные правила:\n${rules.map((rule) => `• ${rule}`).join("\n")}`
-				: "Сохраненных правил пока нет.";
+				? vscode.l10n.t("Saved rules:\n{0}", rules.map((rule) => `• ${rule}`).join("\n"))
+				: vscode.l10n.t("No saved rules yet.");
 			this.post({ type: "message", role: "assistant", text });
 			return true;
 		}
@@ -330,7 +353,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	private async insertText(text: string): Promise<void> {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor) {
-			void vscode.window.showWarningMessage("Open a text editor to insert the answer.");
+			void vscode.window.showWarningMessage(vscode.l10n.t("Open a text editor to insert the answer."));
 			return;
 		}
 		await editor.edit((builder) => {
@@ -346,7 +369,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 		const editor = vscode.window.activeTextEditor;
 		if (!editor || editor.document.uri.scheme !== "file") {
-			void vscode.window.showWarningMessage("Open a file in the editor to apply changes.");
+			void vscode.window.showWarningMessage(vscode.l10n.t("Open a file in the editor to apply changes."));
 			return;
 		}
 		await this.diffPreview.openDiff({ document: editor.document, selection: editor.selection }, code);
@@ -357,13 +380,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private formatDuration(milliseconds: number): string {
-		const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
-		if (totalSeconds < 60) {
-			return `${totalSeconds} с`;
-		}
-		const minutes = Math.floor(totalSeconds / 60);
-		const seconds = totalSeconds % 60;
-		return seconds ? `${minutes} мин ${seconds} с` : `${minutes} мин`;
+		return formatLocalizedDuration(milliseconds);
 	}
 
 	private pushEditorContext(): void {

@@ -33,6 +33,8 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{NONCE}}", nonce)
 		.replaceAll("{{FONT_SIZE}}", String(chat.fontSize))
 		.replaceAll("{{FONT_FAMILY}}", escapeAttribute(chat.fontFamily))
+		.replaceAll("{{LOCALE}}", chat.locale)
+		.replaceAll("{{I18N_JSON}}", escapeAttribute(JSON.stringify(chat.i18n).replace(/</g, "\\u003c")))
 		.replaceAll(
 			"{{ACTIVE_MODEL}}",
 			escapeAttribute(JSON.stringify(chat.activeModel).replace(/</g, "\\u003c")),

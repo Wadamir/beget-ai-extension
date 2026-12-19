@@ -11,7 +11,7 @@ export function registerAskCode(
 	return vscode.commands.registerCommand("beget-ai.askCode", async () => {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor) {
-			void vscode.window.showWarningMessage("Open a text editor first.");
+			void vscode.window.showWarningMessage(vscode.l10n.t("Open a text editor first."));
 			return;
 		}
 
@@ -19,13 +19,13 @@ export function registerAskCode(
 			? editor.document.getText()
 			: editor.document.getText(editor.selection);
 		if (!code.trim()) {
-			void vscode.window.showWarningMessage("No code to send to Beget AI.");
+			void vscode.window.showWarningMessage(vscode.l10n.t("No code to send to Beget AI."));
 			return;
 		}
 
 		const question = await vscode.window.showInputBox({
-			prompt: "Ask Beget AI about the code",
-			placeHolder: "What should this code do?",
+			prompt: vscode.l10n.t("Ask Beget AI about the code"),
+			placeHolder: vscode.l10n.t("What should this code do?"),
 		});
 		if (question === undefined) {
 			return;

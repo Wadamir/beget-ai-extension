@@ -11,27 +11,35 @@
 </head>
 
 <body data-font-size="{{FONT_SIZE}}" data-font-family="{{FONT_FAMILY}}" data-active-model="{{ACTIVE_MODEL}}"
-    data-models="{{MODELS_JSON}}">
+    data-models="{{MODELS_JSON}}" data-locale="{{LOCALE}}" data-i18n="{{I18N_JSON}}">
     <header>
         <strong>Beget AI Chat</strong>
     </header>
     <div id="messages"></div>
-    <div id="loading" class="loading">Thinking...</div>
+    <div id="loading" class="loading"></div>
     <div class="composer">
-        <div id="slashMenu" class="slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
+        <div id="slashMenu" class="slash-menu" role="listbox" hidden></div>
         <div id="contextBadge" class="context-badge" hidden>
             <span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
             <span id="contextBadgeLabel"></span>
         </div>
-        <textarea id="question" placeholder="Поручите что угодно" title="Message" aria-label="Message"></textarea>
+        <textarea id="question"></textarea>
         <div class="toolbar">
             <div class="left-actions">
+                <button id="manageModels" class="icon-btn">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor"
+                        viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                            d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.653.672-1.955 1.955l.17.31c.4.74.13 1.68-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1c1.002.424 1.272 1.365.872 2.105l-.17.31c-.698 1.283.672 2.653 1.955 1.955l.31-.17a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.653-.672 1.955-1.955l-.17-.31a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.672-2.653-1.955-1.955l-.31.17A1.464 1.464 0 0 1 9.505 1.39z" />
+                        <path d="M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zm0 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z" />
+                    </svg>
+                </button>
                 <div class="select-wrapper">
-                    <select id="modelSelect" class="model-select" title="Beget AI model"></select>
+                    <select id="modelSelect" class="model-select"></select>
                 </div>
             </div>
             <div class="right-actions">
-                <button id="send" class="send" title="Send" aria-label="Send">
+                <button id="send" class="send">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16">
                         <path
                             d="M16 8A8 8 0 1 0 0 8a8 8 0 0 0 16 0m-7.5 3.5a.5.5 0 0 1-1 0V5.707L5.354 7.854a.5.5 0 1 1-.708-.708l3-3a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 5.707z" />

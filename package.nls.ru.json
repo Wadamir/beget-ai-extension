@@ -1,0 +1,8 @@
+{
+	"begetAi.extension.askCode": "Объяснить с Beget AI",
+	"begetAi.extension.fixCode": "Исправить с Beget",
+	"begetAi.extension.testConnection": "Beget AI: Проверить подключение",
+	"begetAi.extension.setApiKey": "Beget AI: Указать API-ключ",
+	"begetAi.extension.openChat": "Beget AI: Открыть чат",
+	"begetAi.extension.selectModel": "Beget AI: Выбрать модель"
+}

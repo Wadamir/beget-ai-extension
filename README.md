@@ -2,105 +2,220 @@
 
 **English** | [Русский](README_RU.md)
 
-A VS Code extension for working with the Beget AI OpenAI-compatible gateway directly from the editor.
+A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
 ## Features
 
-- Side chat panel in the VS Code Activity Bar
-- Code and file context inclusion
-- Model selection in the chat and through VS Code Settings
-- Secure API-key storage in VS Code `SecretStorage`
-- **Explain with Beget AI** command in the editor context menu
-- **Fix with Beget** command for replacing selected code
-- **Beget AI: Test Connection** command
-- Response token usage in the Output channel
-- Configurable font, chat width, endpoint, model, token limit, and timeout
+### Chat panel
+
+- Dedicated **Beget AI: Chat** view in the VS Code Activity Bar.
+- Automatic inclusion of the active editor's selected text or, when nothing is selected, the full file.
+- Live context badge showing the current file and selection range.
+- Conversation history for the lifetime of the chat view.
+- Cancel, clear, and restart controls.
+- Answer metadata with model name, token count, request duration, and calculated cost when pricing is configured.
+- Send with the button or `Enter`; use `Shift+Enter` for a new line.
+- Insert an answer, or individual code blocks, directly into the editor.
+- Preview code changes in VS Code's standard diff view before applying them.
+
+### Models
+
+- Choose a model from the chat selector or with **Beget AI: Select Model**.
+- Manage models with the gear button in the chat composer.
+- Load available non-embedding chat models from the Beget API account.
+- Select or deselect models for the chat selector.
+- Add a human-readable display name.
+- Set input and output prices per 1 million tokens for automatic RUB cost estimation.
+- Remove models and automatically switch to another model if the active model is removed.
+
+### Editor commands
+
+- **Ask Beget AI**: ask a question about selected code or the active file.
+- **Fix with Beget**: generate a replacement for selected code and choose whether to apply it.
+- **Beget AI: Test Connection**: verify authorization and API access.
+- **Beget AI: Set API Key**: securely store the API key in VS Code `SecretStorage`.
+- **Beget AI: Open Chat**: focus or open the chat view.
+- **Beget AI: Select Model**: choose the active model.
+
+### Slash commands
+
+The chat composer supports these commands:
+
+| Command | Description |
+|---|---|
+| `/remember <rule>` | Save a persistent workspace rule |
+| `/rules` | Show saved workspace rules |
+| `/explain [question]` | Explain the selected code or file |
+| `/fix [requirements]` | Find and fix issues in the selected code or file |
+| `/tests [requirements]` | Generate unit tests for the selected code or file |
+| `/clear` | Clear the conversation and start again |
+
+Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` clears the conversation history but does not delete saved rules.
+
+### Internationalization
+
+The user interface follows the VS Code interface locale. The extension currently includes English and Russian resources for webview text, Command Palette titles, model-management dialogs, and localized VS Code notifications.
+
+## Requirements
+
+- Visual Studio Code `1.85.0` or newer
+- A Beget AI API key
+- Network access to the configured Beget AI API endpoint
 
 ## Installation
 
-Install dependencies:
+### Development build
 
 ```bash
 npm install
 npm run compile
 ```
 
-For a debug session, open the project folder in VS Code and press `F5`. The launch configuration automatically runs the compile task.
+Open the project folder in VS Code and press `F5` to launch an Extension Development Host. The launch configuration builds the extension automatically.
 
-To build an installable package:
+### Installable VSIX package
 
 ```bash
 npm run package
 ```
 
-Then open VS Code Extensions, choose **Install from VSIX...**, and select `beget-ai-extension-0.1.2.vsix`.
+In VS Code, open **Extensions**, select **Install from VSIX...**, and choose the generated `.vsix` file.
 
 ## Configuration
 
-Configure settings under **Settings → Extensions → Beget AI**:
+Open **Settings → Extensions → Beget AI** or add values to VS Code `settings.json`.
 
-- `begetAi.apiUrl`
-- `begetAi.model`
-- `begetAi.models`
-- `begetAi.maxTokens`
-- `begetAi.timeoutSeconds`
-- `begetAi.chatFontSize`
-- `begetAi.chatFontFamily`
-- `begetAi.chatWidth`
+| Setting | Default | Description |
+|---|---|---|
+| `begetAi.apiUrl` | `https://api-llm.beget.com/v1` | OpenAI-compatible API base URL |
+| `begetAi.model` | `deepseek-v4.1-flash-1017` | API model identifier |
+| `begetAi.models` | DeepSeek V4.1 Flash | Models shown in the chat selector |
+| `begetAi.maxTokens` | `2000` | Maximum response tokens |
+| `begetAi.timeoutSeconds` | `300` | Request timeout in seconds |
+| `begetAi.chatFontSize` | `13` | Chat font size |
+| `begetAi.chatFontFamily` | VS Code font | Optional chat font family |
+| `begetAi.chatWidth` | `420` | Maximum chat content width |
 
-The API key is stored securely by running **Beget AI: Set API Key** from the Command Palette.
+API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
+
+### Configure models manually
+
+`begetAi.models` accepts an array of objects:
+
+```json
+{
+  "begetAi.models": [
+    {
+      "name": "DeepSeek V4.1 Flash",
+      "code": "deepseek-v4.1-flash-1017",
+      "inputPrice": 150,
+      "outputPrice": 600
+    }
+  ],
+  "begetAi.model": "deepseek-v4.1-flash-1017"
+}
+```
+
+- `name` is the label shown in the UI.
+- `code` is the exact model identifier sent to the API.
+- `inputPrice` is the optional price per 1 million input tokens in RUB.
+- `outputPrice` is the optional price per 1 million output tokens in RUB.
+
+It is also possible to load and edit this list through the gear button in the chat:
+
+1. Open the chat.
+2. Click the gear button next to the model selector.
+3. Choose **Load models from Beget**.
+4. Select the models to keep.
+5. Use **Edit name and pricing** to customize names and costs.
+
+The model list is not fetched automatically on every chat request. Use model synchronization explicitly or edit `begetAi.models` manually.
+
+### Cost estimation
+
+When a model has input and/or output prices, the extension estimates the answer cost using API usage:
+
+```text
+cost = prompt_tokens / 1,000,000 * inputPrice
+     + completion_tokens / 1,000,000 * outputPrice
+```
+
+The result is displayed in the assistant message metadata. It is an estimate based on configured prices and is not a billing statement.
 
 ## Usage
 
 1. Open the Beget AI view from the Activity Bar or run **Beget AI: Open Chat**.
-2. Choose a model.
-3. Enter a question in the chat composer.
-4. Enable **Selected code** to include the active editor selection or file.
-5. Send the request with the button or `Enter`.
-6. Use **Insert** to place an assistant answer into the active editor.
+2. Set the API key if it has not been configured.
+3. Select a model.
+4. Enter a question or a slash command.
+5. Send the request with `Enter` or the send button.
+6. Continue the conversation; code context is included automatically.
+7. Use **Apply (Diff)** to inspect an answer's code block before changes are applied.
+8. Use **Insert** to place a code block at the editor cursor.
+
+When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.
 
 In the editor context menu:
 
-- **Объяснить с Beget AI** asks a question about selected code.
-- **Fix with Beget** proposes a replacement for selected code.
+- **Ask Beget AI** opens an input box and sends the selected code or full file to Beget AI.
+- **Fix with Beget** generates corrected code and offers to replace the selection.
 
-Use **Beget AI: Test Connection** to verify authorization and API connectivity.
+Use **Beget AI: Test Connection** to check the API key and endpoint.
 
 ## Commands
 
-- `beget-ai.openChat`
-- `beget-ai.askCode`
-- `beget-ai.fixCode`
-- `beget-ai.setApiKey`
-- `beget-ai.testConnection`
-- `beget-ai.selectModel`
+| Command ID | Palette title |
+|---|---|
+| `beget-ai.openChat` | Beget AI: Open Chat |
+| `beget-ai.askCode` | Ask Beget AI |
+| `beget-ai.fixCode` | Fix with Beget |
+| `beget-ai.setApiKey` | Beget AI: Set API Key |
+| `beget-ai.testConnection` | Beget AI: Test Connection |
+| `beget-ai.selectModel` | Beget AI: Select Model |
 
-The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux opens the Ask command.
+The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs **Ask Beget AI** while an editor has focus.
 
 ## Project structure
 
 ```text
-media/chat/
-  chat.html
-  chat.css
-  chat.js
-src/
-  extension.ts
-  config/
-    settings.ts
-    env.ts
-  services/
-    begetAi.ts
-  commands/
-    index.ts
-    askCode.ts
-    fixCode.ts
-    system.ts
-  ui/
-    output.ts
-    chat/
-      chatView.ts
-      chatHtmlBuilder.ts
+.
+├── package.json
+├── package-lock.json
+├── tsconfig.json
+├── package.nls.json
+├── package.nls.ru.json
+├── README.md
+├── README_RU.md
+├── LICENSE
+├── l10n/
+├── media/
+│   ├── beget.svg
+│   ├── icon.png
+│   ├── icon.svg
+│   └── chat/
+│       ├── chat.html
+│       ├── chat.css
+│       └── chat.js
+└── src/
+    ├── extension.ts
+    ├── config/
+    │   ├── env.ts
+    │   ├── localization.ts
+    │   └── settings.ts
+    ├── services/
+    │   └── begetAi.ts
+    ├── commands/
+    │   ├── index.ts
+    │   ├── askCode.ts
+    │   ├── fixCode.ts
+    │   ├── manageModels.ts
+    │   └── system.ts
+    └── ui/
+        ├── diffPreview.ts
+        ├── output.ts
+        └── chat/
+            ├── chatView.ts
+            └── chatHtmlBuilder.ts
 ```
 
 ## Development
@@ -112,3 +227,14 @@ npm run format:check
 npm run compile
 npm run package
 ```
+
+The compiled extension is written to `out/`. The VSIX package is generated in the project root by `npm run package`.
+
+## Troubleshooting
+
+- **API key is missing:** run **Beget AI: Set API Key** and enter a non-empty key.
+- **Connection fails:** check `begetAi.apiUrl`, network access, and API-key permissions.
+- **Model is not available:** synchronize models or verify the exact `code` value in `begetAi.models`.
+- **No active model is selected:** set `begetAi.model` or select another model in the chat.
+- **No code appears in the context:** focus a file in the editor and select text or leave the selection empty to include the full file.
+- **Localization is not applied:** close and reopen the chat webview after changing the VS Code language/locale.
