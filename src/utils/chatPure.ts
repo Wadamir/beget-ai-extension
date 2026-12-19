@@ -36,6 +36,27 @@ export function formatRoubles(value: number): string {
 	return rounded.toFixed(2).replace(/\.?0+$/, "");
 }
 
+export interface ExportChatMessage {
+	role: "system" | "user" | "assistant";
+	content: string;
+}
+
+export function formatChatMarkdown(
+	title: string,
+	messages: readonly ExportChatMessage[],
+	userLabel: string,
+	assistantLabel: string,
+): string {
+	const body = messages
+		.filter((message) => message.role === "user" || message.role === "assistant")
+		.map(
+			(message) =>
+				`## ${message.role === "user" ? userLabel : assistantLabel}\n\n${message.content}`,
+		)
+		.join("\n\n");
+	return `# ${title}\n\n${body}`;
+}
+
 export interface RequestUsage {
 	promptTokens: number;
 	completionTokens: number;

@@ -95,8 +95,14 @@
             vscode.postMessage({ type: "deleteSession", id: activeSessionId });
         }
     });
+    let sessionSearchTimer = null;
     sessionSearch.addEventListener("input", () => {
-        vscode.postMessage({ type: "searchSessions", query: sessionSearch.value });
+        if (sessionSearchTimer) {
+            clearTimeout(sessionSearchTimer);
+        }
+        sessionSearchTimer = setTimeout(() => {
+            vscode.postMessage({ type: "searchSessions", query: sessionSearch.value });
+        }, 150);
     });
     exportSessionBtn.addEventListener("click", () => {
         vscode.postMessage({ type: "exportSession" });
@@ -512,6 +518,10 @@
         if (message.type === "modelsUpdated") {
             models = message.models || [];
             renderModels(models, message.activeModel || "");
+        }
+        if (message.type === "configurationUpdated") {
+            body.style.setProperty("--beget-chat-font-size", `${message.fontSize || 13}px`);
+            body.style.setProperty("--beget-chat-font-family", message.fontFamily || "var(--vscode-font-family)");
         }
         if (message.type === "sessionsUpdated") {
             renderSessions(message.sessions || [], message.activeSessionId || "");

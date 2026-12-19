@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	calculateRequestCostRoubles,
+	formatChatMarkdown,
 	formatRoubles,
 	normalizeChatRules,
 	parseSlashCommand,
@@ -34,4 +35,19 @@ test("calculateRequestCostRoubles accounts for cache and output tokens", () => {
 		{ inputPrice: 10, cachedInputPrice: 2, outputPrice: 20 },
 	);
 	assert.equal(cost, 8.8);
+});
+
+test("formatChatMarkdown formats localized user and assistant sections", () => {
+	assert.equal(
+		formatChatMarkdown(
+			"Chat",
+			[
+				{ role: "user", content: "Hello" },
+				{ role: "assistant", content: "World" },
+			],
+			"User",
+			"Assistant",
+		),
+		"# Chat\n\n## User\n\nHello\n\n## Assistant\n\nWorld",
+	);
 });

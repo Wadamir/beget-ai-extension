@@ -1,6 +1,5 @@
 import * as vscode from "vscode";
-import * as fs from "fs";
-import { loadEnvironment } from "../../config/env";
+import { EnvironmentConfig, loadEnvironment } from "../../config/env";
 import {
 	getModels,
 	getModel,
@@ -10,7 +9,7 @@ import {
 	setApiKey,
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
-import { SessionStore } from "../../chat/sessionStore";
+import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
 import { OutputChannel } from "../output";
@@ -24,6 +23,7 @@ import {
 } from "../../config/localization";
 import {
 	calculateRequestCostRoubles,
+	formatChatMarkdown,
 	formatRoubles,
 	normalizeChatRules,
 	parseSlashCommand,
@@ -32,6 +32,24 @@ import {
 export interface ChatRequest {
 	question: string;
 }
+
+export type BegetAiServiceFactory = (config: EnvironmentConfig) => BegetAiService;
+
+export type ChatWebviewMessage =
+	| { type: "ready" }
+	| { type: "send"; request: ChatRequest }
+	| { type: "clear" }
+	| { type: "newSession" }
+	| { type: "switchSession"; id: string }
+	| { type: "deleteSession"; id: string }
+	| { type: "cancel" }
+	| { type: "insert"; text: string }
+	| { type: "applyDiff"; text: string }
+	| { type: "setApiKey" }
+	| { type: "switchModel"; code: string }
+	| { type: "manageModels" }
+	| { type: "searchSessions"; query: string }
+	| { type: "exportSession" };
 
 export function getChatConfiguration(context: vscode.ExtensionContext): {
 	fontSize: number;
@@ -61,10 +79,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = "begetAi.chatView";
 	private view?: vscode.WebviewView;
 	private activeRequestController?: AbortController;
-	private activeModelCode: string;
 	private lastTarget?: EditTarget;
 	private lastTextTarget?: EditTarget;
 	private viewDisposables: vscode.Disposable[] = [];
+	private selectionContextTimer?: NodeJS.Timeout;
 	private readonly chatRulesKey = "begetAi.chatRules";
 
 	constructor(
@@ -72,8 +90,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		private readonly diffPreview: DiffPreviewProvider,
 		private readonly output: OutputChannel,
 		private readonly sessions: SessionStore,
-	) {
-		this.activeModelCode = getModel(context);
+		private readonly createService: BegetAiServiceFactory = (config) => new BegetAiService(config),
+	) {}
+
+	private get activeModelCode(): string {
+		return getModel(this.context);
 	}
 
 	resolveWebviewView(
@@ -92,14 +113,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		};
 		view.webview.html = buildChatHtml(this.context, view.webview);
 		const receiveMessageDisposable = view.webview.onDidReceiveMessage(
-			(message: {
-				type: string;
-				request?: ChatRequest;
-				text?: string;
-				code?: string;
-				id?: string;
-				query?: string;
-			}) => {
+			(message: ChatWebviewMessage) => {
 				void this.handleMessage(message).catch((error) => {
 					const text = error instanceof Error ? error.message : "Unknown chat error";
 					this.output.logError(`Chat action failed: ${text}`);
@@ -109,11 +123,26 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			undefined,
 		);
 		const syncContext = () => this.pushEditorContext();
+		const syncSelectionContext = () => {
+			if (this.selectionContextTimer) {
+				clearTimeout(this.selectionContextTimer);
+			}
+			this.selectionContextTimer = setTimeout(syncContext, 150);
+		};
 		this.viewDisposables = [
 			receiveMessageDisposable,
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
-			vscode.window.onDidChangeTextEditorSelection(syncContext),
+			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
+			vscode.workspace.onDidChangeConfiguration((event) => {
+				if (event.affectsConfiguration("begetAi.model")) {
+					this.post({ type: "modelSelected", code: this.activeModelCode });
+				}
+			}),
 			view.onDidDispose(() => {
+				if (this.selectionContextTimer) {
+					clearTimeout(this.selectionContextTimer);
+					this.selectionContextTimer = undefined;
+				}
 				for (const disposable of this.viewDisposables) {
 					disposable.dispose();
 				}
@@ -136,66 +165,53 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	async refresh(): Promise<void> {
-		this.activeModelCode = getModel(this.context);
 		if (this.view) {
-			this.view.webview.html = buildChatHtml(this.context, this.view.webview);
+			this.postHydratedState();
+			this.post({
+				type: "modelsUpdated",
+				models: getModels(),
+				activeModel: this.activeModelCode,
+			});
+			const configuration = getChatConfiguration(this.context);
+			this.post({
+				type: "configurationUpdated",
+				fontSize: configuration.fontSize,
+				fontFamily: configuration.fontFamily,
+				width: configuration.width,
+			});
 		}
 	}
 
-	private async handleMessage(message: {
-		type: string;
-		request?: ChatRequest;
-		text?: string;
-		code?: string;
-		id?: string;
-		query?: string;
-	}): Promise<void> {
+	private async handleMessage(message: ChatWebviewMessage): Promise<void> {
 		switch (message.type) {
 			case "ready":
 				this.pushEditorContext();
 				this.postHydratedState();
 				break;
 			case "send":
-				if (message.request) {
-					await this.routeSend(message.request);
-				}
+				await this.routeSend(message.request);
 				break;
 			case "clear":
 			case "newSession":
-				this.resetActiveRequest();
-				this.sessions.createNew();
-				this.postHydratedState();
-				this.post({ type: "loading", loading: false });
+				this.resetSessionState(() => this.sessions.createNew());
 				break;
 			case "switchSession":
-				if (message.id) {
-					this.resetActiveRequest();
-					this.sessions.setActive(message.id);
-					this.postHydratedState();
-					this.post({ type: "loading", loading: false });
-				}
+				this.resetSessionState(() => this.sessions.setActive(message.id));
 				break;
 			case "deleteSession":
-				if (message.id) {
-					this.resetActiveRequest();
+				this.resetSessionState(() => {
 					this.sessions.delete(message.id);
 					this.sessions.getOrCreateActive();
-					this.postHydratedState();
-					this.post({ type: "loading", loading: false });
-				}
+				});
 				break;
 			case "cancel":
 				this.cancelActiveRequest();
 				break;
 			case "insert":
-				if (message.text) {
-					await this.insertText(message.text);
-				}
+				await this.insertText(message.text);
 				break;
 			case "applyDiff":
-				if (message.text) {
-					await this.applyDiff(message.text);
-				}
+				await this.applyDiff(message.text);
 				break;
 			case "setApiKey":
 				await setApiKey(this.context);
@@ -203,13 +219,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			case "switchModel":
 				if (message.code && getModels().some((model) => model.code === message.code)) {
 					await setActiveModel(message.code, this.context);
-					this.activeModelCode = message.code;
 					this.post({ type: "modelSelected", code: message.code });
 				}
 				break;
 			case "manageModels":
 				await runManageModels(this.context, this.output, (models, activeModel) => {
-					this.activeModelCode = activeModel;
 					this.post({ type: "modelsUpdated", models, activeModel });
 				});
 				break;
@@ -229,6 +243,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 
 	private cancelActiveRequest(): void {
 		this.activeRequestController?.abort();
+	}
+
+	private resetSessionState(operation: () => unknown): void {
+		this.resetActiveRequest();
+		operation();
+		this.postHydratedState();
+		this.post({ type: "loading", loading: false });
 	}
 
 	private async routeSend(request: ChatRequest): Promise<void> {
@@ -259,22 +280,27 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (!session) {
 			return;
 		}
+		const defaultFileName = `beget-chat-${session.id}.md`;
+		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 		const uri = await vscode.window.showSaveDialog({
-			defaultUri: vscode.Uri.file(`beget-chat-${session.id}.md`),
+			defaultUri: workspaceFolder
+				? vscode.Uri.joinPath(workspaceFolder.uri, defaultFileName)
+				: vscode.Uri.file(defaultFileName),
 			filters: { Markdown: ["md"], JSON: ["json"] },
 		});
 		if (!uri) {
 			return;
 		}
-		const content = uri.fsPath.toLowerCase().endsWith(".json")
+		const content = uri.path.toLowerCase().endsWith(".json")
 			? JSON.stringify(session, null, 2)
-			: `# ${session.title}\n\n` +
-				session.messages
-					.filter((message) => message.role === "user" || message.role === "assistant")
-					.map((message) => `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`)
-					.join("\n\n");
+			: formatChatMarkdown(
+					session.title,
+					session.messages,
+					vscode.l10n.t("User"),
+					vscode.l10n.t("Assistant"),
+				);
 		try {
-			await fs.promises.writeFile(uri.fsPath, content, "utf8");
+			await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
 		} catch (error) {
 			const text = error instanceof Error ? error.message : "Unknown export error";
 			this.output.logError(`Chat export failed: ${text}`);
@@ -290,9 +316,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (!displayQuestion) {
 			return;
 		}
-		this.activeModelCode = getModel(this.context);
-		let requestSessionId: string | undefined;
-		let requestController: AbortController | undefined;
+		const requestController = new AbortController();
+		this.activeRequestController = requestController;
+		const session = this.sessions.getOrCreateActive();
+		if (!session) {
+			this.resetActiveRequest();
+			return;
+		}
+		const requestSessionId = session.id;
 		let promptQuestion = displayQuestion;
 		const slashCommand = parseSlashCommand(displayQuestion);
 		if (
@@ -308,46 +339,46 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		const requestStartedAt = Date.now();
 		try {
 			let config = await loadEnvironment(this.context);
+			if (requestController.signal.aborted) {
+				return;
+			}
 			if (!config) {
 				const choice = await vscode.window.showWarningMessage(
-					"Beget AI API key is not configured.",
-					"Set API key",
+					vscode.l10n.t("Beget AI API key is not configured."),
+					vscode.l10n.t("Set API key"),
 				);
-				if (choice !== "Set API key" || !(await setApiKey(this.context))) {
-					const text = "API key is not configured.";
+				if (requestController.signal.aborted) {
+					return;
+				}
+				const setApiKeyLabel = vscode.l10n.t("Set API key");
+				if (choice !== setApiKeyLabel || !(await setApiKey(this.context))) {
+					const text = vscode.l10n.t("API key is not configured.");
 					this.post({ type: "error", text });
 					this.output.logError(text);
 					return;
 				}
+				if (requestController.signal.aborted) {
+					return;
+				}
 				config = await loadEnvironment(this.context);
 			}
+			if (requestController.signal.aborted) {
+				return;
+			}
 			if (!config) {
-				const text = "API key could not be loaded.";
+				const text = vscode.l10n.t("API key could not be loaded.");
 				this.post({ type: "error", text });
 				this.output.logError(text);
 				return;
 			}
 			config.model = this.activeModelCode;
 
-			let codeContext = "";
-			const target = this.getLastTextTarget();
-			if (target) {
-				this.lastTarget = target;
-				const code = target.selection.isEmpty
-					? target.document.getText()
-					: target.document.getText(target.selection);
-				if (code.trim()) {
-					codeContext = `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${code}\n\`\`\``;
-				}
-			} else {
-				this.lastTarget = undefined;
-			}
+			const { codeContext, target } = this.prepareCodeContext();
 
-			const session = this.sessions.getOrCreateActive();
-			if (!session) {
+			const targetSession = this.sessions.sessions.find((item) => item.id === requestSessionId);
+			if (!targetSession) {
 				return;
 			}
-			requestSessionId = session.id;
 			const contextReference =
 				target && codeContext
 					? {
@@ -376,26 +407,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			this.post({ type: "loading", loading: true });
 			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
-			const service = new BegetAiService(config);
-			requestController = new AbortController();
-			this.activeRequestController = requestController;
-			const updatedSession = this.sessions.activeSession ?? session;
-			const messagesForRequest: ApiChatMessage[] = [...updatedSession.messages].map((message) => ({
-				role: message.role,
-				content: message.content,
-			}));
-			if (messagesForRequest.length) {
-				messagesForRequest[messagesForRequest.length - 1] = {
-					role: "user",
-					content: promptQuestion,
-				};
-			}
-			if (codeContext) {
-				messagesForRequest[messagesForRequest.length - 1] = {
-					role: "user",
-					content: `${promptQuestion}${codeContext}`,
-				};
-			}
+			const service = this.createService(config);
+			const messagesForRequest = this.buildRequestMessages(
+				requestSessionId,
+				promptQuestion,
+				codeContext,
+				targetSession,
+			);
 			let streamedAnswer = "";
 			const answer = await service.ask(
 				[
@@ -417,8 +435,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 					}
 				},
 			);
-			if (this.activeRequestController === requestController) {
-				this.activeRequestController = undefined;
+			if (answer.trim().length === 0) {
+				const text = vscode.l10n.t("The model returned an empty response.");
+				this.sessions.removeLastMessage(requestSessionId, "user");
+				this.postHydratedState();
+				this.post({ type: "error", text });
+				this.output.logError(text);
+				return;
 			}
 			const usage = service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
@@ -456,27 +479,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				`Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 			);
 		} catch (error) {
-			if (requestController && this.activeRequestController === requestController) {
-				this.activeRequestController = undefined;
-			}
 			this.postSessionSummaries();
-			const isActiveRequestSession =
-				requestSessionId !== undefined && this.sessions.activeSession?.id === requestSessionId;
+			const isActiveRequestSession = this.sessions.activeSession?.id === requestSessionId;
 			if (isActiveRequestSession) {
 				this.post({ type: "loading", loading: false });
 			}
 			if (
-				requestController?.signal.aborted ||
+				requestController.signal.aborted ||
 				(error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError"))
 			) {
-				this.sessions.markLastMessageCancelled(requestSessionId ?? "", "user");
+				this.sessions.markLastMessageCancelled(requestSessionId, "user");
 				this.postSessionSummaries();
-				if (isActiveRequestSession) {
-					this.post({ type: "loading", loading: false });
-				}
 				return;
 			}
-			this.sessions.removeLastMessage(requestSessionId ?? "", "user");
+			this.sessions.removeLastMessage(requestSessionId, "user");
 			this.postSessionSummaries();
 			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
 			if (isActiveRequestSession) {
@@ -484,7 +500,58 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				this.post({ type: "error", text });
 				this.output.logError(`Chat request failed: ${text}`);
 			}
+		} finally {
+			if (this.activeRequestController === requestController) {
+				this.activeRequestController = undefined;
+			}
 		}
+	}
+
+	private prepareCodeContext(): { codeContext: string; target: EditTarget | undefined } {
+		const target = this.getLastTextTarget();
+		if (!target) {
+			this.lastTarget = undefined;
+			return { codeContext: "", target: undefined };
+		}
+		this.lastTarget = target;
+		let code = target.selection.isEmpty
+			? target.document.getText()
+			: target.document.getText(target.selection);
+		const maxCodeContextChars = 12_000;
+		if (Array.from(code).length > maxCodeContextChars) {
+			code = `${Array.from(code).slice(0, maxCodeContextChars).join("")}\n…${vscode.l10n.t(" [code truncated]")}`;
+		}
+		if (!code.trim()) {
+			return { codeContext: "", target };
+		}
+		return {
+			codeContext: `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${code}\n\`\`\``,
+			target,
+		};
+	}
+
+	private buildRequestMessages(
+		sessionId: string,
+		promptQuestion: string,
+		codeContext: string,
+		fallbackSession: ChatSession,
+	): ApiChatMessage[] {
+		const session =
+			this.sessions.sessions.find((item) => item.id === sessionId) ?? fallbackSession;
+		const messages: ApiChatMessage[] = session.messages.map((message) => ({
+			role: message.role,
+			content: message.content,
+		}));
+		const lastIndex = messages.length - 1;
+		if (lastIndex >= 0) {
+			messages[lastIndex] = {
+				role: "user",
+				content: `${promptQuestion}${codeContext}`,
+			};
+		} else {
+			messages.push({ role: "user", content: `${promptQuestion}${codeContext}` });
+		}
+		return messages;
 	}
 
 	private async handleSlashCommand(question: string): Promise<boolean> {
@@ -498,14 +565,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (command === "clear") {
 			this.activeRequestController?.abort();
 			this.activeRequestController = undefined;
-			this.sessions.createNew();
+			const session = this.sessions.createNew();
 			this.post({ type: "loading", loading: false });
 			this.postHydratedState();
-			this.post({
-				type: "message",
-				role: "assistant",
-				text: vscode.l10n.t("Context closed. Starting a new conversation."),
-			});
+			if (session) {
+				const text = vscode.l10n.t("Context closed. Starting a new conversation.");
+				this.sessions.appendMessage(session.id, {
+					role: "assistant",
+					content: text,
+					createdAt: Date.now(),
+				});
+				this.post({
+					type: "message",
+					role: "assistant",
+					text,
+				});
+			}
 			return true;
 		}
 		if (command === "remember") {
@@ -551,6 +626,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			const text = rules.length
 				? vscode.l10n.t("Saved rules:\n{0}", rules.map((rule) => `• ${rule}`).join("\n"))
 				: vscode.l10n.t("No saved rules yet.");
+			const session = this.sessions.getOrCreateActive();
+			if (session) {
+				this.sessions.appendMessage(session.id, {
+					role: "assistant",
+					content: text,
+					createdAt: Date.now(),
+				});
+				this.postSessionSummaries();
+			}
 			this.post({ type: "message", role: "assistant", text });
 			return true;
 		}
@@ -577,13 +661,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			void vscode.window.showWarningMessage(vscode.l10n.t("Open a text editor to insert the answer."));
 			return;
 		}
-		await editor.edit((builder) => {
+		const applied = await editor.edit((builder) => {
 			builder.replace(editor.selection, text);
 		});
+		if (!applied) {
+			void vscode.window.showWarningMessage(
+				vscode.l10n.t("Could not insert the answer. The editor document may be read-only or changed."),
+			);
+		}
 	}
 
 	private async applyDiff(code: string): Promise<void> {
-		if (this.lastTarget && !this.lastTarget.document.isClosed) {
+		if (
+			this.lastTarget &&
+			!this.lastTarget.document.isClosed &&
+			this.lastTarget.document.uri.scheme === "file"
+		) {
 			await this.diffPreview.openDiff(this.lastTarget, code);
 			return;
 		}
@@ -613,7 +706,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 		if (!session) {
 			return;
 		}
-		this.activeModelCode = getModel(this.context);
 		this.post({
 			type: "hydrate",
 			activeModel: this.activeModelCode,
