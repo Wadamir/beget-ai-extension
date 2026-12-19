@@ -7,6 +7,9 @@ import {
 	getBaseSystemPrompt,
 	setActiveModel,
 	setApiKey,
+	getReasoningEffort,
+	setReasoningEffort,
+	ReasoningEffort,
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
 import { ChatSession, SessionStore } from "../../chat/sessionStore";
@@ -47,6 +50,7 @@ export type ChatWebviewMessage =
 	| { type: "applyDiff"; text: string }
 	| { type: "setApiKey" }
 	| { type: "switchModel"; code: string }
+	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
 	| { type: "manageModels" }
 	| { type: "searchSessions"; query: string }
 	| { type: "exportSession" };
@@ -57,6 +61,7 @@ export function getChatConfiguration(context: vscode.ExtensionContext): {
 	width: number;
 	models: Array<{ name: string; code: string; inputPrice?: number; outputPrice?: number }>;
 	activeModel: string;
+	reasoningEffort: ReasoningEffort;
 	locale: "ru" | "en";
 	i18n: Record<string, string>;
 } {
@@ -70,6 +75,7 @@ export function getChatConfiguration(context: vscode.ExtensionContext): {
 		width: settings.get<number>("chatWidth", 420),
 		models: getModels(),
 		activeModel: getModel(context),
+		reasoningEffort: getReasoningEffort(context),
 		locale: getWebviewLocale(),
 		i18n: getWebviewTranslations(),
 	};
@@ -136,6 +142,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 			vscode.workspace.onDidChangeConfiguration((event) => {
 				if (event.affectsConfiguration("begetAi.model")) {
 					this.post({ type: "modelSelected", code: this.activeModelCode });
+				}
+				if (event.affectsConfiguration("begetAi.reasoningEffort")) {
+					this.post({
+						type: "reasoningEffortSelected",
+						effort: getReasoningEffort(this.context),
+					});
 				}
 			}),
 			view.onDidDispose(() => {
@@ -220,6 +232,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider {
 				if (message.code && getModels().some((model) => model.code === message.code)) {
 					await setActiveModel(message.code, this.context);
 					this.post({ type: "modelSelected", code: message.code });
+				}
+				break;
+			case "switchReasoningEffort":
+				if (
+					message.effort === "auto" ||
+					message.effort === "low" ||
+					message.effort === "medium" ||
+					message.effort === "high"
+				) {
+					await setReasoningEffort(message.effort, this.context);
+					this.post({
+						type: "reasoningEffortSelected",
+						effort: message.effort,
+					});
 				}
 				break;
 			case "manageModels":

@@ -1,5 +1,13 @@
 import * as vscode from "vscode";
-import { getApiKey, getApiUrl, getMaxTokens, getModel, getTimeoutSeconds } from "./settings";
+import {
+	getApiKey,
+	getApiUrl,
+	getMaxTokens,
+	getModel,
+	getReasoningEffort,
+	getTimeoutSeconds,
+	ReasoningEffort,
+} from "./settings";
 
 export interface EnvironmentConfig {
 	apiKey: string;
@@ -7,6 +15,7 @@ export interface EnvironmentConfig {
 	model: string;
 	maxTokens: number;
 	timeoutSeconds: number;
+	reasoningEffort: ReasoningEffort;
 }
 
 export async function loadEnvironment(
@@ -21,6 +30,7 @@ export async function loadEnvironment(
 	const model = getModel(context);
 	const maxTokens = getMaxTokens();
 	const timeoutSeconds = getTimeoutSeconds();
+	const reasoningEffort = getReasoningEffort(context);
 
 	if (!apiUrl) {
 		throw new Error("begetAi.apiUrl is not set.");
@@ -35,5 +45,5 @@ export async function loadEnvironment(
 		throw new Error("begetAi.timeoutSeconds must be an integer from 1 to 300.");
 	}
 
-	return { apiKey, apiUrl, model, maxTokens, timeoutSeconds };
+	return { apiKey, apiUrl, model, maxTokens, timeoutSeconds, reasoningEffort };
 }

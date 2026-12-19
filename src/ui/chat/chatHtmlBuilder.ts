@@ -40,6 +40,10 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 			escapeAttribute(JSON.stringify(chat.activeModel).replace(/</g, "\\u003c")),
 		)
 		.replaceAll(
+			"{{REASONING_EFFORT}}",
+			escapeAttribute(JSON.stringify(chat.reasoningEffort).replace(/</g, "\\u003c")),
+		)
+		.replaceAll(
 			"{{MODELS_JSON}}",
 			escapeAttribute(JSON.stringify(chat.models).replace(/</g, "\\u003c")),
 		);

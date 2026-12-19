@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.3.8",
+	"version": "0.3.10",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -103,6 +103,17 @@
 					"minimum": 1,
 					"default": 2000,
 					"description": "Maximum response tokens"
+				},
+				"begetAi.reasoningEffort": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"low",
+						"medium",
+						"high"
+					],
+					"default": "auto",
+					"description": "Reasoning effort for chat completion requests"
 				},
 				"begetAi.timeoutSeconds": {
 					"type": "integer",

@@ -8,8 +8,10 @@
 
     let models = JSON.parse(document.body.dataset.models || "[]");
     const activeModel = document.body.dataset.activeModel || "";
+    const activeReasoningEffort = document.body.dataset.reasoningEffort || "auto";
     const i18n = JSON.parse(document.body.dataset.i18n || "{}");
     const modelSelect = document.getElementById("modelSelect");
+    const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
     const questionEl = document.getElementById("question");
     const slashMenu = document.getElementById("slashMenu");
     const manageModelsBtn = document.getElementById("manageModels");
@@ -40,6 +42,12 @@
     manageModelsBtn.title = i18n.manageModels || "";
     manageModelsBtn.setAttribute("aria-label", i18n.manageModels || "");
     modelSelect.title = i18n.model || "";
+    reasoningEffortSelect.title = i18n.reasoningEffort || "Reasoning effort";
+    reasoningEffortSelect.setAttribute("aria-label", i18n.reasoningEffort || "Reasoning effort");
+    reasoningEffortSelect.options[0].textContent = i18n.reasoningAuto || "Auto";
+    reasoningEffortSelect.options[1].textContent = i18n.reasoningLow || "Low";
+    reasoningEffortSelect.options[2].textContent = i18n.reasoningMedium || "Medium";
+    reasoningEffortSelect.options[3].textContent = i18n.reasoningHigh || "High";
     sendBtn.title = i18n.send || "";
     sendBtn.setAttribute("aria-label", i18n.send || "");
     sessionSelect.title = i18n.sessionTitle || "Chat sessions";
@@ -74,6 +82,12 @@
     renderModels(models, activeModel);
     modelSelect.addEventListener("change", () => {
         vscode.postMessage({ type: "switchModel", code: modelSelect.value });
+    });
+    reasoningEffortSelect.value = ["auto", "low", "medium", "high"].includes(activeReasoningEffort)
+        ? activeReasoningEffort
+        : "auto";
+    reasoningEffortSelect.addEventListener("change", () => {
+        vscode.postMessage({ type: "switchReasoningEffort", effort: reasoningEffortSelect.value });
     });
     let activeSessionId = "";
     function renderSessions(sessions, currentId) {
@@ -536,9 +550,15 @@
         if (message.type === "sessionsUpdated") {
             renderSessions(message.sessions || [], message.activeSessionId || "");
         }
-            if (message.type === "modelSelected") {
-                renderModels(models, message.code || "");
-            }
+        if (message.type === "modelSelected") {
+            renderModels(models, message.code || "");
+        }
+        if (message.type === "reasoningEffortSelected") {
+            reasoningEffortSelect.value =
+                ["auto", "low", "medium", "high"].includes(message.effort)
+                    ? message.effort
+                    : "auto";
+        }
         if (message.type === "error") {
             addMessage("assistant", message.text, true);
         }

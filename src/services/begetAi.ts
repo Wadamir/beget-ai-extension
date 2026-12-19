@@ -126,19 +126,20 @@ export class BegetAiService {
 		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
 			console.log("[Beget AI] Sending request");
-			const stream = await this.client.chat.completions.create(
-				{
-					model: this.config.model,
-					messages: messages.map((message) => ({
-						role: message.role,
-						content: message.content,
-					})),
-					max_tokens: this.config.maxTokens,
-					stream: true,
-					stream_options: { include_usage: true },
-				},
-				{ signal },
-			);
+			const stream = await this.client.chat.completions.create({
+				model: this.config.model,
+				messages: messages.map((message) => ({
+					role: message.role,
+					content: message.content,
+				})),
+				max_tokens: this.config.maxTokens,
+				reasoning_effort:
+					this.config.reasoningEffort === "auto"
+						? undefined
+						: this.config.reasoningEffort,
+				stream: true,
+				stream_options: { include_usage: true },
+			}, { signal });
 			let answer = "";
 			let rawContent = "";
 			let rawReasoning = "";

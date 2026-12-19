@@ -8,8 +8,11 @@ export interface ModelDefinition {
 	cachedInputPrice?: number;
 }
 
+export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+
 export const API_KEY_SECRET = "begetAi.apiKey";
 export const ACTIVE_MODEL_STATE_KEY = "begetAi.activeModel";
+export const REASONING_EFFORT_STATE_KEY = "begetAi.reasoningEffort";
 
 export const BASE_SYSTEM_PROMPT =
 	"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
@@ -50,6 +53,31 @@ export function getModel(context?: vscode.ExtensionContext): string {
 
 export function getMaxTokens(): number {
 	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
+}
+
+export function getReasoningEffort(context?: vscode.ExtensionContext): ReasoningEffort {
+	const stored = context?.globalState.get<string>(REASONING_EFFORT_STATE_KEY);
+	const configured = stored ??
+		vscode.workspace.getConfiguration("begetAi").get<string>("reasoningEffort", "auto");
+	return configured === "low" || configured === "medium" || configured === "high"
+		? configured
+		: "auto";
+}
+
+export async function setReasoningEffort(
+	effort: ReasoningEffort,
+	context?: vscode.ExtensionContext,
+): Promise<void> {
+	if (context) {
+		await context.globalState.update(REASONING_EFFORT_STATE_KEY, effort);
+	}
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const inspected = configuration.inspect<string>("reasoningEffort");
+	const target =
+		inspected?.workspaceValue !== undefined
+			? vscode.ConfigurationTarget.Workspace
+			: vscode.ConfigurationTarget.Global;
+	await configuration.update("reasoningEffort", effort, target);
 }
 
 export async function setMaxTokens(maxTokens: number): Promise<void> {

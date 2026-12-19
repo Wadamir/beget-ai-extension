@@ -11,6 +11,7 @@
 </head>
 
 <body data-font-size="{{FONT_SIZE}}" data-font-family="{{FONT_FAMILY}}" data-active-model="{{ACTIVE_MODEL}}"
+    data-reasoning-effort="{{REASONING_EFFORT}}"
     data-models="{{MODELS_JSON}}" data-locale="{{LOCALE}}" data-i18n="{{I18N_JSON}}">
     <header>
         <strong>Beget AI Chat</strong>
@@ -47,6 +48,15 @@
                 </button>
                 <div class="select-wrapper">
                     <select id="modelSelect" class="model-select"></select>
+                </div>
+                <div class="select-wrapper">
+                    <select id="reasoningEffortSelect" class="model-select" title="Reasoning effort"
+                        aria-label="Reasoning effort">
+                        <option value="auto">Auto</option>
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                    </select>
                 </div>
             </div>
             <div class="right-actions">
