@@ -6,11 +6,26 @@
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
 
-	let models = JSON.parse(document.body.dataset.models || "[]");
+	const SCROLL_NEAR_BOTTOM_PX = 32;
+	const SEARCH_DEBOUNCE_MS = 150;
+	const COPY_FEEDBACK_MS = 1500;
+	const MAX_VISIBLE_LINES = 11;
+
+	function parseJsonDataset(value, fallback) {
+		try {
+			return JSON.parse(value || "");
+		} catch {
+			return fallback;
+		}
+	}
+
+	const parsedModels = parseJsonDataset(document.body.dataset.models, []);
+	let models = Array.isArray(parsedModels) ? parsedModels : [];
 	const activeModel = document.body.dataset.activeModel || "";
 	const activeReasoningEffort = document.body.dataset.reasoningEffort || "auto";
 	let locale = document.body.dataset.locale || "en";
-	let i18n = JSON.parse(document.body.dataset.i18n || "{}");
+	const parsedI18n = parseJsonDataset(document.body.dataset.i18n, {});
+	let i18n = parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
 	const modelSelect = document.getElementById("modelSelect");
 	const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
 	const questionEl = document.getElementById("question");
@@ -23,6 +38,44 @@
 	const renameSessionBtn = document.getElementById("renameSession");
 	const sessionSearch = document.getElementById("sessionSearch");
 	const exportSessionBtn = document.getElementById("exportSession");
+	const messages = document.getElementById("messages");
+	const loading = document.getElementById("loading");
+	const activeBadge = document.getElementById("activeBadge");
+	const contextBadgeLabel = document.getElementById("contextBadgeLabel");
+	const contextBadgeIcon = document.getElementById("contextBadgeIcon");
+	const addContextBtn = document.getElementById("addContextBtn");
+	const extraBadges = document.getElementById("extraBadges");
+
+	const requiredElements = [
+		modelSelect,
+		reasoningEffortSelect,
+		questionEl,
+		slashMenu,
+		manageModelsBtn,
+		sendBtn,
+		sessionSelect,
+		newSessionBtn,
+		deleteSessionBtn,
+		renameSessionBtn,
+		sessionSearch,
+		exportSessionBtn,
+		messages,
+		loading,
+		activeBadge,
+		contextBadgeLabel,
+		contextBadgeIcon,
+		addContextBtn,
+		extraBadges,
+	];
+	if (requiredElements.some((element) => !element)) {
+		return;
+	}
+
+	function t(key, fallback) {
+		const value = i18n[key];
+		return typeof value === "string" && value ? value : fallback;
+	}
+
 	let resizeQuestionFrame = null;
 	const resizeQuestion = () => {
 		if (resizeQuestionFrame !== null) {
@@ -36,7 +89,7 @@
 			const paddingBottom = Number.parseFloat(style.paddingBottom) || 0;
 			const verticalPadding = paddingTop + paddingBottom;
 			const minHeight = lineHeight + verticalPadding;
-			const maxHeight = lineHeight * 11 + verticalPadding;
+			const maxHeight = lineHeight * MAX_VISIBLE_LINES + verticalPadding;
 
 			questionEl.style.height = "auto";
 			const nextHeight = Math.min(maxHeight, Math.max(minHeight, questionEl.scrollHeight));
@@ -45,46 +98,48 @@
 		});
 	};
 	function applyTranslations() {
-		questionEl.placeholder = i18n.messagePlaceholder || "";
-		questionEl.title = i18n.message || "";
-		questionEl.setAttribute("aria-label", i18n.message || "");
-		slashMenu.setAttribute("aria-label", i18n.slashCommands || "");
-		manageModelsBtn.title = i18n.manageModels || "";
-		manageModelsBtn.setAttribute("aria-label", i18n.manageModels || "");
-		modelSelect.title = i18n.model || "";
-		reasoningEffortSelect.title = i18n.reasoningEffort || "Reasoning effort";
-		reasoningEffortSelect.setAttribute("aria-label", i18n.reasoningEffort || "Reasoning effort");
-		reasoningEffortSelect.options[0].textContent = i18n.reasoningAuto || "Auto";
-		reasoningEffortSelect.options[1].textContent = i18n.reasoningLow || "Low";
-		reasoningEffortSelect.options[2].textContent = i18n.reasoningMedium || "Medium";
-		reasoningEffortSelect.options[3].textContent = i18n.reasoningHigh || "High";
-		sendBtn.title = i18n.send || "";
-		sendBtn.setAttribute("aria-label", i18n.send || "");
-		sessionSelect.title = i18n.sessionTitle || "Chat sessions";
-		sessionSelect.setAttribute("aria-label", i18n.sessionTitle || "Chat sessions");
-		sessionSearch.placeholder = i18n.search || "Search";
-		sessionSearch.setAttribute("aria-label", i18n.search || "Search");
-		exportSessionBtn.title = i18n.exportChat || "Export";
-		exportSessionBtn.setAttribute("aria-label", i18n.exportChat || "Export");
-		newSessionBtn.title = i18n.newChat || "New chat";
-		newSessionBtn.setAttribute("aria-label", i18n.newChat || "New chat");
-		deleteSessionBtn.title = i18n.deleteSession || "Delete current chat";
-		deleteSessionBtn.setAttribute("aria-label", i18n.deleteSession || "Delete current chat");
-		renameSessionBtn.title = i18n.renameChat || "Rename chat";
-		renameSessionBtn.setAttribute("aria-label", i18n.renameChat || "Rename chat");
+		questionEl.placeholder = t("messagePlaceholder", "");
+		questionEl.title = t("message", "");
+		questionEl.setAttribute("aria-label", t("message", ""));
+		slashMenu.setAttribute("aria-label", t("slashCommands", ""));
+		manageModelsBtn.title = t("manageModels", "");
+		manageModelsBtn.setAttribute("aria-label", t("manageModels", ""));
+		modelSelect.title = t("model", "");
+		reasoningEffortSelect.title = t("reasoningEffort", "Reasoning effort");
+		reasoningEffortSelect.setAttribute("aria-label", t("reasoningEffort", "Reasoning effort"));
+		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
+			const key = option.dataset.i18nKey;
+			option.textContent = t(key, option.textContent);
+		});
+		sendBtn.title = t("send", "");
+		sendBtn.setAttribute("aria-label", t("send", ""));
+		sessionSelect.title = t("sessionTitle", "Chat sessions");
+		sessionSelect.setAttribute("aria-label", t("sessionTitle", "Chat sessions"));
+		sessionSearch.placeholder = t("search", "Search");
+		sessionSearch.setAttribute("aria-label", t("search", "Search"));
+		exportSessionBtn.title = t("exportChat", "Export");
+		exportSessionBtn.setAttribute("aria-label", t("exportChat", "Export"));
+		newSessionBtn.title = t("newChat", "New chat");
+		newSessionBtn.setAttribute("aria-label", t("newChat", "New chat"));
+		deleteSessionBtn.title = t("deleteSession", "Delete current chat");
+		deleteSessionBtn.setAttribute("aria-label", t("deleteSession", "Delete current chat"));
+		renameSessionBtn.title = t("renameChat", "Rename chat");
+		renameSessionBtn.setAttribute("aria-label", t("renameChat", "Rename chat"));
 	}
 	applyTranslations();
 	function formatRoubles(value) {
 		const numericValue = Number(value);
 		const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
-		return new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US", {
-			useGrouping: locale === "ru",
+		const numberLocale = locale === "ru" ? "ru-RU" : locale || "en-US";
+		return new Intl.NumberFormat(numberLocale, {
+			useGrouping: true,
 			minimumFractionDigits: 0,
 			maximumFractionDigits: 2,
 		}).format(safeValue);
 	}
 	function renderModels(list, currentCode) {
 		modelSelect.replaceChildren();
+		const fragment = document.createDocumentFragment();
 		for (const model of list) {
 			const option = document.createElement("option");
 			option.value = model.code;
@@ -93,8 +148,9 @@
 					? ` · ${formatRoubles(model.inputPrice ?? 0)}/${formatRoubles(model.outputPrice ?? 0)} ₽`
 					: "";
 			option.textContent = `${model.name}${priceHint}`;
-			modelSelect.appendChild(option);
+			fragment.appendChild(option);
 		}
+		modelSelect.appendChild(fragment);
 		if (list.some((model) => model.code === currentCode)) {
 			modelSelect.value = currentCode;
 		} else if (list.length > 0) {
@@ -117,15 +173,19 @@
 	function renderSessions(sessions, currentId) {
 		activeSessionId = currentId || "";
 		sessionSelect.replaceChildren();
+		const fragment = document.createDocumentFragment();
 		for (const session of sessions || []) {
 			const option = document.createElement("option");
 			option.value = session.id;
 			option.textContent = session.title || i18n.newChat || "New chat";
 			option.selected = session.id === activeSessionId;
-			sessionSelect.appendChild(option);
+			fragment.appendChild(option);
 		}
+		sessionSelect.appendChild(fragment);
 	}
 	sessionSelect.addEventListener("change", () => {
+		activeSessionId = sessionSelect.value;
+		clearSessionSearchTimer();
 		vscode.postMessage({ type: "switchSession", id: sessionSelect.value });
 	});
 	newSessionBtn.addEventListener("click", () => {
@@ -142,36 +202,35 @@
 		}
 	});
 	let sessionSearchTimer = null;
-	sessionSearch.addEventListener("input", () => {
-		if (sessionSearchTimer) {
+	function clearSessionSearchTimer() {
+		if (sessionSearchTimer !== null) {
 			clearTimeout(sessionSearchTimer);
+			sessionSearchTimer = null;
 		}
+	}
+	sessionSearch.addEventListener("input", () => {
+		clearSessionSearchTimer();
 		sessionSearchTimer = setTimeout(() => {
-			vscode.postMessage({ type: "searchSessions", query: sessionSearch.value });
-		}, 150);
+			sessionSearchTimer = null;
+			vscode.postMessage({ type: "searchSessions", query: sessionSearch.value.trim() });
+		}, SEARCH_DEBOUNCE_MS);
 	});
 	exportSessionBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "exportSession" });
 	});
-	document.getElementById("manageModels").onclick = () => {
+	manageModelsBtn.addEventListener("click", () => {
 		vscode.postMessage({ type: "manageModels" });
-	};
+	});
+	window.addEventListener("blur", clearSessionSearchTimer);
 
-	const messages = document.getElementById("messages");
-	const loading = document.getElementById("loading");
-	function shouldScrollToBottom() {
-		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 32;
+	function isNearBottom() {
+		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < SCROLL_NEAR_BOTTOM_PX;
 	}
 	function scrollToBottomIfNear() {
-		if (shouldScrollToBottom()) {
+		if (isNearBottom()) {
 			messages.scrollTop = messages.scrollHeight;
 		}
 	}
-	const activeBadge = document.getElementById("activeBadge");
-	const contextBadgeLabel = document.getElementById("contextBadgeLabel");
-	const contextBadgeIcon = document.getElementById("contextBadgeIcon");
-	const addContextBtn = document.getElementById("addContextBtn");
-	const extraBadges = document.getElementById("extraBadges");
 	addContextBtn.title = i18n.addContext || "Add context";
 	addContextBtn.setAttribute("aria-label", i18n.addContext || "Add context");
 	addContextBtn.onclick = () => {
@@ -184,11 +243,16 @@
 
 	function formatTime(value) {
 		const date = value ? new Date(value) : new Date();
+		if (Number.isNaN(date.getTime())) {
+			return "—";
+		}
 		return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 	}
 
 	function formatDuration(milliseconds) {
-		const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+		const numericValue = Number(milliseconds);
+		const safeMilliseconds = Number.isFinite(numericValue) ? numericValue : 0;
+		const totalSeconds = Math.max(0, Math.round(safeMilliseconds / 1000));
 		if (totalSeconds < 60) {
 			return `${totalSeconds} ${i18n.seconds || "s"}`;
 		}
@@ -206,86 +270,59 @@
 		return meta;
 	}
 
-	function getFileIcon(fileName) {
+	const FILE_META = {
+		js: { icon: "JS", color: "yellow" },
+		jsx: { icon: "JSX", color: "yellow" },
+		mjs: { icon: "MJS", color: "yellow" },
+		cjs: { icon: "CJS", color: "yellow" },
+		ts: { icon: "TS", color: "blue" },
+		tsx: { icon: "TSX", color: "blue" },
+		c: { icon: "C", color: "blue" },
+		h: { icon: "H", color: "blue" },
+		cpp: { icon: "C++", color: "blue" },
+		css: { icon: "CSS", color: "purple" },
+		less: { icon: "LESS", color: "purple" },
+		kt: { icon: "KT", color: "purple" },
+		scss: { icon: "SCSS", color: "pink" },
+		sass: { icon: "SASS", color: "pink" },
+		html: { icon: "HTML", color: "orange" },
+		htm: { icon: "HTML", color: "orange" },
+		rs: { icon: "RS", color: "orange" },
+		swift: { icon: "SWIFT", color: "orange" },
+		go: { icon: "GO", color: "cyan" },
+		sql: { icon: "SQL", color: "cyan" },
+		py: { icon: "PY", color: "green" },
+		cs: { icon: "C#", color: "green" },
+		sh: { icon: "SH", color: "green" },
+		bash: { icon: "SH", color: "green" },
+		zsh: { icon: "SH", color: "green" },
+		vue: { icon: "VUE", color: "green" },
+		svelte: { icon: "SV", color: "orange" },
+		rb: { icon: "RB", color: "red" },
+		java: { icon: "JAVA", color: "red" },
+		php: { icon: "PHP", color: "indigo" },
+		json: { icon: "{}", color: "gray" },
+		md: { icon: "MD", color: "gray" },
+		xml: { icon: "XML", color: "gray" },
+		yaml: { icon: "YML", color: "red" },
+		yml: { icon: "YML", color: "red" },
+		toml: { icon: "TOML", color: "gray" },
+	};
+
+	function getFileMeta(fileName) {
 		const extension = fileName.includes(".") ? fileName.split(".").pop().toLowerCase() : "";
-		const fileTypes = {
-			js: "JS",
-			jsx: "JSX",
-			mjs: "MJS",
-			cjs: "CJS",
-			ts: "TS",
-			tsx: "TSX",
-			css: "CSS",
-			scss: "SCSS",
-			sass: "SASS",
-			less: "LESS",
-			html: "HTML",
-			htm: "HTML",
-			json: "{}",
-			md: "MD",
-			py: "PY",
-			rb: "RB",
-			php: "PHP",
-			java: "JAVA",
-			c: "C",
-			h: "H",
-			cpp: "C++",
-			cs: "C#",
-			go: "GO",
-			rs: "RS",
-			swift: "SWIFT",
-			kt: "KT",
-			sh: "SH",
-			bash: "SH",
-			zsh: "SH",
-			sql: "SQL",
-			vue: "VUE",
-			svelte: "SV",
-			xml: "XML",
-			yaml: "YML",
-			yml: "YML",
-			toml: "TOML",
+		return FILE_META[extension] || {
+			icon: extension ? extension.toUpperCase().slice(0, 3) : "FILE",
+			color: "gray",
 		};
-		return fileTypes[extension] || (extension ? extension.toUpperCase().slice(0, 4) : "FILE");
+	}
+
+	function getFileIcon(fileName) {
+		return getFileMeta(fileName).icon;
 	}
 
 	function getFileIconColor(fileName) {
-		const extension = fileName.includes(".") ? fileName.split(".").pop().toLowerCase() : "";
-		const colors = {
-			js: "yellow",
-			jsx: "yellow",
-			mjs: "yellow",
-			cjs: "yellow",
-			ts: "blue",
-			tsx: "blue",
-			c: "blue",
-			h: "blue",
-			cpp: "blue",
-			css: "purple",
-			less: "purple",
-			kt: "purple",
-			scss: "pink",
-			sass: "pink",
-			html: "orange",
-			htm: "orange",
-			rs: "orange",
-			swift: "orange",
-			go: "cyan",
-			sql: "cyan",
-			py: "green",
-			cs: "green",
-			sh: "green",
-			bash: "green",
-			zsh: "green",
-			vue: "green",
-			svelte: "orange",
-			rb: "red",
-			java: "red",
-			php: "indigo",
-			yaml: "red",
-			yml: "red",
-		};
-		return colors[extension] || "gray";
+		return getFileMeta(fileName).color;
 	}
 
 	async function copyText(button, text) {
@@ -295,11 +332,33 @@
 			const textarea = document.createElement("textarea");
 			textarea.value = text;
 			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
+			textarea.style.left = "-9999px";
+			textarea.style.top = "0";
+			textarea.setAttribute("aria-hidden", "true");
+			const activeElement = document.activeElement;
+			const selection = window.getSelection();
+			const ranges = [];
+			if (selection) {
+				for (let index = 0; index < selection.rangeCount; index++) {
+					ranges.push(selection.getRangeAt(index).cloneRange());
+				}
+			}
 			document.body.appendChild(textarea);
-			textarea.select();
-			document.execCommand("copy");
-			textarea.remove();
+			try {
+				textarea.select();
+				document.execCommand("copy");
+			} finally {
+				textarea.remove();
+				if (selection) {
+					selection.removeAllRanges();
+					for (const range of ranges) {
+						selection.addRange(range);
+					}
+				}
+				if (activeElement instanceof HTMLElement) {
+					activeElement.focus();
+				}
+			}
 		}
 		button.classList.add("copied");
 		button.title = i18n.copied || "Copied";
@@ -308,7 +367,7 @@
 			button.classList.remove("copied");
 			button.title = i18n.copy || "Copy answer";
 			button.setAttribute("aria-label", i18n.copy || "Copy answer");
-		}, 1500);
+		}, COPY_FEEDBACK_MS);
 	}
 
 	function createCopyButton(text) {
@@ -573,7 +632,7 @@
 	resizeQuestion();
 	syncSendState(); // Send button disabled initially if blank
 
-	document.getElementById("send").onclick = send;
+	sendBtn.addEventListener("click", send);
 	questionEl.addEventListener("keydown", (event) => {
 		if (!slashMenu.hidden && filteredCommands.length > 0) {
 			if (event.key === "ArrowDown") {
@@ -609,6 +668,7 @@
 	window.addEventListener("message", (event) => {
 		const message = event.data;
 		if (message.type === "hydrate") {
+			clearSessionSearchTimer();
 			if (message.activeModel) {
 				renderModels(models, message.activeModel);
 			}
@@ -743,6 +803,7 @@
 			}
 		}
 		if (message.type === "sessionsUpdated") {
+			clearSessionSearchTimer();
 			renderSessions(message.sessions || [], message.activeSessionId || "");
 		}
 		if (message.type === "modelSelected") {
