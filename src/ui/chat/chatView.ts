@@ -134,7 +134,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private readonly sessionApprovals = new Set<string>();
 	private readonly pendingToolApprovals = new Map<
 		string,
-		{ resolve: (decision: AgentApprovalDecision) => void }
+		{ toolName: string; resolve: (decision: AgentApprovalDecision) => void }
 	>();
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly attachments = new Map<
@@ -420,7 +420,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "toolPermissionResponse":
 				if (message.decision === "allow_all") {
-					this.sessionApprovals.add(message.requestId);
+					const pending = this.pendingToolApprovals.get(message.requestId);
+					if (pending) {
+						this.sessionApprovals.add(pending.toolName);
+					}
 				}
 				this.pendingToolApprovals.get(message.requestId)?.resolve(
 					message.decision === "allow_all" ? "allow" : message.decision,
@@ -1324,11 +1327,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
 				: "";
 		const approvalKey = `${call.function.name}:${path}`;
-		if (this.sessionApprovals.has(approvalKey)) {
+		if (
+			this.sessionApprovals.has(call.function.name) ||
+			this.sessionApprovals.has("*")
+		) {
 			return "allow";
 		}
 		return await new Promise<AgentApprovalDecision>((resolve) => {
-			this.pendingToolApprovals.set(approvalKey, { resolve });
+			this.pendingToolApprovals.set(approvalKey, {
+				toolName: call.function.name,
+				resolve,
+			});
 			this.post({
 				type: "toolPermissionRequest",
 				requestId: approvalKey,

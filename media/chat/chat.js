@@ -590,8 +590,9 @@
 	modeMenu.addEventListener("click", (event) => {
 		const item = event.target.closest("[data-chat-mode]");
 		if (!item || item.disabled) return;
-		if (item.dataset.chatMode === "ask") {
-			setActiveMode("ask");
+		const selectedMode = item.dataset.chatMode;
+		if (selectedMode === "ask" || selectedMode === "agent") {
+			setActiveMode(selectedMode);
 			closeModeMenu();
 		}
 	});
