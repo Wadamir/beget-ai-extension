@@ -117,6 +117,9 @@ npm run package
 | `begetAi.model` | `deepseek-v4.1-flash-1017` | Точный идентификатор модели в API |
 | `begetAi.models` | DeepSeek V4.1 Flash 1017 | Модели в выпадающем списке чата |
 | `begetAi.maxTokens` | `2000` | Максимальное количество токенов ответа |
+| `begetAi.maxContextChars` | `20000` | Устаревший лимит контекста в символах |
+| `begetAi.maxContextTokens` | `20000` | Максимальный контекст в оценочных токенах |
+| `begetAi.reasoningEffort` | `auto` | Уровень рассуждений: `auto`, `low`, `medium` или `high` |
 | `begetAi.timeoutSeconds` | `300` | Таймаут запроса в секундах |
 | `begetAi.chatFontSize` | `13` | Размер шрифта чата |
 | `begetAi.chatFontFamily` | Шрифт VS Code | Дополнительное семейство шрифта чата |
@@ -230,11 +233,14 @@ API-ключ не хранится в настройках. Выполните *
     ├── chat/
     │   └── sessionStore.ts
     ├── config/
-    │   ├── env.ts
     │   ├── localization.ts
     │   └── settings.ts
     ├── services/
     │   └── begetAi.ts
+    ├── utils/
+    │   ├── chatPure.ts
+    │   ├── contextSecurity.ts
+    │   └── workspaceFiles.ts
     ├── commands/
     │   ├── index.ts
     │   ├── askCode.ts

@@ -111,6 +111,9 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.model`          | `deepseek-v4.1-flash-1017`     | API model identifier              |
 | `begetAi.models`         | DeepSeek V4.1 Flash 1017       | Models shown in the chat selector |
 | `begetAi.maxTokens`      | `2000`                         | Maximum response tokens           |
+| `begetAi.maxContextChars`| `20000`                        | Deprecated legacy context limit in characters |
+| `begetAi.maxContextTokens`| `20000`                      | Maximum context length in estimated tokens |
+| `begetAi.reasoningEffort`| `auto`                         | Reasoning effort: `auto`, `low`, `medium`, or `high` |
 | `begetAi.timeoutSeconds` | `300`                          | Request timeout in seconds        |
 | `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
 | `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
@@ -222,11 +225,14 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
     ├── chat/
     │   └── sessionStore.ts
     ├── config/
-    │   ├── env.ts
     │   ├── localization.ts
     │   └── settings.ts
     ├── services/
     │   └── begetAi.ts
+    ├── utils/
+    │   ├── chatPure.ts
+    │   ├── contextSecurity.ts
+    │   └── workspaceFiles.ts
     ├── commands/
     │   ├── index.ts
     │   ├── askCode.ts
