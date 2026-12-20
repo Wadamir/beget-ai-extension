@@ -93,6 +93,43 @@
 							/>
 						</svg>
 					</button>
+					<div class="mode-control">
+						<button
+							id="modeButton"
+							class="mode-button"
+							type="button"
+							aria-haspopup="menu"
+							aria-expanded="false"
+						>
+							<span id="modeButtonLabel">Ask</span>
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								width="10"
+								height="10"
+								fill="currentColor"
+								viewBox="0 0 16 16"
+								aria-hidden="true"
+							>
+								<path d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708" />
+							</svg>
+						</button>
+						<div id="modeMenu" class="mode-menu" role="menu" hidden>
+							<button class="mode-menu-item" type="button" role="menuitem" data-chat-mode="agent" disabled>
+								<span class="mode-menu-icon" aria-hidden="true">◇</span>
+								<span data-i18n-key="modeAgent" data-fallback-text="Agent">Agent</span>
+							</button>
+							<button
+								class="mode-menu-item selected"
+								type="button"
+								role="menuitem"
+								data-chat-mode="ask"
+								aria-current="true"
+							>
+								<span class="mode-menu-icon" aria-hidden="true">?</span>
+								<span data-i18n-key="modeAsk" data-fallback-text="Ask">Ask</span>
+							</button>
+						</div>
+					</div>
 					<div class="select-wrapper">
 						<select id="modelSelect" class="model-select"></select>
 					</div>

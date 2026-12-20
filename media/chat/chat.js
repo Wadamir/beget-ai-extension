@@ -74,6 +74,7 @@
 		: [];
 	let activeModel = body.dataset.activeModel || "";
 	let activeReasoningEffort = body.dataset.reasoningEffort || "auto";
+	let activeMode = "ask";
 	let locale = body.dataset.locale || "en";
 	let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
 	let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "20000", 10);
@@ -86,6 +87,9 @@
 	const questionEl = document.getElementById("question");
 	const slashMenu = document.getElementById("slashMenu");
 	const manageModelsBtn = document.getElementById("manageModels");
+	const modeButton = document.getElementById("modeButton");
+	const modeButtonLabel = document.getElementById("modeButtonLabel");
+	const modeMenu = document.getElementById("modeMenu");
 	const maxResponseLengthBtn = document.getElementById("maxResponseLength");
 	const maxContextLengthBtn = document.getElementById("maxContextLength");
 	const modelPricing = document.getElementById("modelPricing");
@@ -111,6 +115,9 @@
 		["question", questionEl],
 		["slashMenu", slashMenu],
 		["manageModels", manageModelsBtn],
+		["modeButton", modeButton],
+		["modeButtonLabel", modeButtonLabel],
+		["modeMenu", modeMenu],
 		["maxResponseLength", maxResponseLengthBtn],
 		["maxContextLength", maxContextLengthBtn],
 		["modelPricing", modelPricing],
@@ -241,6 +248,18 @@
 		setAriaLabel(questionEl, "message", messageLabel);
 		setAriaLabel(slashMenu, "slashCommands", "Slash commands");
 		setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
+		setActiveMode(activeMode);
+		setAriaLabel(modeButton, "modeAsk", "Ask");
+		modeMenu.querySelectorAll("[data-i18n-key]").forEach((item) => {
+			const key = item.dataset.i18nKey;
+			if (item.dataset.fallbackText === undefined) {
+				item.dataset.fallbackText = item.textContent;
+			}
+			const label = item.querySelector("span:last-child");
+			if (label) {
+				label.textContent = t(key, item.dataset.fallbackText);
+			}
+		});
 		setAriaLabel(maxResponseLengthBtn, "maximumResponseLength", "Maximum response length");
 		setAriaLabel(maxContextLengthBtn, "maximumContextLength", "Maximum context length");
 		setAriaLabel(modelSelect, "model", "Beget AI model");
@@ -538,6 +557,43 @@
 		addContextBtn.setAttribute("aria-expanded", "false");
 	}
 
+	function closeModeMenu() {
+		modeMenu.hidden = true;
+		modeButton.setAttribute("aria-expanded", "false");
+	}
+
+	function setActiveMode(mode) {
+		activeMode = mode === "agent" ? "agent" : "ask";
+		modeButtonLabel.textContent = t(activeMode === "agent" ? "modeAgent" : "modeAsk", activeMode === "agent" ? "Agent" : "Ask");
+		modeMenu.querySelectorAll("[data-chat-mode]").forEach((item) => {
+			const selected = item.dataset.chatMode === activeMode;
+			item.classList.toggle("selected", selected);
+			if (selected) {
+				item.setAttribute("aria-current", "true");
+			} else {
+				item.removeAttribute("aria-current");
+			}
+		});
+	}
+
+	modeButton.addEventListener("click", () => {
+		const willOpen = modeMenu.hidden;
+		modeMenu.hidden = !willOpen;
+		modeButton.setAttribute("aria-expanded", String(willOpen));
+		if (willOpen) {
+			modeMenu.querySelector(".mode-menu-item:not(:disabled)")?.focus();
+		}
+	});
+
+	modeMenu.addEventListener("click", (event) => {
+		const item = event.target.closest("[data-chat-mode]");
+		if (!item || item.disabled) return;
+		if (item.dataset.chatMode === "ask") {
+			setActiveMode("ask");
+			closeModeMenu();
+		}
+	});
+
 	addContextBtn.setAttribute("aria-haspopup", "menu");
 	addContextBtn.setAttribute("aria-expanded", "false");
 	addContextBtn.addEventListener("click", () => {
@@ -564,11 +620,18 @@
 		if (!attachmentMenu.hidden && !event.target.closest("#attachmentMenu, #addContextBtn")) {
 			closeAttachmentMenu();
 		}
+		if (!modeMenu.hidden && !event.target.closest("#modeMenu, #modeButton")) {
+			closeModeMenu();
+		}
 	});
 	document.addEventListener("keydown", (event) => {
 		if (event.key === "Escape" && !attachmentMenu.hidden) {
 			closeAttachmentMenu();
 			addContextBtn.focus();
+		}
+		if (event.key === "Escape" && !modeMenu.hidden) {
+			closeModeMenu();
+			modeButton.focus();
 		}
 	});
 	let loadingTimer = null;
@@ -729,18 +792,22 @@
 		}
 		button.dataset.copyTimer = String(setTimeout(() => {
 			button.classList.remove("copied");
-			button.title = t("copy", "Copy answer");
-			button.setAttribute("aria-label", t("copy", "Copy answer"));
+			const labelKey = button.dataset.copyLabelKey || "copy";
+			const fallbackLabel = button.dataset.copyFallbackLabel || "Copy answer";
+			button.title = t(labelKey, fallbackLabel);
+			button.setAttribute("aria-label", t(labelKey, fallbackLabel));
 			delete button.dataset.copyTimer;
 		}, COPY_FEEDBACK_MS));
 	}
 
-	function createCopyButton(text) {
+	function createCopyButton(text, labelKey = "copy", fallbackLabel = "Copy answer") {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "copy-btn";
-		button.title = t("copy", "Copy answer");
-		button.setAttribute("aria-label", t("copy", "Copy answer"));
+		button.dataset.copyLabelKey = labelKey;
+		button.dataset.copyFallbackLabel = fallbackLabel;
+		button.title = t(labelKey, fallbackLabel);
+		button.setAttribute("aria-label", t(labelKey, fallbackLabel));
 		button.innerHTML = `
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                 <path fill-rule="evenodd" d="M4 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z"/>
@@ -864,23 +931,27 @@
 			const toolbar = document.createElement("div");
 			toolbar.className = "code-actions";
 
-			const diffBtn = document.createElement("button");
-			diffBtn.textContent = t("applyDiff", "Apply (Diff)");
-			diffBtn.title = t("applyDiff", "Apply (Diff)");
-			diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
-			diffBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.applyDiff, text: cleanCode }));
-
-			const insertBtn = document.createElement("button");
-			insertBtn.className = "secondary";
-			insertBtn.textContent = t("insert", "Insert");
-			insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
-			insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
-			insertBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.insert, text: cleanCode }));
-
 			const pre = document.createElement("pre");
 			pre.textContent = cleanCode;
 
-			toolbar.append(diffBtn, insertBtn);
+			if (metadata?.mode === "agent") {
+				const diffBtn = document.createElement("button");
+				diffBtn.textContent = t("applyDiff", "Apply (Diff)");
+				diffBtn.title = t("applyDiff", "Apply (Diff)");
+				diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
+				diffBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.applyDiff, text: cleanCode }));
+
+				const insertBtn = document.createElement("button");
+				insertBtn.className = "secondary";
+				insertBtn.textContent = t("insert", "Insert");
+				insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
+				insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
+				insertBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.insert, text: cleanCode }));
+
+				toolbar.append(diffBtn, insertBtn);
+			} else {
+				toolbar.appendChild(createCopyButton(cleanCode, "copyCode", "Copy code"));
+			}
 			wrapper.append(toolbar, pre);
 			bubble.appendChild(wrapper);
 			lastIndex = codePattern.lastIndex;
@@ -961,7 +1032,7 @@
 		}
 		postMessage({
 			type: MESSAGE_TYPES.send,
-			request: { question: value },
+			request: { question: value, mode: activeMode },
 		});
 		questionEl.value = "";
 		resizeQuestion();
@@ -1114,6 +1185,18 @@
 				renderModels(models, message.activeModel);
 			}
 			renderSessions(message.sessions || [], message.activeSessionId || "");
+			let hydratedMode = "ask";
+			for (const historyMessage of [...(message.messages || [])].reverse()) {
+				if (historyMessage.role === "assistant" && historyMessage.metadata?.mode === "agent") {
+					hydratedMode = "agent";
+					break;
+				}
+				if (historyMessage.role === "assistant" && historyMessage.metadata?.mode === "ask") {
+					hydratedMode = "ask";
+					break;
+				}
+			}
+			setActiveMode(hydratedMode);
 			messages.replaceChildren();
 			for (const historyMessage of message.messages || []) {
 				if (historyMessage.role === "user" || historyMessage.role === "assistant") {

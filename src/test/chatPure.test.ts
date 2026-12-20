@@ -23,7 +23,7 @@ import {
 } from "../utils/contextSecurity";
 
 test("formatReviewSourceSummary lists files and line counts", () => {
-	assert.equal(
+	assert.deepEqual(
 		formatReviewSourceSummary(
 			[
 				{
@@ -120,12 +120,26 @@ test("gitignore rules support negation and nested directories", () => {
 import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
 
 test("parseChatWebviewMessage validates input lengths", () => {
-	assert.equal(
+	assert.deepEqual(
 		parseChatWebviewMessage({
 			type: "send",
-			request: { question: "x".repeat(CHAT_INPUT_LIMITS.question) },
-		})?.type,
-		"send",
+			request: { question: "x".repeat(CHAT_INPUT_LIMITS.question), mode: "ask" },
+		}),
+		{ type: "send", request: { question: "x".repeat(CHAT_INPUT_LIMITS.question), mode: "ask" } },
+	);
+	assert.deepEqual(
+		parseChatWebviewMessage({
+			type: "send",
+			request: { question: "Проверь код", mode: "agent" },
+		}),
+		{ type: "send", request: { question: "Проверь код", mode: "agent" } },
+	);
+	assert.deepEqual(
+		parseChatWebviewMessage({
+			type: "send",
+			request: { question: "Проверь код", mode: "invalid" },
+		}),
+		{ type: "send", request: { question: "Проверь код", mode: "ask" } },
 	);
 	assert.equal(
 		parseChatWebviewMessage({
@@ -259,10 +273,10 @@ test("parseSlashCommand parses command and argument", () => {
 });
 
 test("buildSmartSessionTitle combines commands, questions, files and selections", () => {
-	assert.equal(buildSmartSessionTitle("/review", "src/chat/chatView.ts"), "/review · chatView.ts");
+	assert.equal(buildSmartSessionTitle("/review", "src/chat/chatView.ts"), "Review · chatView.ts");
 	assert.equal(
 		buildSmartSessionTitle("/review", "src/chat/chatView.ts", 120, 180, true),
-		"/review · chatView.ts:120-180",
+		"Review · chatView.ts:120-180",
 	);
 	assert.equal(
 		buildSmartSessionTitle("почему падает?", "begetAi.ts"),
@@ -270,7 +284,7 @@ test("buildSmartSessionTitle combines commands, questions, files and selections"
 	);
 	assert.equal(
 		buildSmartSessionTitle("/fix исправить ошибку", "C:\\src\\sessionStore.ts"),
-		"sessionStore.ts · /fix исправить ошибку",
+		"Fix: исправить ошибку · sessionStore.ts",
 	);
 });
 

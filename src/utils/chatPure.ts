@@ -142,6 +142,11 @@ export function truncateTextByTokens(text: string, maxTokens: number): string {
 	return `${characters.slice(0, low).join("")}${marker}`;
 }
 
+export function truncateSessionTitle(title: string): string {
+	const points = Array.from(title.replace(/\s+/g, " ").trim());
+	return points.length <= 120 ? points.join("") : `${points.slice(0, 119).join("")}…`;
+}
+
 export function buildSmartSessionTitle(
 	displayQuestion: string,
 	filePath?: string,
@@ -150,13 +155,29 @@ export function buildSmartSessionTitle(
 	isSelection = false,
 ): string {
 	const question = displayQuestion.replace(/\s+/g, " ").trim();
+	const slashCommand = parseSlashCommand(question);
+	const commandLabels: Record<string, string> = {
+		remember: "Remember",
+		rules: "Rules",
+		explain: "Explain",
+		fix: "Fix",
+		tests: "Tests",
+		review: "Review",
+		clear: "New context",
+	};
+	const baseLabel = slashCommand
+		? slashCommand.argument
+			? `${commandLabels[slashCommand.command] || "Run"}: ${slashCommand.argument}`
+			: `${commandLabels[slashCommand.command] || "Chat"}${filePath ? "" : " code"}`
+		: question;
+
 	if (!filePath) {
-		return question;
+		return truncateSessionTitle(baseLabel);
 	}
 	const normalizedPath = filePath.replace(/\\/g, "/");
 	let fileLabel = normalizedPath.split("/").pop()?.trim() || "";
 	if (!fileLabel) {
-		return question;
+		return truncateSessionTitle(baseLabel);
 	}
 	if (
 		isSelection &&
@@ -168,11 +189,8 @@ export function buildSmartSessionTitle(
 		fileLabel += startLine === endLine ? `:${startLine}` : `:${startLine}-${endLine}`;
 	}
 
-	const slashCommand = parseSlashCommand(question);
-	if (slashCommand && !slashCommand.argument) {
-		return `${question} · ${fileLabel}`;
-	}
-	return `${fileLabel} · ${question}`;
+	const title = slashCommand ? `${baseLabel} · ${fileLabel}` : `${fileLabel} · ${baseLabel}`;
+	return truncateSessionTitle(title);
 }
 
 const THINK_TAG_NAMES = ["think", "thinking", "analysis", "analysis_channel", "reasoning"] as const;

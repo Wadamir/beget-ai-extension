@@ -8,9 +8,11 @@ export const CHAT_INPUT_LIMITS = {
 	modelCode: 256,
 } as const;
 
+export type ChatMode = "ask" | "agent";
+
 export type ChatWebviewMessage =
 	| { type: "ready" }
-	| { type: "send"; request: { question: string } }
+	| { type: "send"; request: { question: string; mode: ChatMode } }
 	| { type: "clear" }
 	| { type: "newSession" }
 	| { type: "switchSession"; id: string }
@@ -60,7 +62,9 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 			return { type: raw.type };
 		case "send":
 			if (isRecord(raw.request) && isLimitedString(raw.request.question, CHAT_INPUT_LIMITS.question)) {
-				return { type: "send", request: { question: raw.request.question } };
+				const mode: ChatMode =
+					raw.request.mode === "agent" || raw.request.mode === "ask" ? raw.request.mode : "ask";
+				return { type: "send", request: { question: raw.request.question, mode } };
 			}
 			return undefined;
 		case "switchSession":

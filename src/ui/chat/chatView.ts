@@ -50,10 +50,11 @@ import {
 	parseGitIgnoreRules,
 } from "../../utils/contextSecurity";
 import { EXCLUDED_WORKSPACE_GLOB, hasExcludedWorkspaceFolder } from "../../utils/workspaceFiles";
-import { ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
+import { ChatMode, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 
 export interface ChatRequest {
 	question: string;
+	mode: ChatMode;
 }
 
 export type BegetAiServiceFactory = (config: EnvironmentConfig) => BegetAiService;
@@ -788,7 +789,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				[
 					{
 						role: "system",
-						content: getSystemPrompt(this.buildSystemPrompt()),
+						content: getSystemPrompt(this.buildSystemPrompt(request.mode)),
 					},
 					...messagesForRequest,
 				],
@@ -811,6 +812,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.sessions.removeLastMessage(requestSessionId, "user");
 				}
 				if (this.sessions.activeSession?.id === requestSessionId) {
+					this.post({ type: "loading", loading: false });
 					this.postHydratedState();
 					this.post({ type: "error", text });
 				}
@@ -835,6 +837,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				tokens: usage?.totalTokens ?? 0,
 				cost: costLabel,
 				duration: formatLocalizedDuration(durationMilliseconds),
+				mode: request.mode,
 			};
 			this.sessions.appendMessage(requestSessionId, {
 				role: "assistant",
@@ -1246,13 +1249,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		return normalizeChatRules(rules);
 	}
 
-	private buildSystemPrompt(): string {
+	private buildSystemPrompt(mode: ChatMode): string {
 		const rules = this.getChatRules();
 		const base = getBaseSystemPrompt();
+		const modeInstruction =
+			mode === "agent"
+				? "You are working in Agent mode. Use available file-reading and search tools when needed, and return complete code blocks ready for Apply (Diff)."
+				: "You are working in Ask mode: provide precise code consultation and explanations, and do not rewrite entire files unless directly asked.";
+		const withMode = `${base}\n\n${modeInstruction}`;
 		if (!rules.length) {
-			return base;
+			return withMode;
 		}
-		return `${base}\n\nPersistent user rules:\n${rules.map((rule) => `- ${rule}`).join("\n")}`;
+		return `${withMode}\n\nPersistent user rules:\n${rules.map((rule) => `- ${rule}`).join("\n")}`;
 	}
 
 	private async insertText(text: string): Promise<void> {

@@ -13,9 +13,11 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - Live context badge showing the current file and selection range.
 - Persistent chat sessions stored in VS Code workspace state.
 - A session selector in the chat header, plus buttons to create or delete a session.
+- An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` is currently shown as unavailable.
+- In `Ask` mode, code blocks show only a compact copy button. `Apply (Diff)` and `Insert` are shown for `Agent`-mode answers.
 - Up to 50 most recently updated sessions are retained.
 - Cancel and restart controls.
-- Answer metadata with model name, token count, request duration, and calculated cost when pricing is configured.
+- Answer metadata with model name, mode, token count, request duration, and calculated cost when pricing is configured.
 - Send with the button or `Enter`; use `Shift+Enter` for a new line.
 - Insert an answer, or individual code blocks, directly into the editor.
 - Preview code changes in VS Code's standard diff view before applying them.
@@ -50,6 +52,7 @@ The chat composer supports these commands:
 | `/explain [question]`   | Explain the selected code or file                 |
 | `/fix [requirements]`   | Find and fix issues in the selected code or file  |
 | `/tests [requirements]` | Generate unit tests for the selected code or file |
+| `/review [requirements]` | Review the selected code or file pragmatically |
 | `/clear`                | Archive the conversation as a session and start a new one |
 
 Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` does not delete saved rules; it creates a new chat session and leaves the previous session available in the session selector.
@@ -60,7 +63,14 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 - The workspace session list is available to the chat view without sending conversation data outside the Beget API request flow.
 - Use the session selector in the header to switch between conversations.
 - Use `+` to create an empty session or the trash button to delete the active session.
-- Chat responses preserve timestamps and response metadata, including model, token count, cost, and duration.
+- Chat responses preserve timestamps and response metadata, including mode, model, token count, cost, and duration.
+- Session titles are generated from the first question or slash command and include the relevant file name and selection range when available.
+
+### Chat modes
+
+- **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
+- **Agent** is reserved for future tool-assisted editing and file operations. It is currently disabled in the mode menu.
+- The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
 
 ### Internationalization
 
@@ -160,8 +170,8 @@ The result is displayed in the assistant message metadata. It is an estimate bas
 4. Enter a question or a slash command.
 5. Send the request with `Enter` or the send button.
 6. Continue the conversation; code context is included automatically.
-7. Use **Apply (Diff)** to inspect an answer's code block before changes are applied.
-8. Use **Insert** to place a code block at the editor cursor.
+7. In **Ask** mode, use the compact copy button above a code block.
+8. When **Agent** mode is available, use **Apply (Diff)** to inspect changes or **Insert** to place a block at the editor cursor.
 9. Use the session selector in the header to switch conversations, or create/delete sessions with `+` and the trash button.
 
 When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.

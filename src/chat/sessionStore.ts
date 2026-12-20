@@ -7,6 +7,7 @@ export interface ChatMessageMetadata {
 	tokens?: number;
 	cost?: string;
 	duration?: string;
+	mode?: "ask" | "agent";
 	cancelled?: boolean;
 }
 
