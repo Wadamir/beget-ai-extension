@@ -394,7 +394,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					} else {
 						try {
 							const relPath = vscode.workspace
-								.asRelativePath(target.document.uri, true)
+								.asRelativePath(target.document.uri, false)
 								.replace(/\\/g, "/");
 							const gitIgnoreRules = await this.loadGitIgnoreRules();
 							const stat = await vscode.workspace.fs.stat(target.document.uri);
@@ -492,7 +492,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 				for (const uri of selected) {
 					try {
-						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+						const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 						if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
 							continue;
 						}
@@ -521,7 +521,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 				for (const uri of selected) {
 					try {
-						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+						const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 						await vscode.workspace.fs.stat(uri);
 						const id = makeAttachmentId("folder", uri);
 						this.attachments.set(id, {
@@ -555,7 +555,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		for (const uri of gitIgnoreFiles) {
 			try {
 				const bytes = await vscode.workspace.fs.readFile(uri);
-				const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+				const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 				const baseDir = path.posix.dirname(relPath) === "." ? "" : path.posix.dirname(relPath);
 				rules.push(...parseGitIgnoreRules(Buffer.from(bytes).toString("utf8"), baseDir));
 			} catch {
@@ -773,7 +773,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const contextReference =
 				target && codeContext
 					? {
-							filePath: vscode.workspace.asRelativePath(target.document.uri, true),
+							filePath: vscode.workspace.asRelativePath(target.document.uri, false),
 							startLine: target.selection.isEmpty ? 1 : target.selection.start.line + 1,
 							endLine: target.selection.isEmpty
 								? target.document.lineCount
@@ -960,7 +960,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		if (target) {
 			try {
-				const relPath = vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/");
+				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
 				if (
@@ -990,7 +990,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						.split(/\r\n|\r|\n/)
 						.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length
 				: target.document.lineCount;
-			const relPath = vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/");
+			const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 			const maxContextTokens = getMaxContextTokens();
 			const truncatedCode = truncateTextByTokens(code, maxContextTokens);
 			const truncated = truncatedCode !== code;
@@ -1071,7 +1071,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						CHAT_LIMITS.attachmentScanLimit + 1,
 					);
 					for (const uri of found) {
-						const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+						const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 						if (relPath.startsWith(`${attachment.relPath}/`) && !hasExcludedWorkspaceFolder(relPath)) {
 							uris.push(uri);
 						}
@@ -1079,7 +1079,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 
 				for (const uri of uris) {
-					const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+					const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 					if (processedFiles.has(relPath)) {
 						continue;
 					}
@@ -1306,7 +1306,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const target = this.lastTextTarget ?? this.syncLastTextTargetFromActiveEditor();
 			if (target) {
 				paths.add(
-					vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/"),
+					vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/"),
 				);
 			}
 		}

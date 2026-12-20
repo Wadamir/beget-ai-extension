@@ -67,12 +67,35 @@ async function resolveSafeUri(
 	if (!relPath) {
 		return undefined;
 	}
-	if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+	let resolvedRelPath = relPath;
+	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
+	let exists = await pathExists(resolvedUri);
+	const workspaceName = path.posix.basename(context.workspaceFolder.uri.path);
+	if (
+		!exists &&
+		resolvedRelPath.startsWith(`${workspaceName}/`)
+	) {
+		const stripped = resolvedRelPath.slice(workspaceName.length + 1);
+		const strippedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...stripped.split("/"));
+		const strippedExists = await pathExists(strippedUri);
+		if (strippedExists) {
+			resolvedRelPath = stripped;
+			resolvedUri = strippedUri;
+			exists = true;
+		}
+	}
+	if (!exists) {
+		return undefined;
+	}
+	if (
+		isSensitiveContextPath(resolvedRelPath) ||
+		isIgnoredByGitIgnore(resolvedRelPath, context.gitIgnoreRules)
+	) {
 		return undefined;
 	}
 	return {
-		uri: vscode.Uri.joinPath(context.workspaceFolder.uri, ...relPath.split("/")),
-		relPath,
+		uri: resolvedUri,
+		relPath: resolvedRelPath,
 	};
 }
 
@@ -85,6 +108,15 @@ async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | 
 		return await vscode.workspace.openTextDocument(uri);
 	} catch {
 		return undefined;
+	}
+}
+
+async function pathExists(uri: vscode.Uri): Promise<boolean> {
+	try {
+		await vscode.workspace.fs.stat(uri);
+		return true;
+	} catch {
+		return false;
 	}
 }
 
@@ -109,7 +141,9 @@ const readFile: AgentTool = {
 		if (!resolved) {
 			return { ok: false, content: "Access denied: path is outside the workspace, ignored, or sensitive." };
 		}
-		if (context.initialContextPaths.has(resolved.relPath)) {
+		const hasRequestedRange =
+			typeof args.startLine === "number" || typeof args.endLine === "number";
+		if (!hasRequestedRange && context.initialContextPaths.has(resolved.relPath)) {
 			return {
 				ok: true,
 				content: "This file is already included in the context above.",
@@ -185,7 +219,7 @@ const listFiles: AgentTool = {
 			if (context.signal.aborted) {
 				break;
 			}
-			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			if (dir && relPath !== dir && !relPath.startsWith(`${dir}/`)) {
 				continue;
 			}
@@ -251,7 +285,7 @@ const searchText: AgentTool = {
 			if (context.signal.aborted) {
 				break;
 			}
-			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
 				continue;
 			}
@@ -299,7 +333,7 @@ const getDiagnostics: AgentTool = {
 		const all = vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
-			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			if (expectedPath && relPath !== expectedPath) {
 				continue;
 			}
