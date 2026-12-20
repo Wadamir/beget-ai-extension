@@ -191,6 +191,39 @@ test("parseChatWebviewMessage validates active editor context toggle", () => {
 	);
 });
 
+test("parseChatWebviewMessage validates apply diff target paths", () => {
+	assert.deepEqual(
+		parseChatWebviewMessage({
+			type: "applyDiff",
+			text: "const fixed = true;",
+			path: "src/bub.js",
+		}),
+		{
+			type: "applyDiff",
+			text: "const fixed = true;",
+			path: "src/bub.js",
+		},
+	);
+	assert.deepEqual(
+		parseChatWebviewMessage({
+			type: "applyDiff",
+			text: "const fixed = true;",
+		}),
+		{
+			type: "applyDiff",
+			text: "const fixed = true;",
+		},
+	);
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "applyDiff",
+			text: "fixed",
+			path: "x".repeat(CHAT_INPUT_LIMITS.id + 1),
+		}),
+		undefined,
+	);
+});
+
 test("parseChatWebviewMessage accepts direct limit-setting actions", () => {
 	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxResponseLength" }), {
 		type: "setMaxResponseLength",

@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.4.3",
+	"version": "1.0.8",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -169,7 +169,7 @@
 					"type": "integer",
 					"minimum": 1,
 					"maximum": 32,
-					"default": 6,
+					"default": 15,
 					"description": "Maximum model/tool iterations in Agent mode"
 				},
 				"begetAi.agent.maxReadChars": {
@@ -187,13 +187,14 @@
 				},
 				"begetAi.systemPrompt": {
 					"type": "string",
-					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.",
+					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful.",
 					"scope": "application",
 					"description": "Base system instruction used for Beget AI chat requests"
 				},
 				"begetAi.maxChatSessions": {
 					"type": "integer",
 					"minimum": 1,
+					"maximum": 500,
 					"default": 50,
 					"description": "Maximum number of saved chat sessions"
 				},

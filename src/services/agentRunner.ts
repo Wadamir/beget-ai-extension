@@ -13,6 +13,7 @@ import {
 } from "./agentTools";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
+import { PendingEditsStore } from "../agent/pendingEdits";
 
 export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
 
@@ -21,7 +22,8 @@ export type AgentEvent =
 	| { type: "assistant"; text: string; isFinal: boolean }
 	| { type: "tool_call"; id: string; name: string; args: string }
 	| { type: "tool_result"; id: string; ok: boolean; content: string }
-	| { type: "permission_denied"; name: string };
+	| { type: "permission_denied"; name: string }
+	| { type: "pendingEditsUpdated" };
 
 export interface AgentRunResult {
 	answer: string;
@@ -38,6 +40,7 @@ export interface AgentRunOptions {
 	workspaceFolder: vscode.WorkspaceFolder;
 	gitIgnoreRules: GitIgnoreRule[];
 	diffPreview: DiffPreviewProvider;
+	pendingEdits: PendingEditsStore;
 	signal: AbortSignal;
 	maxIterations: number;
 	maxReadChars: number;
@@ -203,12 +206,24 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						context.callsRemaining -= 1;
 						toolResult = await tool.execute(args, context, {
 							diffPreview: options.diffPreview,
+							pendingEdits: options.pendingEdits,
+							onPendingEditsUpdated: () => {
+								options.onEvent({
+									type: "pendingEditsUpdated",
+								});
+							},
 						});
 					}
 				} else {
 					context.callsRemaining -= 1;
 					toolResult = await tool.execute(args, context, {
 						diffPreview: options.diffPreview,
+						pendingEdits: options.pendingEdits,
+						onPendingEditsUpdated: () => {
+							options.onEvent({
+								type: "pendingEditsUpdated",
+							});
+						},
 					});
 				}
 

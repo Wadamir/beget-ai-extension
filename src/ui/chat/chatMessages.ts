@@ -17,9 +17,11 @@ export type ChatWebviewMessage =
 	| { type: "newSession" }
 	| { type: "switchSession"; id: string }
 	| { type: "deleteSession"; id: string }
+	| { type: "pinSession"; id: string }
+	| { type: "archiveSession"; id: string }
 	| { type: "cancel" }
 	| { type: "insert"; text: string }
-	| { type: "applyDiff"; text: string }
+	| { type: "applyDiff"; text: string; path?: string }
 	| { type: "setApiKey" }
 	| { type: "switchModel"; code: string }
 	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
@@ -28,11 +30,16 @@ export type ChatWebviewMessage =
 	| { type: "setMaxContextLength" }
 	| { type: "searchSessions"; query: string }
 	| { type: "exportSession" }
-	| { type: "renameSession" }
+	| { type: "renameSession"; id?: string }
 	| { type: "openAttachmentMenu" }
 	| { type: "pickAttachment"; kind: "file" | "folder" }
 	| { type: "removeAttachment"; id: string }
 	| { type: "setActiveEditorContext"; enabled: boolean }
+	| { type: "applyAllEdits" }
+	| { type: "discardAllEdits" }
+	| { type: "applyPendingEdit"; relPath: string }
+	| { type: "discardPendingEdit"; relPath: string }
+	| { type: "previewPendingEdit"; relPath: string }
 	| { type: "toolPermissionResponse"; requestId: string; decision: "allow" | "allow_all" | "deny" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -58,9 +65,15 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "setMaxResponseLength":
 		case "setMaxContextLength":
 		case "exportSession":
-		case "renameSession":
 		case "openAttachmentMenu":
 			return { type: raw.type };
+		case "renameSession":
+			if (raw.id === undefined) {
+				return { type: "renameSession" };
+			}
+			return isLimitedString(raw.id, CHAT_INPUT_LIMITS.id)
+				? { type: "renameSession", id: raw.id }
+				: undefined;
 		case "send":
 			if (isRecord(raw.request) && isLimitedString(raw.request.question, CHAT_INPUT_LIMITS.question)) {
 				const mode: ChatMode =
@@ -70,15 +83,27 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 			return undefined;
 		case "switchSession":
 		case "deleteSession":
+		case "pinSession":
+		case "archiveSession":
 		case "removeAttachment":
 			return isLimitedString(raw.id, CHAT_INPUT_LIMITS.id)
 				? { type: raw.type, id: raw.id }
 				: undefined;
 		case "insert":
-		case "applyDiff":
 			return isLimitedString(raw.text, CHAT_INPUT_LIMITS.text)
 				? { type: raw.type, text: raw.text }
 				: undefined;
+		case "applyDiff": {
+			if (!isLimitedString(raw.text, CHAT_INPUT_LIMITS.text)) {
+				return undefined;
+			}
+			if (raw.path !== undefined) {
+				return isLimitedString(raw.path, CHAT_INPUT_LIMITS.id)
+					? { type: "applyDiff", text: raw.text, path: raw.path }
+					: undefined;
+			}
+			return { type: "applyDiff", text: raw.text };
+		}
 		case "switchModel":
 			return isLimitedString(raw.code, CHAT_INPUT_LIMITS.modelCode)
 				? { type: "switchModel", code: raw.code }
@@ -105,6 +130,15 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "setActiveEditorContext":
 			return typeof raw.enabled === "boolean"
 				? { type: "setActiveEditorContext", enabled: raw.enabled }
+				: undefined;
+		case "applyAllEdits":
+		case "discardAllEdits":
+			return { type: raw.type };
+		case "applyPendingEdit":
+		case "discardPendingEdit":
+		case "previewPendingEdit":
+			return isLimitedString(raw.relPath, CHAT_INPUT_LIMITS.id)
+				? { type: raw.type, relPath: raw.relPath }
 				: undefined;
 		case "toolPermissionResponse":
 			if (

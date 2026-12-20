@@ -23,6 +23,7 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			void vscode.window.showWarningMessage(vscode.l10n.t("The document is no longer open."));
 			return;
 		}
+
 		if (document.version !== target.documentVersion) {
 			void vscode.window.showWarningMessage(
 				vscode.l10n.t("The document changed while the preview was prepared. Apply the fix again."),
@@ -76,6 +77,50 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			edit.replace(document.uri, fullRange, fullNewText);
 			await vscode.workspace.applyEdit(edit);
 		}
+	}
+
+	async openPendingDiff(
+		uri: vscode.Uri,
+		proposedContent: string,
+		title: string,
+	): Promise<void> {
+		const previewUri = vscode.Uri.from({
+			scheme: DiffPreviewProvider.scheme,
+			authority: uri.authority,
+			path: uri.path,
+			query: `ts=${Date.now()}`,
+		});
+		this.contents.set(previewUri.toString(), proposedContent);
+		await vscode.commands.executeCommand(
+			"vscode.diff",
+			uri,
+			previewUri,
+			title,
+		);
+	}
+
+	async openTrackedDiff(
+		uri: vscode.Uri,
+		originalContent: string,
+		currentContent: string,
+		title: string,
+	): Promise<void> {
+		const timestamp = Date.now();
+		const originalUri = vscode.Uri.from({
+			scheme: DiffPreviewProvider.scheme,
+			authority: uri.authority,
+			path: `${uri.path}.original`,
+			query: `ts=${timestamp}`,
+		});
+		const currentUri = vscode.Uri.from({
+			scheme: DiffPreviewProvider.scheme,
+			authority: uri.authority,
+			path: `${uri.path}.current`,
+			query: `ts=${timestamp}`,
+		});
+		this.contents.set(originalUri.toString(), originalContent);
+		this.contents.set(currentUri.toString(), currentContent);
+		await vscode.commands.executeCommand("vscode.diff", originalUri, currentUri, title);
 	}
 
 	private async closePreviewTab(previewUri: vscode.Uri): Promise<void> {

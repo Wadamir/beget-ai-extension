@@ -26,6 +26,9 @@
 		<header>
 			<strong>Beget AI Chat</strong>
 			<div class="session-controls">
+				<button id="sessionsToggle" class="session-tab" type="button" aria-expanded="false">
+					<span data-i18n-key="sessions" data-fallback-text="Sessions">Sessions</span>
+				</button>
 				<input id="sessionSearch" class="session-search" type="search" placeholder="Search" />
 				<select id="sessionSelect" class="session-select"></select>
 				<button id="exportSession" class="session-btn" type="button" title="Export">↓</button>
@@ -52,9 +55,42 @@
 				</button>
 			</div>
 		</header>
+		<section id="sessionsPanel" class="sessions-panel" aria-label="Sessions" hidden>
+			<div class="sessions-toolbar">
+				<div class="sessions-heading">
+					<strong data-i18n-key="sessions" data-fallback-text="Sessions">Sessions</strong>
+					<span id="sessionsCount" class="sessions-count">0</span>
+				</div>
+				<div class="sessions-actions">
+					<button id="refreshSessions" class="session-icon-btn" type="button" title="Refresh" aria-label="Refresh">↻</button>
+					<button id="sessionFilter" class="session-icon-btn" type="button" title="Filter" aria-label="Filter">▽</button>
+					<button id="exportSessionPanel" class="session-icon-btn" type="button" title="Export" aria-label="Export">↓</button>
+				</div>
+			</div>
+			<div class="sessions-search-wrap">
+				<input id="sessionPanelSearch" class="session-search" type="search" placeholder="Search" />
+				<button id="renameSessionPanel" class="session-icon-btn" type="button" title="Rename" aria-label="Rename" disabled>✎</button>
+				<button id="deleteSessionPanel" class="session-icon-btn delete" type="button" title="Delete" aria-label="Delete" disabled>⌫</button>
+			</div>
+			<div id="sessionsList" class="sessions-list" role="list"></div>
+		</section>
 		<div id="messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
 		<div id="loading" class="loading" role="status" aria-live="polite"></div>
 		<div class="composer">
+			<div id="composerActionBar" class="composer-action-bar" hidden></div>
+			<div id="pendingEditsPanel" class="pending-edits-panel" hidden>
+				<div class="pending-edits-header">
+					<button id="pendingEditsToggle" class="pending-edits-toggle" type="button" aria-expanded="false">
+						<span id="pendingEditsTitle">Изменено файлов: 0 (+0 -0)</span>
+						<span id="pendingEditsChevron" aria-hidden="true">▸</span>
+					</button>
+					<div class="pending-edits-actions">
+						<button id="applyAllEdits" class="pending-edits-action" type="button">Сохранить</button>
+						<button id="discardAllEdits" class="pending-edits-action secondary" type="button">Отменить</button>
+					</div>
+				</div>
+				<div id="pendingEditsList" class="pending-edits-list collapsed"></div>
+			</div>
 			<div id="slashMenu" class="slash-menu" role="listbox" hidden></div>
 			<div class="context-bar">
 				<button id="addContextBtn" class="add-ctx-btn" type="button">+</button>

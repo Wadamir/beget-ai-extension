@@ -28,6 +28,8 @@
 		switchSession: "switchSession",
 		newSession: "newSession",
 		deleteSession: "deleteSession",
+		pinSession: "pinSession",
+		archiveSession: "archiveSession",
 		renameSession: "renameSession",
 		searchSessions: "searchSessions",
 		exportSession: "exportSession",
@@ -38,6 +40,11 @@
 		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
 		setActiveEditorContext: "setActiveEditorContext",
+		applyAllEdits: "applyAllEdits",
+		discardAllEdits: "discardAllEdits",
+		applyPendingEdit: "applyPendingEdit",
+		discardPendingEdit: "discardPendingEdit",
+		previewPendingEdit: "previewPendingEdit",
 		toolPermissionResponse: "toolPermissionResponse",
 	});
 	function normalizeFontSize(value) {
@@ -95,6 +102,16 @@
 	const maxContextLengthBtn = document.getElementById("maxContextLength");
 	const modelPricing = document.getElementById("modelPricing");
 	const sendBtn = document.getElementById("send");
+	const sessionsToggle = document.getElementById("sessionsToggle");
+	const sessionsPanel = document.getElementById("sessionsPanel");
+	const sessionsList = document.getElementById("sessionsList");
+	const sessionsCount = document.getElementById("sessionsCount");
+	const refreshSessions = document.getElementById("refreshSessions");
+	const sessionFilter = document.getElementById("sessionFilter");
+	const sessionPanelSearch = document.getElementById("sessionPanelSearch");
+	const exportSessionPanel = document.getElementById("exportSessionPanel");
+	const renameSessionPanel = document.getElementById("renameSessionPanel");
+	const deleteSessionPanel = document.getElementById("deleteSessionPanel");
 	const sessionSelect = document.getElementById("sessionSelect");
 	const newSessionBtn = document.getElementById("newSession");
 	const deleteSessionBtn = document.getElementById("deleteSession");
@@ -104,6 +121,13 @@
 	const messages = document.getElementById("messages");
 	const loading = document.getElementById("loading");
 	let agentStatusElement = null;
+	const pendingEditsPanel = document.getElementById("pendingEditsPanel");
+	const pendingEditsToggle = document.getElementById("pendingEditsToggle");
+	const pendingEditsChevron = document.getElementById("pendingEditsChevron");
+	const pendingEditsTitle = document.getElementById("pendingEditsTitle");
+	const pendingEditsList = document.getElementById("pendingEditsList");
+	const applyAllEditsBtn = document.getElementById("applyAllEdits");
+	const discardAllEditsBtn = document.getElementById("discardAllEdits");
 	const activeBadge = document.getElementById("activeBadge");
 	const contextBadgeLabel = document.getElementById("contextBadgeLabel");
 	const contextBadgeIcon = document.getElementById("contextBadgeIcon");
@@ -124,6 +148,16 @@
 		["maxContextLength", maxContextLengthBtn],
 		["modelPricing", modelPricing],
 		["send", sendBtn],
+		["sessionsToggle", sessionsToggle],
+		["sessionsPanel", sessionsPanel],
+		["sessionsList", sessionsList],
+		["sessionsCount", sessionsCount],
+		["refreshSessions", refreshSessions],
+		["sessionFilter", sessionFilter],
+		["sessionPanelSearch", sessionPanelSearch],
+		["exportSessionPanel", exportSessionPanel],
+		["renameSessionPanel", renameSessionPanel],
+		["deleteSessionPanel", deleteSessionPanel],
 		["sessionSelect", sessionSelect],
 		["newSession", newSessionBtn],
 		["deleteSession", deleteSessionBtn],
@@ -185,6 +219,64 @@
 			vscode.postMessage(message);
 		} catch (error) {
 			console.error("Beget AI chat: failed to post message", message.type, error);
+		}
+	}
+
+	function renderPendingEdits(message) {
+		const files = Array.isArray(message.files) ? message.files : [];
+		const filesCount = Number.isFinite(message.filesCount) ? message.filesCount : files.length;
+		const addedLines = Number.isFinite(message.addedLines) ? message.addedLines : 0;
+		const removedLines = Number.isFinite(message.removedLines) ? message.removedLines : 0;
+		pendingEditsPanel.hidden = filesCount === 0;
+		pendingEditsTitle.textContent =
+			`Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+		if (filesCount > 0) {
+			pendingEditsList.classList.add("collapsed");
+			pendingEditsToggle.setAttribute("aria-expanded", "false");
+			pendingEditsChevron.textContent = "▸";
+		}
+		pendingEditsList.replaceChildren();
+		for (const file of files) {
+			const relPath = String(file.relPath || "");
+			if (!relPath) continue;
+			const row = document.createElement("div");
+			row.className = "pending-edit-row";
+
+			const name = document.createElement("button");
+			name.type = "button";
+			name.className = "pending-edit-name";
+			name.title = relPath;
+			name.textContent = relPath;
+			name.addEventListener("click", () =>
+				postMessage({ type: MESSAGE_TYPES.previewPendingEdit, relPath }),
+			);
+
+			const counts = document.createElement("span");
+			counts.className = "pending-edit-counts";
+			counts.textContent = `+${Number(file.addedLines) || 0} -${Number(file.removedLines) || 0}`;
+
+			const apply = document.createElement("button");
+			apply.type = "button";
+			apply.className = "pending-edit-icon apply";
+			apply.title = "Сохранить этот файл";
+			apply.setAttribute("aria-label", "Сохранить этот файл");
+			apply.textContent = "✓";
+			apply.addEventListener("click", () =>
+				postMessage({ type: MESSAGE_TYPES.applyPendingEdit, relPath }),
+			);
+
+			const discard = document.createElement("button");
+			discard.type = "button";
+			discard.className = "pending-edit-icon";
+			discard.title = "Отменить правку этого файла";
+			discard.setAttribute("aria-label", "Отменить правку этого файла");
+			discard.textContent = "↩";
+			discard.addEventListener("click", () =>
+				postMessage({ type: MESSAGE_TYPES.discardPendingEdit, relPath }),
+			);
+
+			row.append(name, counts, apply, discard);
+			pendingEditsList.appendChild(row);
 		}
 	}
 
@@ -413,15 +505,46 @@
 		postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: activeReasoningEffort });
 	});
 	let activeSessionId = "";
+	let titleFilterOnly = false;
+	let renderedSessions = [];
 	function updateSessionButtons() {
 		const hasActiveSession = Boolean(activeSessionId);
 		deleteSessionBtn.disabled = !hasActiveSession;
 		renameSessionBtn.disabled = !hasActiveSession;
+		deleteSessionPanel.disabled = !hasActiveSession;
+		renameSessionPanel.disabled = !hasActiveSession;
+	}
+	function formatSessionTime(timestamp) {
+		const value = Number(timestamp);
+		if (!Number.isFinite(value) || value <= 0) {
+			return "";
+		}
+		const elapsed = Math.max(0, Date.now() - value);
+		const minute = 60 * 1000;
+		const hour = 60 * minute;
+		const day = 24 * hour;
+		if (elapsed < hour) {
+			const minutes = Math.max(1, Math.floor(elapsed / minute));
+			return locale === "ru" ? `${minutes} мин назад` : `${minutes}m ago`;
+		}
+		if (elapsed < day) {
+			const hours = Math.floor(elapsed / hour);
+			return locale === "ru" ? `${hours} ч назад` : `${hours}h ago`;
+		}
+		if (elapsed < 7 * day) {
+			const days = Math.floor(elapsed / day);
+			return locale === "ru" ? `${days} дн назад` : `${days}d ago`;
+		}
+		return new Date(value).toLocaleDateString(locale === "ru" ? "ru-RU" : undefined, {
+			month: "short",
+			day: "numeric",
+		});
 	}
 	function renderSessions(sessions, currentId) {
 		const sessionList = Array.isArray(sessions)
 			? sessions.filter((session) => session && typeof session === "object" && typeof session.id === "string")
 			: [];
+		renderedSessions = sessionList;
 		activeSessionId =
 			sessionList.some((session) => session.id === currentId)
 				? currentId
@@ -444,6 +567,83 @@
 		}
 		sessionSelect.appendChild(fragment);
 		sessionSelect.value = activeSessionId;
+		const titleQuery = titleFilterOnly ? sessionPanelSearch.value.trim().toLowerCase() : "";
+		const displayedSessions = titleQuery
+			? sessionList.filter((session) => (session.title || "").toLowerCase().includes(titleQuery))
+			: sessionList;
+		sessionsCount.textContent = String(displayedSessions.length);
+		sessionsList.replaceChildren();
+		if (displayedSessions.length === 0) {
+			const empty = document.createElement("div");
+			empty.className = "sessions-empty";
+			empty.textContent = t("noSessions", "No chat sessions");
+			sessionsList.appendChild(empty);
+		}
+		for (const session of displayedSessions) {
+			const row = document.createElement("div");
+			row.className = "session-row";
+			row.setAttribute("role", "listitem");
+			row.dataset.sessionId = session.id;
+			row.tabIndex = 0;
+			if (session.id === activeSessionId) {
+				row.classList.add("active");
+				row.setAttribute("aria-current", "true");
+			}
+			const content = document.createElement("div");
+			content.className = "session-row-content";
+			const title = document.createElement("span");
+			title.className = "session-row-title";
+			title.textContent = session.title || t("newChat", "New chat");
+			const time = document.createElement("span");
+			time.className = "session-row-time";
+			time.textContent = formatSessionTime(session.updatedAt);
+			content.append(title, time);
+			if (session.pinned) {
+				title.prepend(document.createTextNode("📌 "));
+			}
+			const actions = document.createElement("div");
+			actions.className = "session-row-actions";
+			const addAction = (label, symbol, action) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.className = "session-row-action";
+				button.title = label;
+				button.setAttribute("aria-label", label);
+				button.textContent = symbol;
+				button.addEventListener("click", (event) => {
+					event.stopPropagation();
+					action();
+				});
+				actions.appendChild(button);
+			};
+			addAction(session.pinned ? "Unpin" : "Pin", "📌", () => {
+				postMessage({ type: MESSAGE_TYPES.pinSession, id: session.id });
+			});
+			addAction(t("renameChat", "Rename"), "✎", () => {
+				postMessage({ type: MESSAGE_TYPES.renameSession, id: session.id });
+			});
+			addAction("Archive", "▣", () => {
+				postMessage({ type: MESSAGE_TYPES.archiveSession, id: session.id });
+			});
+			addAction(t("deleteSession", "Delete"), "⌫", () => {
+				postMessage({ type: MESSAGE_TYPES.deleteSession, id: session.id });
+			});
+			row.append(content, actions);
+			const openSession = () => {
+				activeSessionId = session.id;
+				updateSessionButtons();
+				setSessionsOpen(false);
+				postMessage({ type: MESSAGE_TYPES.switchSession, id: session.id });
+			};
+			row.addEventListener("click", openSession);
+			row.addEventListener("keydown", (event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					openSession();
+				}
+			});
+			sessionsList.appendChild(row);
+		}
 		updateSessionButtons();
 	}
 	sessionSelect.addEventListener("change", () => {
@@ -460,6 +660,7 @@
 	newSessionBtn.addEventListener("click", () => {
 		clearSessionSearchTimer();
 		sessionSearch.value = "";
+		setSessionsOpen(false);
 		postMessage({ type: MESSAGE_TYPES.newSession });
 	});
 	deleteSessionBtn.addEventListener("click", () => {
@@ -485,6 +686,52 @@
 			sessionSearchTimer = null;
 			postMessage({ type: MESSAGE_TYPES.searchSessions, query: sessionSearch.value.trim() });
 		}, SEARCH_DEBOUNCE_MS);
+	});
+	function setSessionsOpen(open) {
+		sessionsPanel.hidden = !open;
+		sessionsToggle.setAttribute("aria-expanded", String(open));
+		sessionsToggle.classList.toggle("active", open);
+		body.classList.toggle("sessions-open", open);
+		if (open) {
+			sessionPanelSearch.value = "";
+			sessionPanelSearch.focus();
+		}
+	}
+	sessionsToggle.addEventListener("click", () => {
+		setSessionsOpen(sessionsPanel.hidden);
+	});
+	sessionPanelSearch.addEventListener("input", () => {
+		clearSessionSearchTimer();
+		sessionSearch.value = sessionPanelSearch.value;
+		sessionSearchTimer = setTimeout(() => {
+			sessionSearchTimer = null;
+			postMessage({
+				type: MESSAGE_TYPES.searchSessions,
+				query: sessionPanelSearch.value.trim(),
+			});
+		}, SEARCH_DEBOUNCE_MS);
+	});
+	refreshSessions.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.searchSessions, query: sessionPanelSearch.value.trim() });
+	});
+	sessionFilter.addEventListener("click", () => {
+		titleFilterOnly = !titleFilterOnly;
+		sessionFilter.classList.toggle("active", titleFilterOnly);
+		sessionFilter.setAttribute("aria-pressed", String(titleFilterOnly));
+		renderSessions(renderedSessions, activeSessionId);
+	});
+	exportSessionPanel.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.exportSession });
+	});
+	renameSessionPanel.addEventListener("click", () => {
+		if (activeSessionId) {
+			postMessage({ type: MESSAGE_TYPES.renameSession });
+		}
+	});
+	deleteSessionPanel.addEventListener("click", () => {
+		if (activeSessionId) {
+			postMessage({ type: MESSAGE_TYPES.deleteSession, id: activeSessionId });
+		}
 	});
 	exportSessionBtn.addEventListener("click", () => {
 		postMessage({ type: MESSAGE_TYPES.exportSession });
@@ -917,7 +1164,7 @@
 			return;
 		}
 
-		const codePattern = /(```|~~~)[^\n]*\r?\n([\s\S]*?)\r?\n\1/g;
+		const codePattern = /(```|~~~)[^\r\n]*\r?\n([\s\S]*?)\r?\n\1/g;
 		let lastIndex = 0;
 		let match;
 
@@ -936,25 +1183,7 @@
 
 			const pre = document.createElement("pre");
 			pre.textContent = cleanCode;
-
-			if (metadata?.mode === "agent") {
-				const diffBtn = document.createElement("button");
-				diffBtn.textContent = t("applyDiff", "Apply (Diff)");
-				diffBtn.title = t("applyDiff", "Apply (Diff)");
-				diffBtn.setAttribute("aria-label", t("applyDiff", "Apply (Diff)"));
-				diffBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.applyDiff, text: cleanCode }));
-
-				const insertBtn = document.createElement("button");
-				insertBtn.className = "secondary";
-				insertBtn.textContent = t("insert", "Insert");
-				insertBtn.title = t("insertTitle", "Insert snippet at the cursor");
-				insertBtn.setAttribute("aria-label", t("insertAria", "Insert code snippet"));
-				insertBtn.addEventListener("click", () => postMessage({ type: MESSAGE_TYPES.insert, text: cleanCode }));
-
-				toolbar.append(diffBtn, insertBtn);
-			} else {
-				toolbar.appendChild(createCopyButton(cleanCode, "copyCode", "Copy code"));
-			}
+			toolbar.appendChild(createCopyButton(cleanCode, "copyCode", "Copy code"));
 			wrapper.append(toolbar, pre);
 			bubble.appendChild(wrapper);
 			lastIndex = codePattern.lastIndex;
@@ -963,6 +1192,17 @@
 		const remainingText = text.slice(lastIndex);
 		if (remainingText.trim()) {
 			renderMarkdownProse(bubble, remainingText);
+		}
+
+		if (metadata?.mode === "agent" && metadata.editedFiles?.filesCount > 0) {
+			const editedFiles = document.createElement("div");
+			editedFiles.className = "edited-files-summary";
+			const filesCount = Number(metadata.editedFiles.filesCount) || 0;
+			const addedLines = Number(metadata.editedFiles.addedLines) || 0;
+			const removedLines = Number(metadata.editedFiles.removedLines) || 0;
+			editedFiles.textContent =
+				`Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+			bubble.appendChild(editedFiles);
 		}
 
 		const footer = document.createElement("div");
@@ -1137,6 +1377,18 @@
 	resizeQuestion();
 	syncSendState(); // Send button disabled initially if blank
 
+	pendingEditsToggle.addEventListener("click", () => {
+		const collapsed = pendingEditsList.classList.toggle("collapsed");
+		pendingEditsToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		pendingEditsChevron.textContent = collapsed ? "▸" : "▾";
+	});
+	applyAllEditsBtn.addEventListener("click", () =>
+		postMessage({ type: MESSAGE_TYPES.applyAllEdits }),
+	);
+	discardAllEditsBtn.addEventListener("click", () =>
+		postMessage({ type: MESSAGE_TYPES.discardAllEdits }),
+	);
+
 	sendBtn.addEventListener("click", send);
 	questionEl.addEventListener("keydown", (event) => {
 		if (!slashMenu.hidden && filteredCommands.length > 0) {
@@ -1172,6 +1424,9 @@
 
 	window.addEventListener("message", (event) => {
 		const message = event.data;
+		if (message.type === "pendingEditsUpdated") {
+			renderPendingEdits(message);
+		}
 		if (message.type === "hydrate") {
 			clearSessionSearchTimer();
 			sessionSearch.value = "";
@@ -1230,7 +1485,8 @@
 			scrollChatToBottom();
 		}
 		if (message.type === "toolPermissionRequest") {
-			document.querySelectorAll(".tool-permission-card").forEach((card) => card.remove());
+			const actionBar = document.getElementById("composerActionBar");
+			actionBar?.replaceChildren();
 			const card = document.createElement("div");
 			card.className = "tool-permission-card";
 			const title = document.createElement("div");
@@ -1252,6 +1508,10 @@
 						decision,
 					});
 					card.remove();
+					if (actionBar) {
+						actionBar.hidden = true;
+						actionBar.replaceChildren();
+					}
 				});
 				actions.appendChild(button);
 			};
@@ -1259,7 +1519,10 @@
 			addButton(t("allowAll", "Allow all in this chat"), "allow_all");
 			addButton(t("deny", "Deny"), "deny");
 			card.append(title, detail, actions);
-			messages.appendChild(card);
+			if (actionBar) {
+				actionBar.appendChild(card);
+				actionBar.hidden = false;
+			}
 			scrollChatToBottom();
 		}
 		if (message.type === "agentTool") {

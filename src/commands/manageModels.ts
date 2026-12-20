@@ -72,6 +72,39 @@ export async function runSetMaxContextLength(output: OutputChannel): Promise<voi
 	);
 }
 
+export async function runSetMaxAgentIterations(output: OutputChannel): Promise<void> {
+	const currentMaxIterations = vscode.workspace
+		.getConfiguration("begetAi")
+		.get<number>("agent.maxIterations", 15);
+	const input = await vscode.window.showInputBox({
+		prompt: vscode.l10n.t("Maximum Agent iterations"),
+		value: String(currentMaxIterations),
+		ignoreFocusOut: true,
+		validateInput: (value) => {
+			const parsed = Number(value.trim());
+			return Number.isInteger(parsed) && parsed >= 1 && parsed <= 32
+				? undefined
+				: vscode.l10n.t("Enter an integer from 1 to 32.");
+		},
+	});
+	if (input === undefined) {
+		return;
+	}
+
+	const maxIterations = Number(input.trim());
+	if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+		return;
+	}
+
+	await vscode.workspace
+		.getConfiguration("begetAi")
+		.update("agent.maxIterations", maxIterations, vscode.ConfigurationTarget.Workspace);
+	output.logInfo(`Maximum Agent iterations set to ${maxIterations}`);
+	void vscode.window.showInformationMessage(
+		vscode.l10n.t("Maximum Agent iterations set to {0}.", maxIterations),
+	);
+}
+
 export async function runManageModels(
 	context: vscode.ExtensionContext,
 	output: OutputChannel,
@@ -103,6 +136,11 @@ export async function runManageModels(
 				id: "maxContextTokens",
 				label: vscode.l10n.t("$(symbol-number) Maximum context length"),
 				description: vscode.l10n.t("Set the maximum number of context tokens"),
+			},
+			{
+				id: "maxAgentIterations",
+				label: vscode.l10n.t("$(symbol-number) Maximum Agent iterations"),
+				description: vscode.l10n.t("Set the maximum number of Agent model/tool turns"),
 			},
 		],
 		{ placeHolder: vscode.l10n.t("Manage Beget AI settings") },
@@ -283,6 +321,10 @@ export async function runManageModels(
 
 	if (action.id === "maxContextTokens") {
 		await runSetMaxContextLength(output);
+	}
+
+	if (action.id === "maxAgentIterations") {
+		await runSetMaxAgentIterations(output);
 	}
 }
 

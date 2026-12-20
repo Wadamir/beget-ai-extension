@@ -7,6 +7,7 @@ import {
 	isSensitiveContextPath,
 } from "../utils/contextSecurity";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
+import { PendingEditsStore } from "../agent/pendingEdits";
 
 export interface AgentToolSpec {
 	name: string;
@@ -26,6 +27,8 @@ export interface AgentToolContext {
 
 export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
+	pendingEdits: PendingEditsStore;
+	onPendingEditsUpdated: () => void;
 }
 
 export interface AgentToolResult {
@@ -48,12 +51,11 @@ function normalizeRelativePath(value: unknown): string | undefined {
 	if (typeof value !== "string") {
 		return undefined;
 	}
-	const normalized = value.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/");
-	if (
-		!normalized ||
-		path.posix.isAbsolute(normalized) ||
-		normalized.split("/").includes("..")
-	) {
+	const normalized = value
+		.replace(/\\/g, "/")
+		.replace(/^\.\/+/, "")
+		.replace(/\/+/g, "/");
+	if (!normalized || path.posix.isAbsolute(normalized) || normalized.split("/").includes("..")) {
 		return undefined;
 	}
 	return normalized;
@@ -71,10 +73,7 @@ async function resolveSafeUri(
 	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
 	let exists = await pathExists(resolvedUri);
 	const workspaceName = path.posix.basename(context.workspaceFolder.uri.path);
-	if (
-		!exists &&
-		resolvedRelPath.startsWith(`${workspaceName}/`)
-	) {
+	if (!exists && resolvedRelPath.startsWith(`${workspaceName}/`)) {
 		const stripped = resolvedRelPath.slice(workspaceName.length + 1);
 		const strippedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...stripped.split("/"));
 		const strippedExists = await pathExists(strippedUri);
@@ -123,7 +122,8 @@ async function pathExists(uri: vscode.Uri): Promise<boolean> {
 const readFile: AgentTool = {
 	spec: {
 		name: "read_file",
-		description: "Read a line range from a text file in the workspace.",
+		description:
+			"Read a line range from a text file in the workspace. When startLine and endLine are omitted, the complete file is returned; for files under 300 lines, prefer the complete read instead of splitting it into 1-30, 31-60, and other small ranges.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -135,14 +135,16 @@ const readFile: AgentTool = {
 			additionalProperties: false,
 		},
 	},
-	requiresApproval: true,
+	requiresApproval: false,
 	execute: async (args, context) => {
 		const resolved = await resolveSafeUri(args.path, context);
 		if (!resolved) {
-			return { ok: false, content: "Access denied: path is outside the workspace, ignored, or sensitive." };
+			return {
+				ok: false,
+				content: "Access denied: path is outside the workspace, ignored, or sensitive.",
+			};
 		}
-		const hasRequestedRange =
-			typeof args.startLine === "number" || typeof args.endLine === "number";
+		const hasRequestedRange = typeof args.startLine === "number" || typeof args.endLine === "number";
 		if (!hasRequestedRange && context.initialContextPaths.has(resolved.relPath)) {
 			return {
 				ok: true,
@@ -155,9 +157,7 @@ const readFile: AgentTool = {
 			return { ok: false, content: "File not found." };
 		}
 		const startLine =
-			typeof args.startLine === "number"
-				? Math.max(1, Math.floor(args.startLine))
-				: 1;
+			typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : 1;
 		const endLine =
 			typeof args.endLine === "number"
 				? Math.max(startLine, Math.floor(args.endLine))
@@ -178,9 +178,7 @@ const readFile: AgentTool = {
 			return { ok: false, content: "The agent read-character budget has been exhausted." };
 		}
 		const lines = limited.split(/\r\n|\r|\n/);
-		const numbered = lines
-			.map((line, index) => `${from + index} | ${line}`)
-			.join("\n");
+		const numbered = lines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		return { ok: true, content: numbered, charsConsumed };
 	},
 };
@@ -202,18 +200,14 @@ const listFiles: AgentTool = {
 	requiresApproval: false,
 	execute: async (args, context) => {
 		const limit =
-			typeof args.limit === "number"
-				? Math.min(200, Math.max(1, Math.floor(args.limit)))
-				: 100;
+			typeof args.limit === "number" ? Math.min(200, Math.max(1, Math.floor(args.limit))) : 100;
 		const uris = await vscode.workspace.findFiles(
 			typeof args.glob === "string" ? args.glob : "**/*",
 			EXCLUDED_WORKSPACE_GLOB,
 			limit * 4,
 		);
 		const dir =
-			typeof args.dir === "string"
-				? args.dir.replace(/\\/g, "/").replace(/\/$/, "")
-				: undefined;
+			typeof args.dir === "string" ? args.dir.replace(/\\/g, "/").replace(/\/$/, "") : undefined;
 		const files: string[] = [];
 		for (const uri of uris) {
 			if (context.signal.aborted) {
@@ -234,10 +228,7 @@ const listFiles: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(files.length ? files.join("\n") : "No files found.", 8_000),
-			charsConsumed: truncate(
-				files.length ? files.join("\n") : "No files found.",
-				8_000,
-			).length,
+			charsConsumed: truncate(files.length ? files.join("\n") : "No files found.", 8_000).length,
 		};
 	},
 };
@@ -306,10 +297,7 @@ const searchText: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000),
-			charsConsumed: truncate(
-				hits.length ? hits.join("\n") : "No matches found.",
-				8_000,
-			).length,
+			charsConsumed: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000).length,
 		};
 	},
 };
@@ -327,9 +315,7 @@ const getDiagnostics: AgentTool = {
 	requiresApproval: false,
 	execute: async (args) => {
 		const expectedPath =
-			typeof args.path === "string"
-				? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
-				: undefined;
+			typeof args.path === "string" ? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "") : undefined;
 		const all = vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
@@ -347,10 +333,7 @@ const getDiagnostics: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000),
-			charsConsumed: truncate(
-				lines.length ? lines.join("\n") : "No problems found.",
-				8_000,
-			).length,
+			charsConsumed: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000).length,
 		};
 	},
 };
@@ -359,7 +342,7 @@ const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
 		description:
-			"Propose replacing a complete file or a line range and open the standard diff preview.",
+			"Immediately apply replacing a complete file or a line range at an exact workspace-relative path.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -383,11 +366,14 @@ const proposeEdit: AgentTool = {
 			additionalProperties: false,
 		},
 	},
-	requiresApproval: true,
+	requiresApproval: false,
 	execute: async (args, context, extra) => {
 		const resolved = await resolveSafeUri(args.path, context);
 		if (!resolved) {
-			return { ok: false, content: "Access denied: path is outside the workspace, ignored, or sensitive." };
+			return {
+				ok: false,
+				content: "Access denied: path is outside the workspace, ignored, or sensitive.",
+			};
 		}
 		if (typeof args.content !== "string") {
 			return { ok: false, content: "The complete replacement content is required." };
@@ -399,40 +385,35 @@ const proposeEdit: AgentTool = {
 		const fullText = document.getText();
 		const hasStartLine = typeof args.startLine === "number";
 		const hasEndLine = typeof args.endLine === "number";
-		let selection: vscode.Selection;
 		if (hasStartLine !== hasEndLine) {
 			return { ok: false, content: "startLine and endLine must be provided together." };
 		}
-		if (fullText.length === 0) {
-			selection = new vscode.Selection(document.positionAt(0), document.positionAt(0));
-		} else if (hasStartLine && hasEndLine) {
-			const startLine = Math.max(
-				1,
-				Math.min(document.lineCount, Math.floor(args.startLine as number)),
-			);
-			const endLine = Math.max(
-				startLine,
-				Math.min(document.lineCount, Math.floor(args.endLine as number)),
-			);
-			selection = new vscode.Selection(
-				new vscode.Position(startLine - 1, 0),
-				document.lineAt(endLine - 1).range.end,
-			);
+		const existing = extra.pendingEdits.get(resolved.relPath);
+		let proposedText = existing?.proposedContent ?? fullText;
+		if (hasStartLine && hasEndLine) {
+			const baseDocument = await openTextDocument(resolved.uri);
+			const baseLineCount = (existing?.proposedContent ?? baseDocument?.getText() ?? fullText).split(
+				/\r\n|\r|\n/,
+			).length;
+			const startLine = Math.max(1, Math.min(baseLineCount, Math.floor(args.startLine as number)));
+			const endLine = Math.max(startLine, Math.min(baseLineCount, Math.floor(args.endLine as number)));
+			const baseLines = proposedText.split(/\r\n|\r|\n/);
+			baseLines.splice(startLine - 1, endLine - startLine + 1, ...args.content.split(/\r\n|\r|\n/));
+			proposedText = baseLines.join("\n");
 		} else {
-			selection = new vscode.Selection(
-				document.positionAt(0),
-				document.positionAt(fullText.length),
-			);
+			proposedText = args.content;
 		}
-		await extra.diffPreview.openDiff(
-			{
-				document,
-				selection,
-				documentVersion: document.version,
-			},
-			args.content,
+		const edit = await extra.pendingEdits.applyWithTracking(
+			resolved.uri,
+			resolved.relPath,
+			proposedText,
 		);
-		return { ok: true, content: `Diff preview opened for ${resolved.relPath}. The user confirms Apply or Cancel.` };
+		extra.onPendingEditsUpdated();
+		await vscode.window.showTextDocument(resolved.uri, { preview: false });
+		return {
+			ok: true,
+			content: `Applied ${resolved.relPath} immediately (+${edit.addedLines} -${edit.removedLines}).`,
+		};
 	},
 };
 

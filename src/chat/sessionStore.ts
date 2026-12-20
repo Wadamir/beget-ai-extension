@@ -28,6 +28,8 @@ export interface ChatSession {
 	id: string;
 	title: string;
 	titleIsDefault?: boolean;
+	pinned?: boolean;
+	archived?: boolean;
 	createdAt: number;
 	updatedAt: number;
 	messages: ChatMessage[];
@@ -57,9 +59,17 @@ export class SessionStore implements vscode.Disposable {
 	private disposed = false;
 	private persistErrorNotified = false;
 	private flushQueue: Promise<void> = Promise.resolve();
+	private readonly configurationListener: vscode.Disposable;
 
 	constructor(private readonly memento: vscode.Memento) {
 		this.state = this.load();
+		this.configurationListener = vscode.workspace.onDidChangeConfiguration((event) => {
+			if (!event.affectsConfiguration("begetAi.maxChatSessions")) {
+				return;
+			}
+			this.trim();
+			this.scheduleSave();
+		});
 	}
 
 	get sessions(): readonly ChatSession[] {
@@ -113,6 +123,38 @@ export class SessionStore implements vscode.Disposable {
 		this.state.activeSessionId = sessionId;
 		this.scheduleSave();
 		return this.copySession(session);
+	}
+
+	togglePinned(sessionId: string): ChatSession | undefined {
+		if (this.disposed) {
+			return undefined;
+		}
+		const session = this.state.sessions.find((item) => item.id === sessionId);
+		if (!session) {
+			return undefined;
+		}
+		session.pinned = !session.pinned;
+		session.updatedAt = Date.now();
+		this.scheduleSave();
+		return this.copySession(session);
+	}
+
+	archive(sessionId: string): ChatSession | undefined {
+		if (this.disposed) {
+			return undefined;
+		}
+		const session = this.state.sessions.find((item) => item.id === sessionId);
+		if (!session) {
+			return undefined;
+		}
+		session.archived = true;
+		session.updatedAt = Date.now();
+		if (this.state.activeSessionId === sessionId) {
+			this.state.activeSessionId =
+				this.state.sessions.find((item) => !item.archived)?.id ?? null;
+		}
+		this.scheduleSave();
+		return this.activeSession;
 	}
 
 	rename(sessionId: string, title: string): ChatSession | undefined {
@@ -257,6 +299,7 @@ export class SessionStore implements vscode.Disposable {
 
 	dispose(): void {
 		this.disposed = true;
+		this.configurationListener.dispose();
 		void this.flush();
 	}
 
@@ -289,6 +332,8 @@ export class SessionStore implements vscode.Disposable {
 					typeof session.titleIsDefault === "boolean"
 						? session.titleIsDefault
 						: session.title === "New chat" || session.title === "Новый чат",
+				pinned: typeof session.pinned === "boolean" ? session.pinned : false,
+				archived: typeof session.archived === "boolean" ? session.archived : false,
 				createdAt: typeof session.createdAt === "number" ? session.createdAt : Date.now(),
 				updatedAt: typeof session.updatedAt === "number" ? session.updatedAt : Date.now(),
 				messages: session.messages
@@ -325,9 +370,11 @@ export class SessionStore implements vscode.Disposable {
 
 		const activeSessionId =
 			typeof candidate.activeSessionId === "string" &&
-			trimmedSessions.some((session) => session.id === candidate.activeSessionId)
+			trimmedSessions.some(
+				(session) => session.id === candidate.activeSessionId && !session.archived,
+			)
 				? candidate.activeSessionId
-				: (trimmedSessions[0]?.id ?? null);
+				: (trimmedSessions.find((session) => !session.archived)?.id ?? null);
 
 		return { version: 1, activeSessionId, sessions: trimmedSessions };
 	}
@@ -335,7 +382,7 @@ export class SessionStore implements vscode.Disposable {
 	private getMostRecentSession(): ChatSession | undefined {
 		let newest: ChatSession | undefined;
 		for (const session of this.state.sessions) {
-			if (!newest || session.updatedAt > newest.updatedAt) {
+			if (!session.archived && (!newest || session.updatedAt > newest.updatedAt)) {
 				newest = session;
 			}
 		}

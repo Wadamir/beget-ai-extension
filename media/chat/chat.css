@@ -21,6 +21,7 @@ body {
 body > header,
 body > #messages,
 body > #loading,
+body > #pendingEditsPanel,
 body > .composer {
     width: min(100%, var(--beget-chat-width, 1200px));
     margin-inline: auto;
@@ -44,6 +45,208 @@ header strong {
     display: flex;
     align-items: center;
     gap: 4px;
+}
+
+.session-tab {
+    height: 26px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 0 8px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.session-tab:hover,
+.session-tab.active {
+    color: var(--vscode-foreground);
+    border-bottom-color: var(--vscode-focusBorder);
+}
+
+.session-controls .session-search,
+.session-controls .session-select,
+.session-controls #exportSession,
+.session-controls #renameSession,
+.session-controls #deleteSession {
+    display: none;
+}
+
+.sessions-panel {
+    width: min(100%, var(--beget-chat-width, 1200px));
+    flex: 1;
+    min-height: 0;
+    margin-inline: auto;
+    padding: 4px 12px 12px;
+    overflow: hidden;
+}
+
+.sessions-toolbar,
+.sessions-heading,
+.sessions-actions,
+.sessions-search-wrap {
+    display: flex;
+    align-items: center;
+}
+
+.sessions-toolbar {
+    height: 38px;
+    justify-content: space-between;
+}
+
+.sessions-heading {
+    gap: 8px;
+    min-width: 0;
+}
+
+.sessions-heading strong {
+    font-size: var(--beget-chat-font-size);
+}
+
+.sessions-count {
+    min-width: 28px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+    text-align: right;
+}
+
+.sessions-actions {
+    gap: 2px;
+}
+
+.session-icon-btn {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    padding: 0;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
+.session-icon-btn:hover,
+.session-icon-btn.active {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.session-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.sessions-search-wrap {
+    height: 36px;
+    gap: 4px;
+    padding: 4px 0;
+}
+
+.sessions-search-wrap .session-search {
+    flex: 1;
+    width: auto;
+    height: 28px;
+}
+
+.sessions-list {
+    height: calc(100% - 74px);
+    overflow-y: auto;
+    padding: 2px 0;
+}
+
+.session-row {
+    width: 100%;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: 0;
+    border-radius: 5px;
+    padding: 7px 9px;
+    color: var(--vscode-foreground);
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.session-row-content {
+    min-width: 0;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.session-row-actions {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 2px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.session-row:hover .session-row-actions,
+.session-row:focus-within .session-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.session-row-action {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    padding: 0;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
+.session-row-action:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.session-row:hover,
+.session-row.active {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.session-row.active {
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+}
+
+.session-row-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.session-row-time {
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+}
+
+.sessions-empty {
+    padding: 16px 8px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+}
+
+body.sessions-open #messages,
+body.sessions-open #loading,
+body.sessions-open .composer,
+body.sessions-open .limit-actions {
+    display: none;
 }
 
 .session-search {
@@ -173,6 +376,17 @@ header strong {
     text-align: left;
 }
 
+.edited-files-summary {
+    width: fit-content;
+    margin-top: 8px;
+    padding: 4px 7px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    color: var(--vscode-descriptionForeground);
+    background: var(--vscode-editor-background);
+    font-size: 11px;
+}
+
 .copy-btn {
     width: 26px;
     height: 26px;
@@ -231,6 +445,105 @@ button.secondary {
     font-size: 12px;
 }
 
+.pending-edits-panel {
+    margin: 4px 6px 2px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 7px;
+    background: var(--vscode-editor-background);
+}
+
+.pending-edits-panel[hidden] {
+    display: none;
+}
+
+.pending-edits-header {
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px 4px 8px;
+}
+
+.pending-edits-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--vscode-foreground);
+    text-align: left;
+}
+
+.pending-edits-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.pending-edits-action {
+    min-height: 26px;
+    padding: 3px 8px;
+}
+
+.pending-edits-list {
+    max-height: 180px;
+    overflow-y: auto;
+    border-top: 1px solid var(--vscode-panel-border);
+}
+
+.pending-edits-list.collapsed {
+    display: none;
+}
+
+.pending-edit-row {
+    min-height: 32px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 26px 26px;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px 3px 8px;
+}
+
+.pending-edit-row:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.pending-edit-name {
+    min-width: 0;
+    overflow: hidden;
+    border: 0;
+    padding: 4px 2px;
+    background: transparent;
+    color: var(--vscode-foreground);
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.pending-edit-counts {
+    margin-left: 6px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+}
+
+.pending-edit-icon {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+}
+
+.pending-edit-icon.apply:hover,
+.pending-edit-icon.apply:focus-visible {
+    color: var(--vscode-charts-green);
+}
+
 .loading-dot {
     width: 7px;
     height: 7px;
@@ -253,10 +566,10 @@ button.secondary {
 
 .tool-permission-card {
     width: min(520px, 100%);
-    margin: 6px 0 10px;
-    padding: 10px;
+    margin: 0 0 2px;
+    padding: 7px 8px;
     border: 1px solid var(--vscode-focusBorder);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--vscode-editor-background);
 }
 
@@ -462,6 +775,18 @@ button.secondary {
     border-radius: 9px;
     background: var(--vscode-input-background);
     box-shadow: 0 2px 10px var(--vscode-widget-shadow);
+}
+
+.composer-action-bar {
+    padding: 4px 6px 0;
+}
+
+.composer-action-bar[hidden] {
+    display: none;
+}
+
+.composer-action-bar:empty {
+    display: none;
 }
 
 .composer:focus-within {
@@ -798,10 +1123,13 @@ textarea::placeholder {
 }
 
 .code-actions button {
-    width: 26px;
+    width: auto;
+    min-width: 26px;
     height: 26px;
-    flex: 0 0 26px;
-    padding: 0;
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 8px;
     font-size: 11px;
 }
 

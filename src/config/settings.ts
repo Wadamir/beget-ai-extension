@@ -15,7 +15,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 export const API_KEY_SECRET = "begetAi.apiKey";
 
 export const BASE_SYSTEM_PROMPT =
-	"You are a senior software engineer. Give clear, concise answers and include code when useful. When asked to modify or fix code, return the complete updated code block without placeholders or omitted lines.";
+	"You are a senior software engineer. Give clear, concise answers and include code when useful.";
 
 export function getBaseSystemPrompt(): string {
 	const configuration = vscode.workspace.getConfiguration("begetAi");
