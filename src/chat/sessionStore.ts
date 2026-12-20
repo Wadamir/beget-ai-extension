@@ -7,9 +7,19 @@ export interface ChatMessageMetadata {
 	tokens?: number;
 	cost?: string;
 	duration?: string;
-	mode?: "ask" | "agent";
+	mode?: "ask" | "agent" | "agent-readonly";
 	cancelled?: boolean;
 	readFiles?: string[];
+	editedFiles?: {
+		filesCount: number;
+		addedLines: number;
+		removedLines: number;
+		files: Array<{
+			relPath: string;
+			addedLines: number;
+			removedLines: number;
+		}>;
+	};
 }
 
 export interface ChatMessage {

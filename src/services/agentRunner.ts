@@ -35,6 +35,7 @@ export interface AgentRunResult {
 export interface AgentRunOptions {
 	service: BegetAiService;
 	systemPrompt: string;
+	readOnly?: boolean;
 	initialUserContent: string;
 	history: ChatMessage[];
 	workspaceFolder: vscode.WorkspaceFolder;
@@ -43,6 +44,7 @@ export interface AgentRunOptions {
 	pendingEdits: PendingEditsStore;
 	signal: AbortSignal;
 	maxIterations: number;
+	maxTokens?: number;
 	maxReadChars: number;
 	initialContextPaths: string[];
 	log: (message: string) => void;
@@ -51,6 +53,7 @@ export interface AgentRunOptions {
 		call: ChatToolCall,
 		args: Record<string, unknown>,
 	) => Promise<AgentApprovalDecision>;
+	onBudgetIncrease?: (additionalIterations: number, additionalTokens: number) => void | Promise<void>;
 }
 
 function addUsage(target: TokenUsage | undefined, usage: TokenUsage | undefined): TokenUsage | undefined {
@@ -101,17 +104,97 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		{ role: "user", content: options.initialUserContent },
 	];
 	let totalUsage: TokenUsage | undefined;
+	let iterationLimit = options.maxIterations;
+	let responseTokenLimit = options.maxTokens;
+	const applyBudgetIncrease = async (additionalIterations: number, additionalTokens: number) => {
+		iterationLimit = Math.min(64, iterationLimit + additionalIterations);
+		responseTokenLimit = responseTokenLimit
+			? Math.min(200_000, responseTokenLimit + additionalTokens)
+			: additionalTokens;
+		await options.onBudgetIncrease?.(additionalIterations, additionalTokens);
+	};
 
-	for (let iteration = 0; iteration < options.maxIterations; iteration += 1) {
+	let iteration = 0;
+	while (true) {
+		if (iteration >= iterationLimit) {
+			const estimatedIterations = 5;
+			const estimatedTokens = 4_000;
+			const budgetCall: ChatToolCall = {
+				id: `budget-${iteration + 1}`,
+				type: "function",
+				function: {
+					name: "request_budget_increase",
+					arguments: JSON.stringify({
+						additionalIterations: estimatedIterations,
+						additionalResponseTokens: estimatedTokens,
+						reason: "The agent reached the iteration limit while continuing the task.",
+					}),
+				},
+			};
+			const decision = await options.requestApproval(
+				budgetCall,
+				{
+					additionalIterations: estimatedIterations,
+					additionalResponseTokens: estimatedTokens,
+					reason: "The agent reached the iteration limit while continuing the task.",
+				},
+			);
+			if (decision === "deny") {
+				break;
+			}
+			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
+		}
 		if (options.signal.aborted) {
 			throw new DOMException("Aborted", "AbortError");
 		}
-		options.onEvent({ type: "iteration", index: iteration + 1, max: options.maxIterations });
-		const result = await options.service.chatWithTools(
-			messages,
-			{ tools: getAgentToolSpecs(), toolChoice: "auto" },
-			options.signal,
-		);
+		options.onEvent({ type: "iteration", index: iteration + 1, max: iterationLimit });
+		let result;
+		try {
+			result = await options.service.chatWithTools(
+				messages,
+				{
+					tools: getAgentToolSpecs(Boolean(options.readOnly)),
+					toolChoice: "auto",
+					maxTokens: responseTokenLimit,
+				},
+				options.signal,
+			);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (!/maxTokens|max_tokens|token limit/i.test(message)) {
+				throw error;
+			}
+			const estimatedIterations = 1;
+			const estimatedTokens = Math.min(
+				100_000,
+				Math.max(2_000, Math.ceil((responseTokenLimit ?? 2_000) * 0.5)),
+			);
+			const budgetCall: ChatToolCall = {
+				id: `budget-tokens-${iteration + 1}`,
+				type: "function",
+				function: {
+					name: "request_budget_increase",
+					arguments: JSON.stringify({
+						additionalIterations: estimatedIterations,
+						additionalResponseTokens: estimatedTokens,
+						reason: "The response reached the token limit.",
+					}),
+				},
+			};
+			const decision = await options.requestApproval(
+				budgetCall,
+				{
+					additionalIterations: estimatedIterations,
+					additionalResponseTokens: estimatedTokens,
+					reason: "The response reached the token limit.",
+				},
+			);
+			if (decision === "deny") {
+				throw error;
+			}
+			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
+			continue;
+		}
 		totalUsage = addUsage(totalUsage, result.usage);
 
 		if (result.toolCalls.length === 0) {
@@ -172,6 +255,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				if (!tool) {
 					throw new Error(`Unknown tool: ${call.function.name}`);
 				}
+				if (options.readOnly && call.function.name === "propose_edit") {
+					throw new Error("Write tools are disabled in read-only Agent mode.");
+				}
 
 				const cacheKey = normalizeCacheKey(call.function.name, args);
 				const canCache =
@@ -207,18 +293,31 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						toolResult = await tool.execute(args, context, {
 							diffPreview: options.diffPreview,
 							pendingEdits: options.pendingEdits,
+							onBudgetIncrease: options.onBudgetIncrease,
 							onPendingEditsUpdated: () => {
 								options.onEvent({
 									type: "pendingEditsUpdated",
 								});
 							},
 						});
+						if (call.function.name === "request_budget_increase") {
+							const additionalIterations =
+								typeof args.additionalIterations === "number"
+									? Math.min(32, Math.max(1, Math.floor(args.additionalIterations)))
+									: 5;
+							const additionalResponseTokens =
+								typeof args.additionalResponseTokens === "number"
+									? Math.min(100_000, Math.max(500, Math.floor(args.additionalResponseTokens)))
+									: 2_000;
+							await applyBudgetIncrease(additionalIterations, additionalResponseTokens);
+						}
 					}
 				} else {
 					context.callsRemaining -= 1;
 					toolResult = await tool.execute(args, context, {
 						diffPreview: options.diffPreview,
 						pendingEdits: options.pendingEdits,
+						onBudgetIncrease: options.onBudgetIncrease,
 						onPendingEditsUpdated: () => {
 							options.onEvent({
 								type: "pendingEditsUpdated",
@@ -264,6 +363,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				content: toolResult.content,
 			});
 		}
+		iteration += 1;
 	}
 
 	const finalResult = await options.service.chatWithTools(
@@ -275,7 +375,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.",
 			},
 		],
-		{ tools: [], toolChoice: "none" },
+		{ tools: [], toolChoice: "none", maxTokens: responseTokenLimit },
 		options.signal,
 	);
 	totalUsage = addUsage(totalUsage, finalResult.usage);

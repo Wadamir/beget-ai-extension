@@ -24,6 +24,7 @@
 		insert: "insert",
 		applyDiff: "applyDiff",
 		switchModel: "switchModel",
+		setChatMode: "setChatMode",
 		switchReasoningEffort: "switchReasoningEffort",
 		switchSession: "switchSession",
 		newSession: "newSession",
@@ -812,8 +813,17 @@
 	}
 
 	function setActiveMode(mode) {
-		activeMode = mode === "agent" ? "agent" : "ask";
-		modeButtonLabel.textContent = t(activeMode === "agent" ? "modeAgent" : "modeAsk", activeMode === "agent" ? "Agent" : "Ask");
+		activeMode =
+			mode === "agent" || mode === "agent-readonly"
+				? mode
+				: "ask";
+		const modeLabels = {
+			ask: ["modeAsk", "Ask"],
+			agent: ["modeAgent", "Agent"],
+			"agent-readonly": ["modeAgentReadOnly", "Agent read-only"],
+		};
+		const [labelKey, labelFallback] = modeLabels[activeMode];
+		modeButtonLabel.textContent = t(labelKey, labelFallback);
 		modeMenu.querySelectorAll("[data-chat-mode]").forEach((item) => {
 			const selected = item.dataset.chatMode === activeMode;
 			item.classList.toggle("selected", selected);
@@ -838,8 +848,13 @@
 		const item = event.target.closest("[data-chat-mode]");
 		if (!item || item.disabled) return;
 		const selectedMode = item.dataset.chatMode;
-		if (selectedMode === "ask" || selectedMode === "agent") {
+		if (
+			selectedMode === "ask" ||
+			selectedMode === "agent" ||
+			selectedMode === "agent-readonly"
+		) {
 			setActiveMode(selectedMode);
+			postMessage({ type: MESSAGE_TYPES.setChatMode, mode: selectedMode });
 			closeModeMenu();
 		}
 	});
@@ -1443,17 +1458,11 @@
 				renderModels(models, message.activeModel);
 			}
 			renderSessions(message.sessions || [], message.activeSessionId || "");
-			let hydratedMode = "ask";
-			for (const historyMessage of [...(message.messages || [])].reverse()) {
-				if (historyMessage.role === "assistant" && historyMessage.metadata?.mode === "agent") {
-					hydratedMode = "agent";
-					break;
-				}
-				if (historyMessage.role === "assistant" && historyMessage.metadata?.mode === "ask") {
-					hydratedMode = "ask";
-					break;
-				}
-			}
+			const hydratedMode =
+				message.activeChatMode === "agent" ||
+				message.activeChatMode === "agent-readonly"
+					? message.activeChatMode
+					: "ask";
 			setActiveMode(hydratedMode);
 			messages.replaceChildren();
 			for (const historyMessage of message.messages || []) {
@@ -1494,7 +1503,23 @@
 			title.textContent = `Permission: ${String(message.name || "")}`;
 			const detail = document.createElement("div");
 			detail.className = "tool-permission-detail";
-			detail.textContent = String(message.path || "");
+			if (message.name === "request_budget_increase") {
+				let budgetDetail = "";
+				try {
+					const args = JSON.parse(String(message.arguments || "{}"));
+					budgetDetail =
+						`Увеличить на +${Number(args.additionalIterations) || 0} итераций ` +
+						`и +${Number(args.additionalResponseTokens) || 0} токенов`;
+					if (typeof args.reason === "string" && args.reason.trim()) {
+						budgetDetail += `\n${args.reason.trim()}`;
+					}
+				} catch {
+					budgetDetail = "Увеличить лимиты для завершения работы агента";
+				}
+				detail.textContent = budgetDetail;
+			} else {
+				detail.textContent = String(message.path || "");
+			}
 			const actions = document.createElement("div");
 			actions.className = "tool-permission-actions";
 			const addButton = (label, decision) => {

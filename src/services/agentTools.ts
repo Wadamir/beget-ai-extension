@@ -29,6 +29,7 @@ export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
 	pendingEdits: PendingEditsStore;
 	onPendingEditsUpdated: () => void;
+	onBudgetIncrease?: (additionalIterations: number, additionalTokens: number) => void | Promise<void>;
 }
 
 export interface AgentToolResult {
@@ -338,6 +339,55 @@ const getDiagnostics: AgentTool = {
 	},
 };
 
+const requestBudgetIncrease: AgentTool = {
+	spec: {
+		name: "request_budget_increase",
+		description:
+			"Request user approval to increase the agent iteration and response-token budgets. Use it before work can stop due to budget limits and provide conservative estimates.",
+		parameters: {
+			type: "object",
+			properties: {
+				additionalIterations: {
+					type: "integer",
+					minimum: 1,
+					maximum: 32,
+					description: "Estimated additional agent tool iterations needed.",
+				},
+				additionalResponseTokens: {
+					type: "integer",
+					minimum: 500,
+					maximum: 100_000,
+					description: "Estimated additional response tokens needed.",
+				},
+				reason: {
+					type: "string",
+					description: "Short reason describing why the extra budget is needed.",
+				},
+			},
+			required: ["additionalIterations", "additionalResponseTokens", "reason"],
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: true,
+	execute: async (args, _context, extra) => {
+		const additionalIterations =
+			typeof args.additionalIterations === "number"
+				? Math.min(32, Math.max(1, Math.floor(args.additionalIterations)))
+				: 5;
+		const additionalResponseTokens =
+			typeof args.additionalResponseTokens === "number"
+				? Math.min(100_000, Math.max(500, Math.floor(args.additionalResponseTokens)))
+				: 2_000;
+		if (extra.onBudgetIncrease) {
+			await extra.onBudgetIncrease(additionalIterations, additionalResponseTokens);
+		}
+		return {
+			ok: true,
+			content: `Budget increase approved: +${additionalIterations} iterations, +${additionalResponseTokens} response tokens. Continue the task.`,
+		};
+	},
+};
+
 const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
@@ -422,11 +472,14 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 	listFiles,
 	searchText,
 	getDiagnostics,
+	requestBudgetIncrease,
 	proposeEdit,
 ];
 
-export function getAgentToolSpecs(): AgentToolSpec[] {
-	return AGENT_TOOLS.map((tool) => tool.spec);
+export function getAgentToolSpecs(readOnly = false): AgentToolSpec[] {
+	return AGENT_TOOLS
+		.filter((tool) => !readOnly || tool.spec.name !== "propose_edit")
+		.map((tool) => tool.spec);
 }
 
 export function findAgentTool(name: string): AgentTool | undefined {

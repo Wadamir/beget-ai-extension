@@ -8,7 +8,7 @@ export const CHAT_INPUT_LIMITS = {
 	modelCode: 256,
 } as const;
 
-export type ChatMode = "ask" | "agent";
+export type ChatMode = "ask" | "agent" | "agent-readonly";
 
 export type ChatWebviewMessage =
 	| { type: "ready" }
@@ -24,6 +24,7 @@ export type ChatWebviewMessage =
 	| { type: "applyDiff"; text: string; path?: string }
 	| { type: "setApiKey" }
 	| { type: "switchModel"; code: string }
+	| { type: "setChatMode"; mode: ChatMode }
 	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
 	| { type: "manageModels" }
 	| { type: "setMaxResponseLength" }
@@ -77,7 +78,11 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "send":
 			if (isRecord(raw.request) && isLimitedString(raw.request.question, CHAT_INPUT_LIMITS.question)) {
 				const mode: ChatMode =
-					raw.request.mode === "agent" || raw.request.mode === "ask" ? raw.request.mode : "ask";
+					raw.request.mode === "agent" ||
+					raw.request.mode === "agent-readonly" ||
+					raw.request.mode === "ask"
+						? raw.request.mode
+						: "ask";
 				return { type: "send", request: { question: raw.request.question, mode } };
 			}
 			return undefined;
@@ -108,6 +113,15 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 			return isLimitedString(raw.code, CHAT_INPUT_LIMITS.modelCode)
 				? { type: "switchModel", code: raw.code }
 				: undefined;
+		case "setChatMode":
+			if (
+				raw.mode === "ask" ||
+				raw.mode === "agent" ||
+				raw.mode === "agent-readonly"
+			) {
+				return { type: "setChatMode", mode: raw.mode };
+			}
+			return undefined;
 		case "switchReasoningEffort":
 			if (
 				raw.effort === "auto" ||

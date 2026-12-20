@@ -139,6 +139,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		{ toolName: string; resolve: (decision: AgentApprovalDecision) => void }
 	>();
 	private readonly chatRulesKey = "begetAi.chatRules";
+	private readonly chatModeKey = "begetAi.chatMode";
 	private readonly attachments = new Map<
 		string,
 		{ kind: "file" | "folder"; relPath: string; label: string; uri: string }
@@ -360,6 +361,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.output.logError(`Rejected unavailable chat model: ${message.code}`);
 					this.post({ type: "error", text });
 				}
+				break;
+			case "setChatMode":
+				await this.context.workspaceState.update(this.chatModeKey, message.mode);
+				this.post({ type: "chatModeSelected", mode: message.mode });
 				break;
 			case "switchReasoningEffort":
 				await setReasoningEffort(message.effort, this.context);
@@ -876,12 +881,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;
 			let agentReadFiles: string[] = [];
 			let answer: string;
-			if (request.mode === "agent") {
+			if (request.mode === "agent" || request.mode === "agent-readonly") {
 					const result = await this.runAgentMessage({
 						service,
 						requestSessionId,
 						messagesForRequest,
 						requestController,
+						mode: request.mode,
 					});
 					answer = result.answer;
 					agentUsage = result.usage;
@@ -1373,6 +1379,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		return normalizeChatRules(rules);
 	}
 
+	private getChatMode(): ChatMode {
+		const mode = this.context.workspaceState.get<unknown>(this.chatModeKey, "ask");
+		return mode === "agent" || mode === "agent-readonly" ? mode : "ask";
+	}
+
 	private getInitialAgentContextPaths(): string[] {
 		const paths = new Set<string>();
 		if (this.includeActiveEditorContext) {
@@ -1426,6 +1437,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		requestSessionId: string;
 		messagesForRequest: ApiChatMessage[];
 		requestController: AbortController;
+		mode: "agent" | "agent-readonly";
 	}): Promise<{
 		answer: string;
 		usage?: ReturnType<BegetAiService["getLastUsage"]>;
@@ -1453,7 +1465,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		const result = await runAgent({
 			service: args.service,
-			systemPrompt: getSystemPrompt(this.buildSystemPrompt("agent")),
+			readOnly: args.mode === "agent-readonly",
+			systemPrompt: getSystemPrompt(this.buildSystemPrompt(args.mode)),
 			initialUserContent: lastUser,
 			history,
 			workspaceFolder,
@@ -1461,6 +1474,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			diffPreview: this.diffPreview,
 			pendingEdits: this.pendingEdits,
 			signal: args.requestController.signal,
+			maxTokens: getMaxTokens(),
 			maxIterations: Number.isInteger(maxIterations)
 				? Math.min(32, Math.max(1, maxIterations))
 				: 15,
@@ -1519,10 +1533,24 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const rules = this.getChatRules();
 		const base = getBaseSystemPrompt();
 		const modeInstruction =
-			mode === "agent"
+			mode === "agent-readonly"
+				? [
+						"You are working autonomously in read-only Agent mode inside VS Code.",
+						"You can use read_file, list_files, search_text, and get_diagnostics.",
+						"Write tools are unavailable. NEVER call propose_edit or attempt to modify workspace files.",
+						"Estimate remaining work and call `request_budget_increase` before the iteration or response-token budget may be exhausted.",
+						"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
+						"Prefer search_text or list_files before read_file.",
+						"Read only files needed for the task and do not repeat identical requests.",
+						"Analyze the workspace, explain findings clearly, and give a concise final answer.",
+						"Do not include modified-code blocks or claim that files were changed.",
+					].join("\n")
+				: mode === "agent"
 				? [
 						"You are working autonomously in Agent mode inside VS Code.",
 						"You can use read_file, list_files, search_text, get_diagnostics, and propose_edit.",
+						"Estimate remaining work and call `request_budget_increase` before the iteration or response-token budget may be exhausted.",
+						"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
 						"Prefer search_text or list_files before read_file.",
 						"Read only files needed for the task and do not repeat identical requests.",
 						"Batch independent tool calls in a single turn whenever possible (e.g., read multiple files or apply edits to multiple files in one response).",
@@ -1734,6 +1762,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			})),
 			activeSessionId: session.id,
 			messages: session.messages,
+			activeChatMode: this.getChatMode(),
 		});
 	}
 

@@ -35,6 +35,7 @@ export interface ChatWithToolsResult {
 export interface ChatWithToolsOptions {
 	tools?: ChatToolSpec[];
 	toolChoice?: "auto" | "none";
+	maxTokens?: number;
 }
 
 export interface StreamSnapshot {
@@ -300,7 +301,7 @@ export class BegetAiService {
 				{
 					model: this.config.model,
 					messages: messages as never,
-					max_tokens: this.config.maxTokens,
+					max_tokens: options.maxTokens ?? this.config.maxTokens,
 					reasoning_effort:
 						this.config.reasoningEffort === "auto" ? undefined : this.config.reasoningEffort,
 					stream: false,
