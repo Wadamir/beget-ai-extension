@@ -22,12 +22,15 @@ export type ChatWebviewMessage =
 	| { type: "switchModel"; code: string }
 	| { type: "switchReasoningEffort"; effort: ReasoningEffort }
 	| { type: "manageModels" }
+	| { type: "setMaxResponseLength" }
+	| { type: "setMaxContextLength" }
 	| { type: "searchSessions"; query: string }
 	| { type: "exportSession" }
 	| { type: "renameSession" }
 	| { type: "openAttachmentMenu" }
 	| { type: "pickAttachment"; kind: "file" | "folder" }
-	| { type: "removeAttachment"; id: string };
+	| { type: "removeAttachment"; id: string }
+	| { type: "setActiveEditorContext"; enabled: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -49,6 +52,8 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "cancel":
 		case "setApiKey":
 		case "manageModels":
+		case "setMaxResponseLength":
+		case "setMaxContextLength":
 		case "exportSession":
 		case "renameSession":
 		case "openAttachmentMenu":
@@ -91,6 +96,10 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "searchSessions":
 			return isLimitedString(raw.query, CHAT_INPUT_LIMITS.query)
 				? { type: "searchSessions", query: raw.query }
+				: undefined;
+		case "setActiveEditorContext":
+			return typeof raw.enabled === "boolean"
+				? { type: "setActiveEditorContext", enabled: raw.enabled }
 				: undefined;
 		default:
 			return undefined;

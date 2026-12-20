@@ -4,6 +4,7 @@ import {
 	getApiUrl,
 	getMaxTokens,
 	getModel,
+	getModels,
 	getReasoningEffort,
 	getTimeoutSeconds,
 	ReasoningEffort,
@@ -16,6 +17,9 @@ export interface EnvironmentConfig {
 	maxTokens: number;
 	timeoutSeconds: number;
 	reasoningEffort: ReasoningEffort;
+	inputPrice?: number;
+	outputPrice?: number;
+	cachedInputPrice?: number;
 }
 
 export async function loadEnvironment(
@@ -31,6 +35,7 @@ export async function loadEnvironment(
 	const maxTokens = getMaxTokens();
 	const timeoutSeconds = getTimeoutSeconds();
 	const reasoningEffort = getReasoningEffort(context);
+	const modelMeta = getModels().find((item) => item.code === model);
 
 	if (!apiUrl) {
 		throw new Error("begetAi.apiUrl is not set.");
@@ -54,5 +59,15 @@ export async function loadEnvironment(
 		throw new Error("begetAi.timeoutSeconds must be an integer from 1 to 300.");
 	}
 
-	return { apiKey, apiUrl, model, maxTokens, timeoutSeconds, reasoningEffort };
+	return {
+		apiKey,
+		apiUrl,
+		model,
+		maxTokens,
+		timeoutSeconds,
+		reasoningEffort,
+		inputPrice: modelMeta?.inputPrice,
+		outputPrice: modelMeta?.outputPrice,
+		cachedInputPrice: modelMeta?.cachedInputPrice,
+	};
 }

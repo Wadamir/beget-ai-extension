@@ -32,9 +32,12 @@
 		searchSessions: "searchSessions",
 		exportSession: "exportSession",
 		manageModels: "manageModels",
+		setMaxResponseLength: "setMaxResponseLength",
+		setMaxContextLength: "setMaxContextLength",
 		openAttachmentMenu: "openAttachmentMenu",
 		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
+		setActiveEditorContext: "setActiveEditorContext",
 	});
 	function normalizeFontSize(value) {
 		const numericValue = Number.parseFloat(value);
@@ -72,6 +75,10 @@
 	let activeModel = body.dataset.activeModel || "";
 	let activeReasoningEffort = body.dataset.reasoningEffort || "auto";
 	let locale = body.dataset.locale || "en";
+	let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
+	let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "20000", 10);
+	if (!Number.isFinite(maxTokens) || maxTokens < 1) maxTokens = 2000;
+	if (!Number.isFinite(maxContextTokens) || maxContextTokens < 100) maxContextTokens = 20000;
 	const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
 	let i18n = parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
 	const modelSelect = document.getElementById("modelSelect");
@@ -79,6 +86,9 @@
 	const questionEl = document.getElementById("question");
 	const slashMenu = document.getElementById("slashMenu");
 	const manageModelsBtn = document.getElementById("manageModels");
+	const maxResponseLengthBtn = document.getElementById("maxResponseLength");
+	const maxContextLengthBtn = document.getElementById("maxContextLength");
+	const modelPricing = document.getElementById("modelPricing");
 	const sendBtn = document.getElementById("send");
 	const sessionSelect = document.getElementById("sessionSelect");
 	const newSessionBtn = document.getElementById("newSession");
@@ -101,6 +111,9 @@
 		["question", questionEl],
 		["slashMenu", slashMenu],
 		["manageModels", manageModelsBtn],
+		["maxResponseLength", maxResponseLengthBtn],
+		["maxContextLength", maxContextLengthBtn],
+		["modelPricing", modelPricing],
 		["send", sendBtn],
 		["sessionSelect", sessionSelect],
 		["newSession", newSessionBtn],
@@ -130,6 +143,21 @@
 		return typeof value === "string" && value
 			? value
 			: fallback || key;
+	}
+
+	function formatLimitValue(value) {
+		if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}m`;
+		if (value >= 1000) return `${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k`;
+		return String(value);
+	}
+
+	function updateLimitLabels() {
+		const responseLabel = t("maximumResponseLength", "Out");
+		const contextLabel = t("maximumContextLength", "Ctx");
+		maxResponseLengthBtn.textContent = `${responseLabel}: ${formatLimitValue(maxTokens)}`;
+		maxContextLengthBtn.textContent = `${contextLabel}: ${formatLimitValue(maxContextTokens)}`;
+		maxResponseLengthBtn.title = `${responseLabel}: ${maxTokens} tokens`;
+		maxContextLengthBtn.title = `${contextLabel}: ${maxContextTokens} tokens`;
 	}
 
 	function setAriaLabel(element, key, fallback) {
@@ -213,6 +241,8 @@
 		setAriaLabel(questionEl, "message", messageLabel);
 		setAriaLabel(slashMenu, "slashCommands", "Slash commands");
 		setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
+		setAriaLabel(maxResponseLengthBtn, "maximumResponseLength", "Maximum response length");
+		setAriaLabel(maxContextLengthBtn, "maximumContextLength", "Maximum context length");
 		setAriaLabel(modelSelect, "model", "Beget AI model");
 		setAriaLabel(reasoningEffortSelect, "reasoningEffort", "Reasoning effort");
 		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
@@ -222,6 +252,7 @@
 			}
 			option.textContent = t(key, option.dataset.fallbackText);
 		});
+		updateLimitLabels();
 		setAriaLabel(sendBtn, "send", "Send");
 		setAriaLabel(sessionSelect, "sessionTitle", "Chat sessions");
 		sessionSearch.placeholder = t("search", "Search");
@@ -276,6 +307,21 @@
 		}
 		return roublesFormatter.format(safeValue);
 	}
+	function updateModelPricing() {
+		const model = models.find((item) => item.code === activeModel);
+		if (!model) {
+			modelPricing.textContent = "";
+			modelPricing.removeAttribute("title");
+			return;
+		}
+		const hasInputPrice = typeof model.inputPrice === "number" && Number.isFinite(model.inputPrice);
+		const hasOutputPrice = typeof model.outputPrice === "number" && Number.isFinite(model.outputPrice);
+		const inputLabel = hasInputPrice ? `${formatRoubles(model.inputPrice)} ₽` : "—";
+		const outputLabel = hasOutputPrice ? `${formatRoubles(model.outputPrice)} ₽` : "—";
+		const label = `in ${inputLabel} | out ${outputLabel}`;
+		modelPricing.textContent = label;
+		modelPricing.title = label;
+	}
 	/** @param {ChatModel[]} list */
 	function renderModels(list, currentCode) {
 		const validModels = Array.isArray(list)
@@ -294,12 +340,7 @@
 		for (const model of validModels) {
 			const option = document.createElement("option");
 			option.value = model.code;
-			const hasInputPrice = typeof model.inputPrice === "number" && Number.isFinite(model.inputPrice);
-			const hasOutputPrice = typeof model.outputPrice === "number" && Number.isFinite(model.outputPrice);
-			const priceHint = hasInputPrice || hasOutputPrice
-				? ` · ${hasInputPrice ? formatRoubles(model.inputPrice) : "—"}/${hasOutputPrice ? formatRoubles(model.outputPrice) : "—"} ₽`
-				: "";
-			option.textContent = `${model.name || model.code || "—"}${priceHint}`;
+			option.textContent = model.name || model.code || "—";
 			fragment.appendChild(option);
 		}
 		modelSelect.appendChild(fragment);
@@ -309,12 +350,14 @@
 			: validModels[0]?.code || "";
 		modelSelect.value = targetCode;
 		activeModel = targetCode;
+		updateModelPricing();
 	}
 	renderModels(models, activeModel);
 	modelSelect.addEventListener("change", () => {
 		if (modelSelect.value && modelSelect.value !== activeModel) {
 			const previousModel = activeModel;
 			activeModel = modelSelect.value;
+			updateModelPricing();
 			pendingModelCode = { code: activeModel, previousCode: previousModel };
 			if (pendingModelTimer) clearTimeout(pendingModelTimer);
 			pendingModelTimer = setTimeout(() => {
@@ -428,6 +471,12 @@
 	manageModelsBtn.addEventListener("click", () => {
 		postMessage({ type: MESSAGE_TYPES.manageModels });
 	});
+	maxResponseLengthBtn.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.setMaxResponseLength });
+	});
+	maxContextLengthBtn.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.setMaxContextLength });
+	});
 	const lifecycleController = new AbortController();
 	window.addEventListener("blur", () => clearSessionSearchTimer(), { signal: lifecycleController.signal });
 	window.addEventListener("resize", () => {
@@ -506,6 +555,10 @@
 		if (kind !== "file" && kind !== "folder") return;
 		closeAttachmentMenu();
 		postMessage({ type: MESSAGE_TYPES.pickAttachment, kind });
+	});
+	activeBadge.addEventListener("click", () => {
+		const enabled = activeBadge.getAttribute("aria-pressed") !== "true";
+		postMessage({ type: MESSAGE_TYPES.setActiveEditorContext, enabled });
 	});
 	document.addEventListener("pointerdown", (event) => {
 		if (!attachmentMenu.hidden && !event.target.closest("#attachmentMenu, #addContextBtn")) {
@@ -842,12 +895,12 @@
 		footer.className = "message-footer";
 		footer.appendChild(createCopyButton(text));
 
-		if (metadata?.model || metadata?.tokens !== undefined || metadata?.cost || metadata?.duration) {
+		if (metadata?.model || metadata?.tokens !== undefined || metadata?.cost !== undefined || metadata?.duration) {
 			const details = [];
 			if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
 			if (metadata.model) details.push(metadata.model);
 			if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${t("tokens", "tokens")}`);
-			if (metadata.cost) details.push(metadata.cost);
+			if (typeof metadata.cost === "string" && metadata.cost.trim()) details.push(metadata.cost);
 			if (metadata.duration) details.push(metadata.duration);
 			footer.appendChild(createMeta(details.join(" · ")));
 		}
@@ -1048,6 +1101,15 @@
 		if (message.type === "hydrate") {
 			clearSessionSearchTimer();
 			sessionSearch.value = "";
+			const hydratedMaxTokens = Number.parseInt(message.maxTokens, 10);
+			const hydratedMaxContextTokens = Number.parseInt(message.maxContextTokens, 10);
+			if (Number.isFinite(hydratedMaxTokens) && hydratedMaxTokens >= 1) {
+				maxTokens = hydratedMaxTokens;
+			}
+			if (Number.isFinite(hydratedMaxContextTokens) && hydratedMaxContextTokens >= 100) {
+				maxContextTokens = hydratedMaxContextTokens;
+			}
+			updateLimitLabels();
 			if (message.activeModel) {
 				renderModels(models, message.activeModel);
 			}
@@ -1166,6 +1228,15 @@
 			activeModel = message.activeModel || activeModel;
 			renderModels(models, message.activeModel || "");
 		}
+		if (message.type === "limitsUpdated") {
+			const updatedMaxTokens = Number.parseInt(message.maxTokens, 10);
+			const updatedMaxContextTokens = Number.parseInt(message.maxContextTokens, 10);
+			if (Number.isFinite(updatedMaxTokens) && updatedMaxTokens >= 1) maxTokens = updatedMaxTokens;
+			if (Number.isFinite(updatedMaxContextTokens) && updatedMaxContextTokens >= 100) {
+				maxContextTokens = updatedMaxContextTokens;
+			}
+			updateLimitLabels();
+		}
 		if (message.type === "configurationUpdated") {
 			const updatedFontSize = normalizeFontSize(message.fontSize);
 			fontSize = updatedFontSize;
@@ -1262,6 +1333,10 @@
 			const label = typeof message.label === "string" ? message.label.trim() : "";
 			contextBadgeLabel.textContent = label;
 			activeBadge.hidden = !label;
+			activeBadge.setAttribute("aria-pressed", message.selected === true ? "true" : "false");
+			activeBadge.title = message.selected === true
+				? t("activeContextEnabled", "Active file will be sent")
+				: t("activeContextDisabled", "Click to include active file");
 			const fileName =
 				(typeof message.fileName === "string" ? message.fileName : label).trim();
 			contextBadgeIcon.textContent = getFileIcon(fileName);

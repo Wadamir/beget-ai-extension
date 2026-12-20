@@ -39,6 +39,7 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 
 		const previewUri = vscode.Uri.from({
 			scheme: DiffPreviewProvider.scheme,
+			authority: document.uri.authority,
 			path: document.uri.path,
 			query: `ts=${Date.now()}`,
 		});
@@ -82,6 +83,7 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			const tab = tabGroup.tabs.find(
 				(item) =>
 					item.input instanceof vscode.TabInputTextDiff &&
+					item.input.modified.scheme === DiffPreviewProvider.scheme &&
 					item.input.modified.toString() === previewUri.toString(),
 			);
 			if (tab) {

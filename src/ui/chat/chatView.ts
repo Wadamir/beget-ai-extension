@@ -6,7 +6,8 @@ import {
 	getModel,
 	getSystemPrompt,
 	getBaseSystemPrompt,
-	getMaxContextChars,
+	getMaxContextTokens,
+	getMaxTokens,
 	setActiveModel,
 	setApiKey,
 	getReasoningEffort,
@@ -18,7 +19,11 @@ import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
 import { OutputChannel } from "../output";
-import { runManageModels } from "../../commands/manageModels";
+import {
+	runManageModels,
+	runSetMaxContextLength,
+	runSetMaxResponseLength,
+} from "../../commands/manageModels";
 import {
 	buildSlashCommandPrompt,
 	formatLocalizedDuration,
@@ -33,6 +38,10 @@ import {
 	formatRoubles,
 	normalizeChatRules,
 	parseSlashCommand,
+	truncateTextByTokens,
+	estimateTextTokens,
+	formatReviewAnalysisInstruction,
+	ReviewSource,
 } from "../../utils/chatPure";
 import {
 	GitIgnoreRule,
@@ -73,6 +82,8 @@ export function getChatConfiguration(
 	models: Array<{ name: string; code: string; inputPrice?: number; outputPrice?: number }>;
 	activeModel: string;
 	reasoningEffort: ReasoningEffort;
+	maxTokens: number;
+	maxContextTokens: number;
 	locale: "ru" | "en";
 	i18n: Record<string, string>;
 } {
@@ -97,6 +108,8 @@ export function getChatConfiguration(
 		models,
 		activeModel: getModel(context),
 		reasoningEffort: getReasoningEffort(context),
+		maxTokens: getMaxTokens(),
+		maxContextTokens: getMaxContextTokens(),
 		locale: getWebviewLocale(),
 		i18n: getWebviewTranslations(),
 	};
@@ -114,6 +127,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private selectionContextTimer?: ReturnType<typeof setTimeout>;
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
+	private includeActiveEditorContext = true;
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly attachments = new Map<
 		string,
@@ -167,6 +181,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			});
 		}, undefined);
 		const syncContext = () => this.pushEditorContext();
+		const syncActiveEditorContext = () => this.pushEditorContext();
 		const syncSelectionContext = () => {
 			if (this.selectionContextTimer) {
 				clearTimeout(this.selectionContextTimer);
@@ -175,7 +190,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		};
 		this.viewDisposables = [
 			receiveMessageDisposable,
-			vscode.window.onDidChangeActiveTextEditor(syncContext),
+			vscode.window.onDidChangeActiveTextEditor(syncActiveEditorContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
 			vscode.workspace.onDidChangeConfiguration((event) => {
 				const affectsChatConfiguration =
@@ -184,7 +199,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					event.affectsConfiguration("begetAi.chatWidth") ||
 					event.affectsConfiguration("begetAi.models") ||
 					event.affectsConfiguration("begetAi.model") ||
-					event.affectsConfiguration("begetAi.reasoningEffort");
+					event.affectsConfiguration("begetAi.reasoningEffort") ||
+					event.affectsConfiguration("begetAi.maxTokens") ||
+					event.affectsConfiguration("begetAi.maxContextTokens") ||
+					event.affectsConfiguration("begetAi.maxContextChars");
 				if (affectsChatConfiguration) {
 					void this.refresh();
 				}
@@ -235,6 +253,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				locale: configuration.locale,
 				i18n: configuration.i18n,
 			});
+			this.post({
+				type: "limitsUpdated",
+				maxTokens: getMaxTokens(),
+				maxContextTokens: getMaxContextTokens(),
+			});
 		}
 	}
 
@@ -257,16 +280,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.sessions.activeSession?.id === this.activeRequestSessionId,
 				);
 				this.postAttachmentsUpdated();
+				this.pushEditorContext();
 				break;
 			case "newSession":
 				this.attachments.clear();
 				this.sessionSearchQuery = "";
 				this.resetSessionState(() => this.sessions.createNew(), true, false);
 				this.postAttachmentsUpdated();
+				this.pushEditorContext();
 				break;
 			case "switchSession":
 				this.sessionSearchQuery = "";
 				this.resetSessionState(() => this.sessions.setActive(message.id), true, false);
+				this.pushEditorContext();
 				break;
 			case "deleteSession":
 				this.attachments.clear();
@@ -279,6 +305,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					message.id === this.activeRequestSessionId,
 				);
 				this.postAttachmentsUpdated();
+				this.pushEditorContext();
 				break;
 			case "cancel":
 				this.cancelActiveRequest();
@@ -315,6 +342,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.post({ type: "modelsUpdated", models, activeModel });
 				});
 				break;
+			case "setMaxResponseLength":
+				await runSetMaxResponseLength(this.output);
+				this.post({
+					type: "limitsUpdated",
+					maxTokens: getMaxTokens(),
+					maxContextTokens: getMaxContextTokens(),
+				});
+				break;
+			case "setMaxContextLength":
+				await runSetMaxContextLength(this.output);
+				this.post({
+					type: "limitsUpdated",
+					maxTokens: getMaxTokens(),
+					maxContextTokens: getMaxContextTokens(),
+				});
+				break;
 			case "searchSessions":
 				this.sessionSearchQuery = message.query;
 				this.postSessionSearch(message.query);
@@ -334,6 +377,38 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			case "removeAttachment":
 				this.attachments.delete(message.id);
 				this.postAttachmentsUpdated();
+				break;
+			case "setActiveEditorContext":
+				if (message.enabled) {
+					const target = this.syncLastTextTargetFromActiveEditor();
+					if (!target) {
+						this.includeActiveEditorContext = false;
+					} else {
+						try {
+							const relPath = vscode.workspace
+								.asRelativePath(target.document.uri, true)
+								.replace(/\\/g, "/");
+							const gitIgnoreRules = await this.loadGitIgnoreRules();
+							const stat = await vscode.workspace.fs.stat(target.document.uri);
+							this.includeActiveEditorContext =
+								!isSensitiveContextPath(relPath) &&
+								!isIgnoredByGitIgnore(relPath, gitIgnoreRules) &&
+								stat.size <= CHAT_LIMITS.maxTextChars;
+						} catch {
+							this.includeActiveEditorContext = false;
+						}
+						if (!this.includeActiveEditorContext) {
+							void vscode.window.showWarningMessage(
+								vscode.l10n.t(
+									"This file is excluded from chat context because it is sensitive or too large.",
+								),
+							);
+						}
+					}
+				} else {
+					this.includeActiveEditorContext = false;
+				}
+				this.pushEditorContext();
 				break;
 		}
 	}
@@ -649,7 +724,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 			config.model = this.activeModelCode;
 
-			const { codeContext, target } = await this.prepareCodeContext();
+			const { codeContext, target, reviewSources, contextTruncated } = await this.prepareCodeContext();
+			if (slashCommand?.command === "review") {
+				promptQuestion = `${promptQuestion}\n\n${formatReviewAnalysisInstruction(
+					reviewSources,
+					getWebviewLocale(),
+					contextTruncated,
+				)}`;
+			}
 
 			const targetSession = this.sessions.sessions.find((item) => item.id === requestSessionId);
 			if (!targetSession) {
@@ -738,8 +820,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const usage = service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
-			let costLabel = "";
-			const cost = calculateRequestCostRoubles(usage, modelMeta);
+			let costLabel = vscode.l10n.t("Price not set");
+			const cost = calculateRequestCostRoubles(usage, {
+				inputPrice: config.inputPrice ?? modelMeta?.inputPrice,
+				outputPrice: config.outputPrice ?? modelMeta?.outputPrice,
+				cachedInputPrice: config.cachedInputPrice ?? modelMeta?.cachedInputPrice,
+			});
 			if (cost !== undefined) {
 				costLabel = `${formatRoubles(cost)} ₽`;
 			}
@@ -808,20 +894,68 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private async prepareCodeContext(): Promise<{
 		codeContext: string;
 		target: EditTarget | undefined;
+		reviewSources: ReviewSource[];
+		contextTruncated: boolean;
 	}> {
-		const target = this.syncLastTextTargetFromActiveEditor();
+		let target = this.includeActiveEditorContext
+			? this.syncLastTextTargetFromActiveEditor()
+			: undefined;
 		let codeContext = "";
+		const reviewSources: ReviewSource[] = [];
+		let contextTruncated = false;
+
+		if (target) {
+			try {
+				const relPath = vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/");
+				const gitIgnoreRules = await this.loadGitIgnoreRules();
+				const stat = await vscode.workspace.fs.stat(target.document.uri);
+				if (
+					isSensitiveContextPath(relPath) ||
+					isIgnoredByGitIgnore(relPath, gitIgnoreRules) ||
+					stat.size > CHAT_LIMITS.maxTextChars
+				) {
+					this.includeActiveEditorContext = false;
+					target = undefined;
+					this.pushEditorContext();
+				}
+			} catch {
+				this.includeActiveEditorContext = false;
+				target = undefined;
+				this.pushEditorContext();
+			}
+		}
 
 		if (target) {
 			this.lastTarget = target;
 			let code = target.selection.isEmpty
 				? target.document.getText()
 				: target.document.getText(target.selection);
-			const maxCodeContextChars = 12_000;
-			if (Array.from(code).length > maxCodeContextChars) {
-				code = `${Array.from(code).slice(0, maxCodeContextChars).join("")}\n…${vscode.l10n.t(" [code truncated]")}`;
+			const isSelection = !target.selection.isEmpty;
+			const originalLineCount = isSelection
+				? code
+						.split(/\r\n|\r|\n/)
+						.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length
+				: target.document.lineCount;
+			const relPath = vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/");
+			const maxContextTokens = getMaxContextTokens();
+			const truncatedCode = truncateTextByTokens(code, maxContextTokens);
+			const truncated = truncatedCode !== code;
+			contextTruncated ||= truncated;
+			if (truncatedCode !== code) {
+				code = truncatedCode;
 			}
 			if (code.trim()) {
+				reviewSources.push({
+					filePath: relPath,
+					lineCount: code
+						.split(/\r\n|\r|\n/)
+						.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length,
+					originalLineCount,
+					characterCount: Array.from(code).length,
+					estimatedTokens: estimateTextTokens(code),
+					truncated,
+					kind: isSelection ? "selection" : "file",
+				});
 				codeContext += `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${code}\n\`\`\``;
 			}
 		} else {
@@ -830,8 +964,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 		if (workspaceFolder && this.attachments.size > 0) {
-			const maxAttachmentChars = getMaxContextChars();
-			let attachmentChars = 0;
+			const maxAttachmentTokens = getMaxContextTokens();
+			let attachmentTokens = 0;
 			let truncated = false;
 			const gitIgnoreRules = await this.loadGitIgnoreRules();
 			const binaryExtensions = new Set([
@@ -859,7 +993,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const processedFiles = new Set<string>();
 
 			for (const attachment of this.attachments.values()) {
-				if (attachmentChars >= maxAttachmentChars) {
+				if (attachmentTokens >= maxAttachmentTokens) {
 					truncated = true;
 					break;
 				}
@@ -914,14 +1048,32 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						if (!content.trim()) {
 							continue;
 						}
-						const remaining = maxAttachmentChars - attachmentChars;
-						if (Array.from(content).length > remaining) {
-							content = `${Array.from(content).slice(0, Math.max(0, remaining)).join("")}\n[truncated]`;
+						const originalContent = content;
+						const remaining = maxAttachmentTokens - attachmentTokens;
+						const truncatedContent = truncateTextByTokens(content, remaining);
+						if (truncatedContent !== content) {
+							content = truncatedContent;
 							truncated = true;
 						}
-						attachmentChars += Array.from(content).length;
+						const attachmentTruncated = truncatedContent !== originalContent;
+						attachmentTokens += estimateTextTokens(content);
 						codeContext += `\n\nAttachment: ${relPath}\n${content}`;
-						if (attachmentChars >= maxAttachmentChars) {
+						const attachmentLineCount = content
+							.split(/\r\n|\r|\n/)
+							.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length;
+						const originalAttachmentLineCount = originalContent
+							.split(/\r\n|\r|\n/)
+							.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length;
+						reviewSources.push({
+							filePath: relPath,
+							lineCount: attachmentLineCount,
+							originalLineCount: originalAttachmentLineCount,
+							characterCount: Array.from(content).length,
+							estimatedTokens: estimateTextTokens(content),
+							truncated: attachmentTruncated,
+							kind: "attachment",
+						});
+						if (attachmentTokens >= maxAttachmentTokens) {
 							break;
 						}
 					} catch {
@@ -931,10 +1083,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 			if (truncated) {
 				codeContext += "\n\n[attachment context truncated]";
+				contextTruncated = true;
 			}
 		}
 
-		return { codeContext, target };
+		return { codeContext, target, reviewSources, contextTruncated };
 	}
 
 	private buildRequestMessages(
@@ -1168,6 +1321,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.post({
 			type: "hydrate",
 			activeModel: this.activeModelCode,
+			maxTokens: getMaxTokens(),
+			maxContextTokens: getMaxContextTokens(),
 			sessions: this.sessions.sessions.map((item) => ({
 				id: item.id,
 				title: item.title,
@@ -1201,19 +1356,29 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private pushEditorContext(): void {
 		const target = this.syncLastTextTargetFromActiveEditor();
 		if (!target) {
-			this.post({ type: "contextUpdate", label: "" });
+			this.post({ type: "contextUpdate", label: "", selected: false });
 			return;
 		}
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
 		const sel = target.selection;
 		if (sel.isEmpty) {
-			this.post({ type: "contextUpdate", label: fileName, fileName });
+			this.post({
+				type: "contextUpdate",
+				label: fileName,
+				fileName,
+				selected: this.includeActiveEditorContext,
+			});
 			return;
 		}
 		const from = sel.start.line + 1;
 		const to = sel.end.line + 1;
 		const range = from === to ? String(from) : `${from}-${to}`;
-		this.post({ type: "contextUpdate", label: `${fileName}:${range}`, fileName });
+		this.post({
+			type: "contextUpdate",
+			label: `${fileName}:${range}`,
+			fileName,
+			selected: this.includeActiveEditorContext,
+		});
 	}
 
 	private getLastTextTarget(): EditTarget | undefined {

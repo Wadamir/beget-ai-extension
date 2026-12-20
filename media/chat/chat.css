@@ -342,12 +342,19 @@ button.secondary {
     padding: 0 7px;
     color: var(--vscode-descriptionForeground);
     background: transparent;
+    border: 0;
     font-size: 12px;
 }
 
 .ctx-pill:not([hidden]):hover {
     color: var(--vscode-foreground);
     background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ctx-pill[aria-pressed="true"] {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
+    border-color: var(--vscode-focusBorder);
 }
 
 .ctx-pill[hidden],
@@ -492,6 +499,14 @@ textarea::placeholder {
     color: var(--vscode-input-placeholderForeground);
 }
 
+.limit-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 28px;
+    padding: 0 7px 4px;
+}
+
 .toolbar {
     min-height: 38px;
     display: flex;
@@ -586,6 +601,42 @@ textarea::placeholder {
 
 .model-select:focus-visible {
     background: var(--vscode-toolbar-hoverBackground);
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+.model-pricing {
+    max-width: 180px;
+    overflow: hidden;
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+    line-height: 28px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.limit-btn {
+    height: 28px;
+    max-width: 180px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 3px;
+    padding: 0 7px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.limit-btn:hover,
+.limit-btn:focus-visible {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.limit-btn:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: 1px;
 }

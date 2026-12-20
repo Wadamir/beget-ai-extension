@@ -35,7 +35,6 @@ export class OutputChannel {
 		this.channel.appendLine("");
 		this.channel.appendLine("=".repeat(80));
 		this.channel.appendLine("");
-		this.channel.show(true);
 	}
 
 	dispose(): void {

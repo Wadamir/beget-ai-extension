@@ -8,12 +8,97 @@ import {
 	normalizeChatRules,
 	parseSlashCommand,
 	splitThinkTags,
+	estimateTextTokens,
+	truncateTextByTokens,
+	migrateLegacyContextTokens,
+	formatReviewSourceSummary,
+	formatReviewAnalysisInstruction,
+	extractCodeFromAnswer,
+	normalizeApiBaseUrl,
 } from "../utils/chatPure";
 import {
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
 	parseGitIgnoreRules,
 } from "../utils/contextSecurity";
+
+test("formatReviewSourceSummary lists files and line counts", () => {
+	assert.equal(
+		formatReviewSourceSummary(
+			[
+				{
+					filePath: "src/chat/chatView.ts",
+					lineCount: 1295,
+					originalLineCount: 1295,
+					characterCount: 38000,
+					estimatedTokens: 11000,
+					truncated: false,
+					kind: "file",
+				},
+				{
+					filePath: "src/utils/chatPure.ts",
+					lineCount: 304,
+					originalLineCount: 304,
+					characterCount: 9000,
+					estimatedTokens: 2600,
+					truncated: false,
+					kind: "file",
+				},
+			],
+			"ru",
+		),
+		"Оценённый контекст (полный):\n- src/chat/chatView.ts — файл целиком, 1295 строк, 38000 символов, ~11000 токенов\n- src/utils/chatPure.ts — файл целиком, 304 строк, 9000 символов, ~2600 токенов",
+	);
+	assert.equal(formatReviewSourceSummary([], "en"), "Evaluated context: no code found.");
+	assert.equal(
+		formatReviewSourceSummary(
+			[
+				{
+					filePath: "src/large.ts",
+					lineCount: 100,
+					originalLineCount: 500,
+					characterCount: 4000,
+					estimatedTokens: 1000,
+					truncated: true,
+					kind: "file",
+				},
+			],
+			"ru",
+		).startsWith("Оценённый контекст (частично усечён):"),
+		true,
+	);
+});
+
+test("formatReviewAnalysisInstruction requires the agent to state analyzed files first", () => {
+	const instruction = formatReviewAnalysisInstruction(
+		[
+			{
+				filePath: "chat.html",
+				lineCount: 100,
+				originalLineCount: 100,
+				characterCount: 1230,
+				estimatedTokens: 400,
+				truncated: false,
+				kind: "file",
+			},
+			{
+				filePath: "chat.css",
+				lineCount: 200,
+				originalLineCount: 200,
+				characterCount: 3450,
+				estimatedTokens: 900,
+				truncated: false,
+				kind: "file",
+			},
+		],
+		"ru",
+	);
+	assert.equal(instruction.includes("Начни ответ с одной строки"), true);
+	assert.equal(instruction.includes("chat.html"), true);
+	assert.equal(instruction.includes("chat.css"), true);
+	assert.equal(instruction.includes("1230"), true);
+	assert.equal(instruction.includes("3450"), true);
+});
 
 test("context security rejects secret filenames", () => {
 	assert.equal(isSensitiveContextPath(".env"), true);
@@ -79,6 +164,26 @@ test("parseChatWebviewMessage validates attachment kind", () => {
 		kind: "file",
 	});
 	assert.equal(parseChatWebviewMessage({ type: "pickAttachment", kind: "other" }), undefined);
+});
+
+test("parseChatWebviewMessage validates active editor context toggle", () => {
+	assert.deepEqual(parseChatWebviewMessage({ type: "setActiveEditorContext", enabled: true }), {
+		type: "setActiveEditorContext",
+		enabled: true,
+	});
+	assert.equal(
+		parseChatWebviewMessage({ type: "setActiveEditorContext", enabled: "yes" }),
+		undefined,
+	);
+});
+
+test("parseChatWebviewMessage accepts direct limit-setting actions", () => {
+	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxResponseLength" }), {
+		type: "setMaxResponseLength",
+	});
+	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxContextLength" }), {
+		type: "setMaxContextLength",
+	});
 });
 
 test("parseChatWebviewMessage validates reasoning effort", () => {
@@ -167,6 +272,34 @@ test("buildSmartSessionTitle combines commands, questions, files and selections"
 		buildSmartSessionTitle("/fix исправить ошибку", "C:\\src\\sessionStore.ts"),
 		"sessionStore.ts · /fix исправить ошибку",
 	);
+});
+
+test("extractCodeFromAnswer extracts the first fenced code block", () => {
+	assert.equal(
+		extractCodeFromAnswer("Before\n```cpp\nint main() { return 0; }\n```\nAfter"),
+		"int main() { return 0; }",
+	);
+	assert.equal(
+		extractCodeFromAnswer("```objective-c\n@interface Example : NSObject\n@end\n```"),
+		"@interface Example : NSObject\n@end",
+	);
+	assert.equal(extractCodeFromAnswer("  const fixed = true;  "), "const fixed = true;");
+});
+
+test("normalizeApiBaseUrl removes trailing slashes", () => {
+	assert.equal(normalizeApiBaseUrl("https://api.example.com/v1"), "https://api.example.com/v1");
+	assert.equal(normalizeApiBaseUrl("https://api.example.com/v1///"), "https://api.example.com/v1");
+});
+
+test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
+	assert.equal(estimateTextTokens("abcd"), 1);
+	assert.equal(estimateTextTokens("ab cd"), 2);
+	assert.equal(migrateLegacyContextTokens(70_000), 17_500);
+	const text = "abcdefghijklmnopqrstuvwxyz";
+	const truncated = truncateTextByTokens(text, 3);
+	assert.ok(estimateTextTokens(truncated) <= 3);
+	assert.ok(truncated.endsWith("[truncated]"));
+	assert.equal(truncateTextByTokens("abc", 3), "abc");
 });
 
 test("normalizeChatRules trims, removes empties and duplicates", () => {

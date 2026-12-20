@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { BegetAiService } from "../services/begetAi";
 import { getSystemPrompt } from "../config/settings";
 import { OutputChannel } from "../ui/output";
 import { createBegetService } from "./system";
@@ -70,6 +69,10 @@ export function registerAskCode(
 					output.show(answer);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
+					if (cancellationToken.isCancellationRequested) {
+						output.logInfo(`Request cancelled after ${Date.now() - startedAt} ms`);
+						return;
+					}
 					output.logError(`Request failed after ${Date.now() - startedAt} ms: ${message}`);
 					void vscode.window.showErrorMessage(message);
 				} finally {

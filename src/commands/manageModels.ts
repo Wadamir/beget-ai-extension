@@ -1,18 +1,76 @@
 import * as vscode from "vscode";
 import {
 	getMaxTokens,
-	getMaxContextChars,
+	getMaxContextTokens,
 	getModel,
 	getModels,
 	ModelDefinition,
 	saveModels,
 	setActiveModel,
 	setMaxTokens,
-	setMaxContextChars,
+	setMaxContextTokens,
 } from "../config/settings";
 import { ensureConfig } from "../config/ensureConfig";
 import { BegetAiService } from "../services/begetAi";
 import { OutputChannel } from "../ui/output";
+
+export async function runSetMaxResponseLength(output: OutputChannel): Promise<void> {
+	const currentMaxTokens = getMaxTokens();
+	const input = await vscode.window.showInputBox({
+		prompt: vscode.l10n.t("Maximum response tokens"),
+		value: String(currentMaxTokens),
+		ignoreFocusOut: true,
+		validateInput: (value) => {
+			const parsed = Number(value.trim());
+			return Number.isInteger(parsed) && parsed >= 1
+				? undefined
+				: vscode.l10n.t("Enter a positive integer.");
+		},
+	});
+	if (input === undefined) {
+		return;
+	}
+
+	const maxTokens = Number(input.trim());
+	if (!Number.isInteger(maxTokens) || maxTokens < 1) {
+		return;
+	}
+
+	await setMaxTokens(maxTokens);
+	output.logInfo(`Maximum response tokens set to ${maxTokens}`);
+	void vscode.window.showInformationMessage(
+		vscode.l10n.t("Maximum response length set to {0} tokens.", maxTokens),
+	);
+}
+
+export async function runSetMaxContextLength(output: OutputChannel): Promise<void> {
+	const currentMaxContextTokens = getMaxContextTokens();
+	const input = await vscode.window.showInputBox({
+		prompt: vscode.l10n.t("Maximum context tokens"),
+		value: String(currentMaxContextTokens),
+		ignoreFocusOut: true,
+		validateInput: (value) => {
+			const parsed = Number(value.trim());
+			return Number.isInteger(parsed) && parsed >= 100 && parsed <= 250_000
+				? undefined
+				: vscode.l10n.t("Enter an integer from 100 to 250000.");
+		},
+	});
+	if (input === undefined) {
+		return;
+	}
+
+	const maxContextTokens = Number(input.trim());
+	if (!Number.isInteger(maxContextTokens) || maxContextTokens < 100 || maxContextTokens > 250_000) {
+		return;
+	}
+
+	await setMaxContextTokens(maxContextTokens);
+	output.logInfo(`Maximum context length set to ${maxContextTokens} tokens`);
+	void vscode.window.showInformationMessage(
+		vscode.l10n.t("Maximum context length set to {0} tokens.", maxContextTokens),
+	);
+}
 
 export async function runManageModels(
 	context: vscode.ExtensionContext,
@@ -42,9 +100,9 @@ export async function runManageModels(
 				description: vscode.l10n.t("Set the maximum number of response tokens"),
 			},
 			{
-				id: "maxContextChars",
+				id: "maxContextTokens",
 				label: vscode.l10n.t("$(symbol-number) Maximum context length"),
-				description: vscode.l10n.t("Set the maximum number of context characters"),
+				description: vscode.l10n.t("Set the maximum number of context tokens"),
 			},
 		],
 		{ placeHolder: vscode.l10n.t("Manage Beget AI settings") },
@@ -220,61 +278,11 @@ export async function runManageModels(
 	}
 
 	if (action.id === "maxTokens") {
-		const currentMaxTokens = getMaxTokens();
-		const input = await vscode.window.showInputBox({
-			prompt: vscode.l10n.t("Maximum response tokens"),
-			value: String(currentMaxTokens),
-			ignoreFocusOut: true,
-			validateInput: (value) => {
-				const parsed = Number(value.trim());
-				return Number.isInteger(parsed) && parsed >= 1
-					? undefined
-					: vscode.l10n.t("Enter a positive integer.");
-			},
-		});
-		if (input === undefined) {
-			return;
-		}
-
-		const maxTokens = Number(input.trim());
-		if (!Number.isInteger(maxTokens) || maxTokens < 1) {
-			return;
-		}
-
-		await setMaxTokens(maxTokens);
-		output.logInfo(`Maximum response tokens set to ${maxTokens}`);
-		void vscode.window.showInformationMessage(
-			vscode.l10n.t("Maximum response length set to {0} tokens.", maxTokens),
-		);
+		await runSetMaxResponseLength(output);
 	}
 
-	if (action.id === "maxContextChars") {
-		const currentMaxContextChars = getMaxContextChars();
-		const input = await vscode.window.showInputBox({
-			prompt: vscode.l10n.t("Maximum context characters"),
-			value: String(currentMaxContextChars),
-			ignoreFocusOut: true,
-			validateInput: (value) => {
-				const parsed = Number(value.trim());
-				return Number.isInteger(parsed) && parsed >= 1000 && parsed <= 1_000_000
-					? undefined
-					: vscode.l10n.t("Enter an integer from 1000 to 1000000.");
-			},
-		});
-		if (input === undefined) {
-			return;
-		}
-
-		const maxContextChars = Number(input.trim());
-		if (!Number.isInteger(maxContextChars) || maxContextChars < 1000 || maxContextChars > 1_000_000) {
-			return;
-		}
-
-		await setMaxContextChars(maxContextChars);
-		output.logInfo(`Maximum context length set to ${maxContextChars} characters`);
-		void vscode.window.showInformationMessage(
-			vscode.l10n.t("Maximum context length set to {0} characters.", maxContextChars),
-		);
+	if (action.id === "maxContextTokens") {
+		await runSetMaxContextLength(output);
 	}
 }
 

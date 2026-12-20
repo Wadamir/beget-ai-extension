@@ -24,7 +24,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
 			chatProvider,
 		);
-		registerCommands(context, output, chatProvider);
+		registerCommands(context, output, chatProvider, diffPreview);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "Failed to activate Beget AI";
 		output.logError(`Activation failed: ${message}`);

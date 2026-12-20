@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { migrateLegacyContextTokens } from "../utils/chatPure";
 
 export interface ModelDefinition {
 	name: string;
@@ -38,7 +39,7 @@ export function getApiUrl(): string {
 	return inspected?.globalValue?.trim() || "https://api-llm.beget.com/v1";
 }
 
-export function getModel(context?: vscode.ExtensionContext): string {
+export function getModel(_context?: vscode.ExtensionContext): string {
 	return (
 		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
 		"deepseek-v4.1-flash-1017"
@@ -49,14 +50,25 @@ export function getMaxTokens(): number {
 	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
 }
 
-export function getMaxContextChars(): number {
-	const value = vscode.workspace
-		.getConfiguration("begetAi")
-		.get<number>("maxContextChars", 20_000);
-	return Number.isInteger(value) ? Math.min(1_000_000, Math.max(1000, value)) : 20_000;
+export function getMaxContextTokens(): number {
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const contextTokensInspection = configuration.inspect<number>("maxContextTokens");
+	const configuredTokens =
+		contextTokensInspection?.workspaceValue ?? contextTokensInspection?.globalValue;
+	if (Number.isInteger(configuredTokens) && configuredTokens !== undefined) {
+		return Math.min(250_000, Math.max(100, configuredTokens));
+	}
+
+	const legacyInspection = configuration.inspect<number>("maxContextChars");
+	const legacyChars = legacyInspection?.workspaceValue ?? legacyInspection?.globalValue;
+	if (Number.isInteger(legacyChars) && legacyChars !== undefined) {
+		return migrateLegacyContextTokens(legacyChars);
+	}
+
+	return 20_000;
 }
 
-export function getReasoningEffort(context?: vscode.ExtensionContext): ReasoningEffort {
+export function getReasoningEffort(_context?: vscode.ExtensionContext): ReasoningEffort {
 	const configured = vscode.workspace
 		.getConfiguration("begetAi")
 		.get<string>("reasoningEffort", "auto");
@@ -67,7 +79,7 @@ export function getReasoningEffort(context?: vscode.ExtensionContext): Reasoning
 
 export async function setReasoningEffort(
 	effort: ReasoningEffort,
-	context?: vscode.ExtensionContext,
+	_context?: vscode.ExtensionContext,
 ): Promise<void> {
 	await updateGlobalSetting("reasoningEffort", effort);
 }
@@ -76,8 +88,16 @@ export async function setMaxTokens(maxTokens: number): Promise<void> {
 	await updateGlobalSetting("maxTokens", maxTokens);
 }
 
-export async function setMaxContextChars(maxContextChars: number): Promise<void> {
-	await updateGlobalSetting("maxContextChars", maxContextChars);
+export async function setMaxContextTokens(maxContextTokens: number): Promise<void> {
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const isNewSettingRegistered = configuration.inspect<number>("maxContextTokens") !== undefined;
+
+	if (isNewSettingRegistered) {
+		await updateGlobalSetting("maxContextTokens", maxContextTokens);
+		return;
+	}
+
+	await updateGlobalSetting("maxContextChars", maxContextTokens * 4);
 }
 
 export function getTimeoutSeconds(): number {
@@ -121,7 +141,7 @@ export async function setApiKey(context: vscode.ExtensionContext): Promise<boole
 
 export async function setActiveModel(
 	modelCode: string,
-	context?: vscode.ExtensionContext,
+	_context?: vscode.ExtensionContext,
 ): Promise<void> {
 	await updateGlobalSetting("model", modelCode);
 }

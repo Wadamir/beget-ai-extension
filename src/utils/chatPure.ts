@@ -8,6 +8,140 @@ export interface ThinkTagSplit {
 	readonly reasoning: string;
 }
 
+export interface ReviewSource {
+	readonly filePath: string;
+	readonly lineCount: number;
+	readonly originalLineCount: number;
+	readonly characterCount: number;
+	readonly estimatedTokens: number;
+	readonly truncated: boolean;
+	readonly kind: "selection" | "file" | "attachment";
+}
+
+export interface RequestUsage {
+	readonly promptTokens: number;
+	readonly completionTokens: number;
+	readonly cachedTokens?: number;
+}
+
+export function normalizeApiBaseUrl(apiUrl: string): string {
+	return apiUrl.replace(/\/+$/, "");
+}
+
+export function extractCodeFromAnswer(answer: string): string {
+	const trimmed = answer.trim();
+	if (!trimmed) {
+		return "";
+	}
+
+	const fenced = trimmed.match(/```[^\r\n]*\r?\n([\s\S]*?)\r?\n```/);
+	if (fenced?.[1]) {
+		return fenced[1].trim();
+	}
+
+	const closingFence = trimmed.match(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n?```$/);
+	if (closingFence?.[1]) {
+		return closingFence[1].trim();
+	}
+
+	const inlineFence = trimmed.match(/^```[^\r\n]*([\s\S]*?)```$/);
+	return (inlineFence?.[1] ?? trimmed).trim();
+}
+
+export function formatReviewSourceSummary(
+	sources: readonly ReviewSource[],
+	locale: "ru" | "en",
+	contextTruncated = false,
+): string {
+	if (sources.length === 0) {
+		return locale === "ru"
+			? "Оценённый контекст: код не найден."
+			: "Evaluated context: no code found.";
+	}
+	const anyTruncated = contextTruncated || sources.some((source) => source.truncated);
+	const heading =
+		locale === "ru"
+			? anyTruncated
+				? "Оценённый контекст (частично усечён):"
+				: "Оценённый контекст (полный):"
+			: anyTruncated
+				? "Evaluated context (partially truncated):"
+				: "Evaluated context (complete):";
+	const lineLabel = locale === "ru" ? "строк" : "lines";
+	const characterLabel = locale === "ru" ? "символов" : "characters";
+	const tokenLabel = locale === "ru" ? "токенов" : "tokens";
+	const kindLabels =
+		locale === "ru"
+			? { selection: "выделение", file: "файл целиком", attachment: "вложение" }
+			: { selection: "selection", file: "full file", attachment: "attachment" };
+	const truncatedLabel = locale === "ru" ? "усечено" : "truncated";
+	const items = sources.map((source) => {
+		const status = source.truncated
+			? `${source.lineCount}/${source.originalLineCount} ${lineLabel}, ${truncatedLabel}`
+			: `${source.lineCount} ${lineLabel}`;
+		return `- ${source.filePath} — ${kindLabels[source.kind]}, ${status}, ${source.characterCount} ${characterLabel}, ~${source.estimatedTokens} ${tokenLabel}`;
+	});
+	return [heading, ...items].join("\n");
+}
+
+export function formatReviewAnalysisInstruction(
+	sources: readonly ReviewSource[],
+	locale: "ru" | "en",
+	contextTruncated = false,
+): string {
+	const summary = formatReviewSourceSummary(sources, locale, contextTruncated);
+	if (locale === "ru") {
+		return `Начни ответ с одной строки, в которой точно перечислены все проанализированные файлы в формате: "Проанализировано: chat.html (100 строк, 1230 символов), chat.css (200 строк, 3450 символов)". Если контекст был усечён, явно напиши об этом в той же первой строке. Не перечисляй файлы, которые отсутствуют в фактическом контексте ниже.\n\n${summary}`;
+	}
+	return `Start your response with one line that accurately lists every analyzed file using this format: "Analyzed: chat.html (100 lines, 1230 characters), chat.css (200 lines, 3450 characters)". If the context was truncated, state that explicitly in the same first line. Do not list files that are absent from the actual context below.\n\n${summary}`;
+}
+
+export function estimateTextTokens(text: string): number {
+	let weight = 0;
+	for (const character of text) {
+		if (/[\t\n\r ]/.test(character)) {
+			weight += 0.25;
+		} else if (/^[\x20-\x7E]$/.test(character)) {
+			weight += 0.25;
+		} else {
+			weight += 0.5;
+		}
+	}
+	return Math.ceil(weight);
+}
+
+export function migrateLegacyContextTokens(legacyChars: number): number {
+	if (!Number.isInteger(legacyChars) || legacyChars < 100) {
+		return 20_000;
+	}
+	return Math.min(250_000, Math.max(100, Math.ceil(legacyChars / 4)));
+}
+
+export function truncateTextByTokens(text: string, maxTokens: number): string {
+	if (maxTokens < 1 || text.length === 0) {
+		return "";
+	}
+	if (estimateTextTokens(text) <= maxTokens) {
+		return text;
+	}
+
+	const characters = Array.from(text);
+	const marker = "\n[truncated]";
+	const markerTokens = estimateTextTokens(marker);
+	const contentBudget = Math.max(0, maxTokens - markerTokens);
+	let low = 0;
+	let high = characters.length;
+	while (low < high) {
+		const middle = Math.ceil((low + high) / 2);
+		if (estimateTextTokens(characters.slice(0, middle).join("")) <= contentBudget) {
+			low = middle;
+		} else {
+			high = middle - 1;
+		}
+	}
+	return `${characters.slice(0, low).join("")}${marker}`;
+}
+
 export function buildSmartSessionTitle(
 	displayQuestion: string,
 	filePath?: string,
@@ -183,12 +317,6 @@ export function formatChatMarkdown(
 		)
 		.join("\n\n");
 	return body ? `# ${title}\n\n${body}` : `# ${title}`;
-}
-
-export interface RequestUsage {
-	readonly promptTokens: number;
-	readonly completionTokens: number;
-	readonly cachedTokens?: number;
 }
 
 export interface ModelPricing {

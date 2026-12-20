@@ -1,20 +1,16 @@
 import * as vscode from "vscode";
 import { OutputChannel } from "../ui/output";
 import { createBegetService } from "./system";
+import { DiffPreviewProvider, EditTarget } from "../ui/diffPreview";
+import { extractCodeFromAnswer } from "../utils/chatPure";
+import { getSystemPrompt } from "../config/settings";
 
-export function extractCodeFromAnswer(answer: string): string {
-	const trimmed = answer.trim();
-	const fenced = trimmed.match(/```(?:[^\r\n]*)\r?\n([\s\S]*?)\r?\n```/);
-	if (fenced?.[1]) {
-		return fenced[1].trim();
-	}
-	const singleFence = trimmed.match(/^```(?:[^\r\n]*)?\r?\n?([\s\S]*?)\r?\n?```$/);
-	return (singleFence?.[1] ?? trimmed).trim();
-}
+export { extractCodeFromAnswer } from "../utils/chatPure";
 
 export function registerFixCode(
 	context: vscode.ExtensionContext,
 	output: OutputChannel,
+	diffPreview: DiffPreviewProvider,
 ): vscode.Disposable {
 	return vscode.commands.registerCommand("beget-ai.fixCode", async () => {
 		const editor = vscode.window.activeTextEditor;
@@ -48,8 +44,9 @@ export function registerFixCode(
 						[
 							{
 								role: "system",
-								content:
+								content: getSystemPrompt(
 									"Fix the selected code. Return only the corrected code without explanations or Markdown fences.",
+								),
 							},
 							{
 								role: "user",
@@ -63,36 +60,18 @@ export function registerFixCode(
 					output.logInfo(
 						`Fix received in ${Date.now() - startedAt} ms${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
 					);
-					output.show(codeToInsert);
-
-					const choice = await vscode.window.showQuickPick(
-						[vscode.l10n.t("Replace selection"), vscode.l10n.t("Cancel")],
-						{
-							title: vscode.l10n.t("Apply Beget AI fix?"),
-						},
-					);
-					if (choice === vscode.l10n.t("Replace selection")) {
-						if (originalDocument.isClosed || originalDocument.version !== originalVersion) {
-							void vscode.window.showWarningMessage(
-								vscode.l10n.t("The document changed while Beget AI was answering. Apply the fix again."),
-							);
-							return;
-						}
-						const activeEditor = vscode.window.visibleTextEditors.find(
-							(item) => item.document.uri.toString() === originalDocument.uri.toString(),
-						);
-						if (!activeEditor) {
-							void vscode.window.showWarningMessage(
-								vscode.l10n.t("The original file is no longer visible."),
-							);
-							return;
-						}
-						await activeEditor.edit((editBuilder) => {
-							editBuilder.replace(originalSelection, codeToInsert);
-						});
-					}
+					const target: EditTarget = {
+						document: originalDocument,
+						selection: originalSelection,
+						documentVersion: originalVersion,
+					};
+					await diffPreview.openDiff(target, codeToInsert);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : "Unknown Beget AI error";
+					if (cancellationToken.isCancellationRequested) {
+						output.logInfo(`Fix cancelled after ${Date.now() - startedAt} ms`);
+						return;
+					}
 					output.logError(`Fix failed after ${Date.now() - startedAt} ms: ${message}`);
 					void vscode.window.showErrorMessage(message);
 				} finally {

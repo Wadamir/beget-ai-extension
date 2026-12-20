@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.3.28",
+	"version": "0.3.38",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -118,7 +118,15 @@
 					"minimum": 1000,
 					"maximum": 1000000,
 					"default": 20000,
-					"description": "Maximum attachment context length in characters"
+					"markdownDeprecationMessage": "Deprecated. Use `begetAi.maxContextTokens` instead.",
+					"description": "Legacy maximum attachment context length in characters"
+				},
+				"begetAi.maxContextTokens": {
+					"type": "integer",
+					"minimum": 100,
+					"maximum": 250000,
+					"default": 20000,
+					"description": "Maximum context length in estimated tokens"
 				},
 				"begetAi.reasoningEffort": {
 					"type": "string",
@@ -247,6 +255,7 @@
 	"scripts": {
 		"compile": "tsc -p ./",
 		"test": "npm run compile && node --test out/test/*.test.js",
+		"lint": "eslint \"src/**/*.ts\"",
 		"watch": "tsc -watch -p ./",
 		"format": "prettier --write \"src/**/*.ts\" \"*.json\" \".vscode/*.json\"",
 		"format:check": "prettier --check \"src/**/*.ts\" \"*.json\" \".vscode/*.json\"",
@@ -259,7 +268,10 @@
 		"@types/node": "^20.17.0",
 		"@types/vscode": "^1.85.0",
 		"@vscode/vsce": "^2.32.0",
+		"@eslint/js": "^9.39.2",
+		"eslint": "^9.39.2",
 		"prettier": "^3.10.3",
+		"typescript-eslint": "^8.50.1",
 		"typescript": "^5.7.2"
 	}
 }

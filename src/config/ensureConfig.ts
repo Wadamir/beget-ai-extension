@@ -5,7 +5,7 @@ import { setApiKey } from "./settings";
 export async function ensureConfig(
 	context: vscode.ExtensionContext,
 ): Promise<EnvironmentConfig | undefined> {
-	let config = await loadEnvironment(context);
+	const config = await loadEnvironment(context);
 	if (config) {
 		return config;
 	}

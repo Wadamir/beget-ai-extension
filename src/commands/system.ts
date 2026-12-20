@@ -15,9 +15,13 @@ export async function createBegetService(
 		return undefined;
 	}
 	return config
-		? new BegetAiService(config, (chunk) => {
-				output.logRawNetworkChunk(chunk);
-			})
+		? new BegetAiService(
+				config,
+				(chunk) => {
+					output.logRawNetworkChunk(chunk);
+				},
+				(line) => output.logInfo(line),
+			)
 		: undefined;
 }
 
@@ -55,8 +59,8 @@ export function registerSystemCommands(
 					code: model.code,
 				})),
 				{
-					placeHolder: "Select Beget AI model",
-					title: "Beget AI Model",
+					placeHolder: vscode.l10n.t("Select Beget AI model"),
+					title: vscode.l10n.t("Beget AI Model"),
 					matchOnDescription: true,
 				},
 			);

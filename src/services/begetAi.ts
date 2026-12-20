@@ -1,6 +1,6 @@
 import { EnvironmentConfig } from "../config/env";
 import OpenAI from "openai";
-import { splitThinkTags } from "../utils/chatPure";
+import { normalizeApiBaseUrl, RequestUsage, splitThinkTags } from "../utils/chatPure";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
@@ -12,43 +12,43 @@ export interface StreamSnapshot {
 	reasoning: string;
 }
 
-export interface TokenUsage {
-	promptTokens: number;
-	completionTokens: number;
+export interface TokenUsage extends RequestUsage {
 	totalTokens: number;
-	cachedTokens: number;
 }
 
 export class BegetAiService {
 	private readonly client: OpenAI;
 	private readonly onRawChunk?: (chunk: unknown) => void;
+	private readonly onLog?: (line: string) => void;
 	private lastUsage?: TokenUsage;
 
 	constructor(
 		private readonly config: EnvironmentConfig,
 		onRawChunk?: (chunk: unknown) => void,
+		onLog?: (line: string) => void,
 	) {
-		const baseUrl = this.normalizeApiUrl(config.apiUrl);
+		const baseUrl = normalizeApiBaseUrl(config.apiUrl);
 		this.client = new OpenAI({
 			apiKey: config.apiKey,
 			baseURL: baseUrl,
 			timeout: config.timeoutSeconds * 1000,
 		});
 		this.onRawChunk = onRawChunk;
+		this.onLog = onLog;
 	}
 
 	async testConnection(): Promise<string> {
-		console.log("[Beget AI] Testing connection and authorization");
+		this.log("Testing connection and authorization");
 		return this.ask([{ role: "user", content: "Reply with exactly: OK" }]);
 	}
 
 	async fetchAvailableModels(onLog?: (line: string) => void): Promise<string[]> {
-		const modelsUrl = `${this.normalizeApiUrl(this.config.apiUrl)}/models`;
+		const modelsUrl = `${normalizeApiBaseUrl(this.config.apiUrl)}/models`;
 		const controller = new AbortController();
 		const timeout = setTimeout(() => controller.abort(), this.config.timeoutSeconds * 1000);
 
 		const log = (line: string): void => {
-			console.log(`[Beget AI] ${line}`);
+			this.log(line);
 			onLog?.(line);
 		};
 
@@ -119,12 +119,12 @@ export class BegetAiService {
 		onChunk?: (chunk: string, snapshot: StreamSnapshot) => void,
 	): Promise<string> {
 		this.lastUsage = undefined;
-		console.log("[Beget AI] Preparing chat completion request");
-		console.log(`[Beget AI] Endpoint: ${this.normalizeApiUrl(this.config.apiUrl)}`);
-		console.log(`[Beget AI] Model: ${this.config.model}`);
-		console.log(`[Beget AI] Timeout: ${this.config.timeoutSeconds} seconds`);
+		this.log("Preparing chat completion request");
+		this.log(`Endpoint: ${normalizeApiBaseUrl(this.config.apiUrl)}`);
+		this.log(`Model: ${this.config.model}`);
+		this.log(`Timeout: ${this.config.timeoutSeconds} seconds`);
 		try {
-			console.log("[Beget AI] Sending request");
+			this.log("Sending request");
 			const stream = await this.client.chat.completions.create(
 				{
 					model: this.config.model,
@@ -206,14 +206,13 @@ export class BegetAiService {
 					refusal = delta.refusal.trim();
 				}
 			}
-			console.log("[Beget AI] Response received");
+			this.log("Response received");
 			if (!answer) {
-				console.error(
-					"[Beget AI] Response has no usable message content",
-					JSON.stringify({
+				this.log(
+					`Response has no usable message content: ${JSON.stringify({
 						finishReason,
 						refusal: Boolean(refusal),
-					}),
+					})}`,
 				);
 				if (refusal) {
 					throw new Error(`Beget AI refused the request: ${refusal}`);
@@ -223,7 +222,7 @@ export class BegetAiService {
 				}
 				throw new Error(`Beget AI returned an empty response (finish_reason: ${finishReason}).`);
 			}
-			console.log("[Beget AI] Message content parsed successfully");
+			this.log("Message content parsed successfully");
 			return answer;
 		} catch (error) {
 			if (
@@ -233,16 +232,14 @@ export class BegetAiService {
 				typeof error.status === "number"
 			) {
 				const apiError = error as { status: number; message?: string };
-				console.error(
-					`[Beget AI] API error ${apiError.status}: ${apiError.message ?? "Unknown API error"}`,
-				);
+				this.log(`API error ${apiError.status}: ${apiError.message ?? "Unknown API error"}`);
 				throw new Error(apiError.message ?? `Beget AI request failed (${apiError.status})`);
 			}
 			if (error instanceof Error) {
-				console.error(`[Beget AI] Request failed: ${error.name}: ${error.message}`);
+				this.log(`Request failed: ${error.name}: ${error.message}`);
 				throw error;
 			}
-			console.error("[Beget AI] Unknown request failure", error);
+			this.log(`Unknown request failure: ${String(error)}`);
 			throw new Error("Unknown Beget AI error");
 		}
 	}
@@ -251,8 +248,8 @@ export class BegetAiService {
 		return this.lastUsage;
 	}
 
-	private normalizeApiUrl(apiUrl: string): string {
-		return apiUrl.replace(/\/+$/, "");
+	private log(line: string): void {
+		this.onLog?.(`[Beget AI] ${line}`);
 	}
 
 	private extractModelsPayload(payload: unknown): Array<{ id?: unknown }> {
