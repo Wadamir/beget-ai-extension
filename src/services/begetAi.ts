@@ -3,8 +3,38 @@ import OpenAI from "openai";
 import { normalizeApiBaseUrl, RequestUsage, splitThinkTags } from "../utils/chatPure";
 
 export interface ChatMessage {
-	role: "system" | "user" | "assistant";
+	role: "system" | "user" | "assistant" | "tool";
+	content: string | null;
+	tool_calls?: ChatToolCall[];
+	tool_call_id?: string;
+	name?: string;
+}
+
+export interface ChatToolCall {
+	id: string;
+	type: "function";
+	function: {
+		name: string;
+		arguments: string;
+	};
+}
+
+export interface ChatToolSpec {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface ChatWithToolsResult {
 	content: string;
+	toolCalls: ChatToolCall[];
+	finishReason: string;
+	usage?: TokenUsage;
+}
+
+export interface ChatWithToolsOptions {
+	tools?: ChatToolSpec[];
+	toolChoice?: "auto" | "none";
 }
 
 export interface StreamSnapshot {
@@ -128,10 +158,16 @@ export class BegetAiService {
 			const stream = await this.client.chat.completions.create(
 				{
 					model: this.config.model,
-					messages: messages.map((message) => ({
-						role: message.role,
-						content: message.content,
-					})),
+					messages: messages
+						.filter(
+							(message): message is ChatMessage & {
+								role: "system" | "user" | "assistant";
+							} => message.role !== "tool",
+						)
+						.map((message) => ({
+							role: message.role,
+							content: message.content ?? "",
+						})),
 					max_tokens: this.config.maxTokens,
 					reasoning_effort:
 						this.config.reasoningEffort === "auto" ? undefined : this.config.reasoningEffort,
@@ -241,6 +277,97 @@ export class BegetAiService {
 			}
 			this.log(`Unknown request failure: ${String(error)}`);
 			throw new Error("Unknown Beget AI error");
+		}
+	}
+
+	async chatWithTools(
+		messages: ChatMessage[],
+		options: ChatWithToolsOptions,
+		signal?: AbortSignal,
+	): Promise<ChatWithToolsResult> {
+		this.lastUsage = undefined;
+		this.log("Preparing tool-aware chat completion request");
+		try {
+			const tools = options.tools?.map((tool) => ({
+				type: "function" as const,
+				function: {
+					name: tool.name,
+					description: tool.description,
+					parameters: tool.parameters,
+				},
+			}));
+			const response = await this.client.chat.completions.create(
+				{
+					model: this.config.model,
+					messages: messages as never,
+					max_tokens: this.config.maxTokens,
+					reasoning_effort:
+						this.config.reasoningEffort === "auto" ? undefined : this.config.reasoningEffort,
+					stream: false,
+					...(tools?.length
+						? {
+								tools,
+								tool_choice: options.toolChoice ?? "auto",
+							}
+						: {}),
+				},
+				{ signal },
+			);
+			const choice = response.choices[0];
+			if (!choice?.message) {
+				throw new Error("Beget AI returned an empty tool-aware response.");
+			}
+			const usage = response.usage;
+			if (usage) {
+				this.lastUsage = {
+					promptTokens: usage.prompt_tokens ?? 0,
+					completionTokens: usage.completion_tokens ?? 0,
+					totalTokens: usage.total_tokens ?? 0,
+					cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+				};
+			}
+			const rawToolCalls = choice.message.tool_calls;
+			const toolCalls: ChatToolCall[] = (rawToolCalls ?? [])
+				.filter((call) => call.type === "function")
+				.map((call) => ({
+					id: call.id,
+					type: "function",
+					function: {
+						name: call.function.name,
+						arguments: call.function.arguments,
+					},
+				}));
+			const content =
+				typeof choice.message.content === "string" ? choice.message.content : "";
+			const finishReason = choice.finish_reason ?? "stop";
+			if (finishReason === "length") {
+				this.log("Tool-aware response ended because the token limit was reached.");
+				throw new Error(
+					"Beget AI reached begetAi.maxTokens. Increase the maximum response length and retry.",
+				);
+			}
+			return { content, toolCalls, finishReason, usage: this.lastUsage };
+		} catch (error) {
+			if (
+				typeof error === "object" &&
+				error !== null &&
+				"status" in error &&
+				typeof error.status === "number"
+			) {
+				const apiError = error as { status: number; message?: string };
+				this.log(`Tool API error ${apiError.status}: ${apiError.message ?? "Unknown API error"}`);
+				if (apiError.status === 400) {
+					throw new Error(
+						"The selected model does not support tool calling or rejected the agent request. Choose a tool-capable model or switch to Ask mode.",
+					);
+				}
+				throw new Error(apiError.message ?? `Beget AI request failed (${apiError.status})`);
+			}
+			if (error instanceof Error) {
+				this.log(`Tool request failed: ${error.name}: ${error.message}`);
+				throw error;
+			}
+			throw new Error("Unknown Beget AI tool-calling error");
 		}
 	}
 

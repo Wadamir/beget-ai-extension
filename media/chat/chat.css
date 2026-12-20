@@ -239,6 +239,53 @@ button.secondary {
     animation: beget-loading-pulse 1.2s ease-in-out infinite;
 }
 
+.agent-status {
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 0 6px;
+    padding: 4px 8px;
+    border: 1px solid var(--vscode-widget-border);
+    border-radius: 6px;
+    color: var(--vscode-descriptionForeground);
+    background: var(--vscode-editor-background);
+    font-size: 11px;
+}
+
+.tool-permission-card {
+    width: min(520px, 100%);
+    margin: 6px 0 10px;
+    padding: 10px;
+    border: 1px solid var(--vscode-focusBorder);
+    border-radius: 8px;
+    background: var(--vscode-editor-background);
+}
+
+.tool-permission-title {
+    font-weight: 600;
+}
+
+.tool-permission-detail {
+    margin-top: 4px;
+    color: var(--vscode-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.tool-permission-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.tool-permission-actions button {
+    min-height: 28px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 5px;
+    padding: 4px 8px;
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+
 @keyframes beget-loading-pulse {
     0%, 100% { opacity: 0.35; }
     50% { opacity: 1; }

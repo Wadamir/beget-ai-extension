@@ -9,6 +9,7 @@ export interface ChatMessageMetadata {
 	duration?: string;
 	mode?: "ask" | "agent";
 	cancelled?: boolean;
+	readFiles?: string[];
 }
 
 export interface ChatMessage {

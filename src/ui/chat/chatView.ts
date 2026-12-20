@@ -15,6 +15,8 @@ import {
 	ReasoningEffort,
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
+import { runAgent, AgentApprovalDecision } from "../../services/agentRunner";
+import { ChatToolCall } from "../../services/begetAi";
 import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
@@ -129,6 +131,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
 	private includeActiveEditorContext = true;
+	private readonly sessionApprovals = new Set<string>();
+	private readonly pendingToolApprovals = new Map<
+		string,
+		{ resolve: (decision: AgentApprovalDecision) => void }
+	>();
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly attachments = new Map<
 		string,
@@ -411,6 +418,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 				this.pushEditorContext();
 				break;
+			case "toolPermissionResponse":
+				if (message.decision === "allow_all") {
+					this.sessionApprovals.add(message.requestId);
+				}
+				this.pendingToolApprovals.get(message.requestId)?.resolve(
+					message.decision === "allow_all" ? "allow" : message.decision,
+				);
+				this.pendingToolApprovals.delete(message.requestId);
+				break;
 		}
 	}
 
@@ -418,6 +434,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
 		this.activeRequestSessionId = undefined;
+		for (const pending of this.pendingToolApprovals.values()) {
+			pending.resolve("deny");
+		}
+		this.pendingToolApprovals.clear();
 	}
 
 	private disposeViewDisposables(): void {
@@ -546,6 +566,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
 		this.activeRequestSessionId = undefined;
+		for (const pending of this.pendingToolApprovals.values()) {
+			pending.resolve("deny");
+		}
+		this.pendingToolApprovals.clear();
 		this.post({ type: "loading", loading: false });
 	}
 
@@ -557,6 +581,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		if (cancelActiveRequest) {
 			this.resetActiveRequest();
 		}
+		this.sessionApprovals.clear();
+		for (const pending of this.pendingToolApprovals.values()) {
+			pending.resolve("deny");
+		}
+		this.pendingToolApprovals.clear();
 		this.lastTarget = undefined;
 		this.lastTextTarget = undefined;
 		if (resetSearch) {
@@ -785,27 +814,43 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				targetSession,
 			);
 			let streamedAnswer = "";
-			const answer = await service.ask(
-				[
-					{
-						role: "system",
-						content: getSystemPrompt(this.buildSystemPrompt(request.mode)),
-					},
-					...messagesForRequest,
-				],
-				requestController.signal,
-				(_chunk, snapshot) => {
-					streamedAnswer = snapshot.answer;
-					if (this.sessions.activeSession?.id === requestSessionId) {
-						this.post({
-							type: "assistantChunk",
-							text: streamedAnswer,
-							reasoning: snapshot.reasoning,
-							loading: true,
-						});
-					}
-				},
-			);
+			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;
+			let agentReadFiles: string[] = [];
+			let answer: string;
+			if (request.mode === "agent") {
+					const result = await this.runAgentMessage({
+						service,
+						requestSessionId,
+						messagesForRequest,
+						requestController,
+					});
+					answer = result.answer;
+					agentUsage = result.usage;
+					agentReadFiles = result.readFiles;
+			} else {
+					answer = await service.ask(
+						[
+							{
+								role: "system",
+								content: getSystemPrompt(this.buildSystemPrompt("ask")),
+							},
+							...messagesForRequest,
+						],
+						requestController.signal,
+						(_chunk, snapshot) => {
+							streamedAnswer = snapshot.answer;
+							if (this.sessions.activeSession?.id === requestSessionId) {
+								this.post({
+									type: "assistantChunk",
+									text: streamedAnswer,
+									reasoning: snapshot.reasoning,
+									loading: true,
+								});
+							}
+						},
+					);
+					agentUsage = undefined;
+			}
 			if (answer.trim().length === 0) {
 				const text = vscode.l10n.t("The model returned an empty response.");
 				if (userMessageAdded) {
@@ -819,7 +864,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.output.logError(text);
 				return;
 			}
-			const usage = service.getLastUsage();
+			const usage = agentUsage ?? service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
 			let costLabel = vscode.l10n.t("Price not set");
@@ -838,6 +883,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				cost: costLabel,
 				duration: formatLocalizedDuration(durationMilliseconds),
 				mode: request.mode,
+				...(request.mode === "agent" && agentReadFiles.length
+					? { readFiles: agentReadFiles }
+					: {}),
 			};
 			this.sessions.appendMessage(requestSessionId, {
 				role: "assistant",
@@ -1249,12 +1297,153 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		return normalizeChatRules(rules);
 	}
 
+	private getInitialAgentContextPaths(): string[] {
+		const paths = new Set<string>();
+		if (this.includeActiveEditorContext) {
+			const target = this.lastTextTarget ?? this.syncLastTextTargetFromActiveEditor();
+			if (target) {
+				paths.add(
+					vscode.workspace.asRelativePath(target.document.uri, true).replace(/\\/g, "/"),
+				);
+			}
+		}
+		for (const attachment of this.attachments.values()) {
+			if (attachment.kind === "file") {
+				paths.add(attachment.relPath.replace(/\\/g, "/"));
+			}
+		}
+		return [...paths];
+	}
+
+	private async requestToolApproval(
+		call: ChatToolCall,
+		args: Record<string, unknown>,
+	): Promise<AgentApprovalDecision> {
+		const path =
+			typeof args.path === "string"
+				? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
+				: "";
+		const approvalKey = `${call.function.name}:${path}`;
+		if (this.sessionApprovals.has(approvalKey)) {
+			return "allow";
+		}
+		return await new Promise<AgentApprovalDecision>((resolve) => {
+			this.pendingToolApprovals.set(approvalKey, { resolve });
+			this.post({
+				type: "toolPermissionRequest",
+				requestId: approvalKey,
+				name: call.function.name,
+				path,
+				arguments: call.function.arguments,
+			});
+		});
+	}
+
+	private async runAgentMessage(args: {
+		service: BegetAiService;
+		requestSessionId: string;
+		messagesForRequest: ApiChatMessage[];
+		requestController: AbortController;
+	}): Promise<{
+		answer: string;
+		usage?: ReturnType<BegetAiService["getLastUsage"]>;
+		readFiles: string[];
+	}> {
+		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+		if (!workspaceFolder) {
+			throw new Error(vscode.l10n.t("Agent mode requires an open workspace."));
+		}
+		const gitIgnoreRules = await this.loadGitIgnoreRules();
+		const history = args.messagesForRequest
+			.slice(0, -1)
+			.map((message) => ({
+				role: message.role,
+				content: message.content,
+			})) as ApiChatMessage[];
+		const lastUser =
+			args.messagesForRequest[args.messagesForRequest.length - 1]?.content ?? "";
+		const maxIterations = vscode.workspace
+			.getConfiguration(BEGET_AI_CONFIG_SECTION)
+			.get<number>("agent.maxIterations", 6);
+		const maxReadChars = vscode.workspace
+			.getConfiguration(BEGET_AI_CONFIG_SECTION)
+			.get<number>("agent.maxReadChars", 100_000);
+
+		const result = await runAgent({
+			service: args.service,
+			systemPrompt: getSystemPrompt(this.buildSystemPrompt("agent")),
+			initialUserContent: lastUser,
+			history,
+			workspaceFolder,
+			gitIgnoreRules,
+			diffPreview: this.diffPreview,
+			signal: args.requestController.signal,
+			maxIterations: Number.isInteger(maxIterations)
+				? Math.min(32, Math.max(1, maxIterations))
+				: 6,
+			maxReadChars: Number.isInteger(maxReadChars)
+				? Math.min(1_000_000, Math.max(1000, maxReadChars))
+				: 100_000,
+			initialContextPaths: this.getInitialAgentContextPaths(),
+			log: (message) => this.output.logInfo(`[agent] ${message}`),
+			requestApproval: (call, toolArgs) =>
+				this.requestToolApproval(call, toolArgs),
+			onEvent: (event) => {
+				if (this.sessions.activeSession?.id !== args.requestSessionId) {
+					return;
+				}
+				if (event.type === "iteration") {
+					this.post({
+						type: "agentStatus",
+						text: `Iteration ${event.index}/${event.max}`,
+					});
+				} else if (event.type === "assistant") {
+					this.post({
+						type: "assistantChunk",
+						text: event.text,
+						loading: !event.isFinal,
+					});
+				} else if (event.type === "tool_call") {
+					this.post({
+						type: "agentTool",
+						phase: "call",
+						id: event.id,
+						name: event.name,
+						args: truncateTextByTokens(event.args, 120),
+					});
+				} else if (event.type === "tool_result") {
+					this.post({
+						type: "agentTool",
+						phase: "result",
+						id: event.id,
+						ok: event.ok,
+						content: truncateTextByTokens(event.content, 200),
+					});
+				} else if (event.type === "permission_denied") {
+					this.post({
+						type: "agentStatus",
+						text: `Tool denied: ${event.name}`,
+					});
+				}
+			},
+		});
+		return { answer: result.answer, usage: result.usage, readFiles: result.readFiles };
+	}
+
 	private buildSystemPrompt(mode: ChatMode): string {
 		const rules = this.getChatRules();
 		const base = getBaseSystemPrompt();
 		const modeInstruction =
 			mode === "agent"
-				? "You are working in Agent mode. Use available file-reading and search tools when needed, and return complete code blocks ready for Apply (Diff)."
+				? [
+						"You are working autonomously in Agent mode inside VS Code.",
+						"You can use read_file, list_files, search_text, get_diagnostics, and propose_edit.",
+						"Prefer search_text or list_files before read_file.",
+						"Read only files needed for the task and do not repeat identical requests.",
+						"For edits, call propose_edit with complete new file content. The user confirms the diff.",
+						"Never invent file contents or claim that a change was applied.",
+						"When enough information is collected, stop using tools and give a concise final answer.",
+					].join("\n")
 				: "You are working in Ask mode: provide precise code consultation and explanations, and do not rewrite entire files unless directly asked.";
 		const withMode = `${base}\n\n${modeInstruction}`;
 		if (!rules.length) {

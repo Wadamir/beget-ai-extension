@@ -1,0 +1,370 @@
+import * as vscode from "vscode";
+import * as path from "path";
+import { DiffPreviewProvider } from "../ui/diffPreview";
+import {
+	GitIgnoreRule,
+	isIgnoredByGitIgnore,
+	isSensitiveContextPath,
+} from "../utils/contextSecurity";
+import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
+
+export interface AgentToolSpec {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface AgentToolContext {
+	signal: AbortSignal;
+	workspaceFolder: vscode.WorkspaceFolder;
+	gitIgnoreRules: GitIgnoreRule[];
+	charsRemaining: number;
+	callsRemaining: number;
+	log: (message: string) => void;
+	initialContextPaths: Set<string>;
+}
+
+export interface AgentToolExtra {
+	diffPreview: DiffPreviewProvider;
+}
+
+export interface AgentToolResult {
+	ok: boolean;
+	content: string;
+	charsConsumed?: number;
+}
+
+export interface AgentTool {
+	spec: AgentToolSpec;
+	requiresApproval: boolean;
+	execute: (
+		args: Record<string, unknown>,
+		context: AgentToolContext,
+		extra: AgentToolExtra,
+	) => Promise<AgentToolResult>;
+}
+
+function normalizeRelativePath(value: unknown): string | undefined {
+	if (typeof value !== "string") {
+		return undefined;
+	}
+	const normalized = value.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/");
+	if (
+		!normalized ||
+		path.posix.isAbsolute(normalized) ||
+		normalized.split("/").includes("..")
+	) {
+		return undefined;
+	}
+	return normalized;
+}
+
+async function resolveSafeUri(
+	value: unknown,
+	context: AgentToolContext,
+): Promise<{ uri: vscode.Uri; relPath: string } | undefined> {
+	const relPath = normalizeRelativePath(value);
+	if (!relPath) {
+		return undefined;
+	}
+	if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+		return undefined;
+	}
+	return {
+		uri: vscode.Uri.joinPath(context.workspaceFolder.uri, ...relPath.split("/")),
+		relPath,
+	};
+}
+
+function truncate(text: string, limit: number): string {
+	return text.length > limit ? `${text.slice(0, limit)}\n…[truncated]` : text;
+}
+
+async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
+	try {
+		return await vscode.workspace.openTextDocument(uri);
+	} catch {
+		return undefined;
+	}
+}
+
+const readFile: AgentTool = {
+	spec: {
+		name: "read_file",
+		description: "Read a line range from a text file in the workspace.",
+		parameters: {
+			type: "object",
+			properties: {
+				path: { type: "string", description: "Workspace-relative file path." },
+				startLine: { type: "integer", minimum: 1, description: "1-based first line." },
+				endLine: { type: "integer", minimum: 1, description: "1-based last line." },
+			},
+			required: ["path"],
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: true,
+	execute: async (args, context) => {
+		const resolved = await resolveSafeUri(args.path, context);
+		if (!resolved) {
+			return { ok: false, content: "Access denied: path is outside the workspace, ignored, or sensitive." };
+		}
+		if (context.initialContextPaths.has(resolved.relPath)) {
+			return {
+				ok: true,
+				content: "This file is already included in the context above.",
+				charsConsumed: 0,
+			};
+		}
+		const document = await openTextDocument(resolved.uri);
+		if (!document) {
+			return { ok: false, content: "File not found." };
+		}
+		const startLine =
+			typeof args.startLine === "number"
+				? Math.max(1, Math.floor(args.startLine))
+				: 1;
+		const endLine =
+			typeof args.endLine === "number"
+				? Math.max(startLine, Math.floor(args.endLine))
+				: document.lineCount;
+		const from = Math.min(document.lineCount, startLine);
+		const to = Math.min(document.lineCount, endLine);
+		if (document.lineCount === 0) {
+			return { ok: true, content: "", charsConsumed: 0 };
+		}
+		const range = new vscode.Range(
+			new vscode.Position(from - 1, 0),
+			document.lineAt(to - 1).range.end,
+		);
+		const text = document.getText(range);
+		const limited = truncate(text, Math.min(20_000, context.charsRemaining));
+		const charsConsumed = limited.length;
+		if (charsConsumed === 0 && text.length > 0) {
+			return { ok: false, content: "The agent read-character budget has been exhausted." };
+		}
+		const lines = limited.split(/\r\n|\r|\n/);
+		const numbered = lines
+			.map((line, index) => `${from + index} | ${line}`)
+			.join("\n");
+		return { ok: true, content: numbered, charsConsumed };
+	},
+};
+
+const listFiles: AgentTool = {
+	spec: {
+		name: "list_files",
+		description: "List files in the workspace with optional glob filtering.",
+		parameters: {
+			type: "object",
+			properties: {
+				glob: { type: "string", description: "Workspace glob, for example **/*.ts." },
+				dir: { type: "string", description: "Optional workspace-relative directory." },
+				limit: { type: "integer", minimum: 1, maximum: 200 },
+			},
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: false,
+	execute: async (args, context) => {
+		const limit =
+			typeof args.limit === "number"
+				? Math.min(200, Math.max(1, Math.floor(args.limit)))
+				: 100;
+		const uris = await vscode.workspace.findFiles(
+			typeof args.glob === "string" ? args.glob : "**/*",
+			EXCLUDED_WORKSPACE_GLOB,
+			limit * 4,
+		);
+		const dir =
+			typeof args.dir === "string"
+				? args.dir.replace(/\\/g, "/").replace(/\/$/, "")
+				: undefined;
+		const files: string[] = [];
+		for (const uri of uris) {
+			if (context.signal.aborted) {
+				break;
+			}
+			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			if (dir && relPath !== dir && !relPath.startsWith(`${dir}/`)) {
+				continue;
+			}
+			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+				continue;
+			}
+			files.push(relPath);
+			if (files.length >= limit) {
+				break;
+			}
+		}
+		return {
+			ok: true,
+			content: truncate(files.length ? files.join("\n") : "No files found.", 8_000),
+		};
+	},
+};
+
+const searchText: AgentTool = {
+	spec: {
+		name: "search_text",
+		description: "Search text or regular expressions across workspace files.",
+		parameters: {
+			type: "object",
+			properties: {
+				query: { type: "string" },
+				isRegex: { type: "boolean" },
+				glob: { type: "string" },
+				maxResults: { type: "integer", minimum: 1, maximum: 200 },
+			},
+			required: ["query"],
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: false,
+	execute: async (args, context) => {
+		if (typeof args.query !== "string" || !args.query) {
+			return { ok: false, content: "The search query is required." };
+		}
+		let pattern: RegExp;
+		try {
+			pattern = args.isRegex
+				? new RegExp(args.query, "i")
+				: new RegExp(args.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+		} catch {
+			return { ok: false, content: "Invalid regular expression." };
+		}
+		const maxResults =
+			typeof args.maxResults === "number"
+				? Math.min(200, Math.max(1, Math.floor(args.maxResults)))
+				: 100;
+		const uris = await vscode.workspace.findFiles(
+			typeof args.glob === "string" ? args.glob : "**/*",
+			EXCLUDED_WORKSPACE_GLOB,
+			500,
+		);
+		const hits: string[] = [];
+		for (const uri of uris) {
+			if (context.signal.aborted) {
+				break;
+			}
+			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+				continue;
+			}
+			const document = await openTextDocument(uri);
+			if (!document) {
+				continue;
+			}
+			for (let line = 0; line < document.lineCount && hits.length < maxResults; line += 1) {
+				const text = document.lineAt(line).text;
+				if (pattern.test(text)) {
+					hits.push(`${relPath}:${line + 1}: ${text.slice(0, 200)}`);
+				}
+			}
+			if (hits.length >= maxResults) {
+				break;
+			}
+		}
+		return {
+			ok: true,
+			content: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000),
+		};
+	},
+};
+
+const getDiagnostics: AgentTool = {
+	spec: {
+		name: "get_diagnostics",
+		description: "Get current VS Code diagnostics for a file or the workspace.",
+		parameters: {
+			type: "object",
+			properties: { path: { type: "string" } },
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: false,
+	execute: async (args) => {
+		const expectedPath =
+			typeof args.path === "string"
+				? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
+				: undefined;
+		const all = vscode.languages.getDiagnostics();
+		const lines: string[] = [];
+		for (const [uri, diagnostics] of all) {
+			const relPath = vscode.workspace.asRelativePath(uri, true).replace(/\\/g, "/");
+			if (expectedPath && relPath !== expectedPath) {
+				continue;
+			}
+			for (const diagnostic of diagnostics) {
+				const severity = vscode.DiagnosticSeverity[diagnostic.severity];
+				lines.push(
+					`${relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${diagnostic.message}`,
+				);
+			}
+		}
+		return {
+			ok: true,
+			content: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000),
+		};
+	},
+};
+
+const proposeEdit: AgentTool = {
+	spec: {
+		name: "propose_edit",
+		description: "Propose replacing a complete file and open the standard diff preview.",
+		parameters: {
+			type: "object",
+			properties: {
+				path: { type: "string" },
+				content: { type: "string", description: "Complete new file content." },
+			},
+			required: ["path", "content"],
+			additionalProperties: false,
+		},
+	},
+	requiresApproval: true,
+	execute: async (args, context, extra) => {
+		const resolved = await resolveSafeUri(args.path, context);
+		if (!resolved) {
+			return { ok: false, content: "Access denied: path is outside the workspace, ignored, or sensitive." };
+		}
+		if (typeof args.content !== "string") {
+			return { ok: false, content: "The complete replacement content is required." };
+		}
+		const document = await openTextDocument(resolved.uri);
+		if (!document) {
+			return { ok: false, content: "File not found." };
+		}
+		const fullText = document.getText();
+		const selection =
+			fullText.length === 0
+				? new vscode.Selection(document.positionAt(0), document.positionAt(0))
+				: new vscode.Selection(document.positionAt(0), document.positionAt(fullText.length));
+		await extra.diffPreview.openDiff(
+			{
+				document,
+				selection,
+				documentVersion: document.version,
+			},
+			args.content,
+		);
+		return { ok: true, content: `Diff preview opened for ${resolved.relPath}. The user confirms Apply or Cancel.` };
+	},
+};
+
+export const AGENT_TOOLS: readonly AgentTool[] = [
+	readFile,
+	listFiles,
+	searchText,
+	getDiagnostics,
+	proposeEdit,
+];
+
+export function getAgentToolSpecs(): AgentToolSpec[] {
+	return AGENT_TOOLS.map((tool) => tool.spec);
+}
+
+export function findAgentTool(name: string): AgentTool | undefined {
+	return AGENT_TOOLS.find((tool) => tool.spec.name === name);
+}

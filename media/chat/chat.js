@@ -38,6 +38,7 @@
 		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
 		setActiveEditorContext: "setActiveEditorContext",
+		toolPermissionResponse: "toolPermissionResponse",
 	});
 	function normalizeFontSize(value) {
 		const numericValue = Number.parseFloat(value);
@@ -102,6 +103,7 @@
 	const exportSessionBtn = document.getElementById("exportSession");
 	const messages = document.getElementById("messages");
 	const loading = document.getElementById("loading");
+	let agentStatusElement = null;
 	const activeBadge = document.getElementById("activeBadge");
 	const contextBadgeLabel = document.getElementById("contextBadgeLabel");
 	const contextBadgeIcon = document.getElementById("contextBadgeIcon");
@@ -1215,6 +1217,61 @@
 				loading.style.display = "none";
 			}
 			syncSendState();
+			scrollChatToBottom();
+		}
+		if (message.type === "agentStatus") {
+			if (!agentStatusElement) {
+				agentStatusElement = document.createElement("div");
+				agentStatusElement.className = "agent-status";
+				messages.appendChild(agentStatusElement);
+			}
+			agentStatusElement.textContent = String(message.text || "");
+			scrollChatToBottom();
+		}
+		if (message.type === "toolPermissionRequest") {
+			document.querySelectorAll(".tool-permission-card").forEach((card) => card.remove());
+			const card = document.createElement("div");
+			card.className = "tool-permission-card";
+			const title = document.createElement("div");
+			title.className = "tool-permission-title";
+			title.textContent = `Permission: ${String(message.name || "")}`;
+			const detail = document.createElement("div");
+			detail.className = "tool-permission-detail";
+			detail.textContent = String(message.path || "");
+			const actions = document.createElement("div");
+			actions.className = "tool-permission-actions";
+			const addButton = (label, decision) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.textContent = label;
+				button.addEventListener("click", () => {
+					postMessage({
+						type: MESSAGE_TYPES.toolPermissionResponse,
+						requestId: String(message.requestId || ""),
+						decision,
+					});
+					card.remove();
+				});
+				actions.appendChild(button);
+			};
+			addButton(t("allowOnce", "Allow"), "allow");
+			addButton(t("allowAll", "Allow all in this chat"), "allow_all");
+			addButton(t("deny", "Deny"), "deny");
+			card.append(title, detail, actions);
+			messages.appendChild(card);
+			scrollChatToBottom();
+		}
+		if (message.type === "agentTool") {
+			if (!agentStatusElement) {
+				agentStatusElement = document.createElement("div");
+				agentStatusElement.className = "agent-status";
+				messages.appendChild(agentStatusElement);
+			}
+			const label =
+				message.phase === "call"
+					? `Calling ${String(message.name || "")}`
+					: `${message.ok ? "Finished" : "Failed"} ${String(message.name || "")}`;
+			agentStatusElement.textContent = label;
 			scrollChatToBottom();
 		}
 		if (message.type === "message") {

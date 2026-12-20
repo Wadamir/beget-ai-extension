@@ -1,0 +1,279 @@
+import * as vscode from "vscode";
+import {
+	BegetAiService,
+	ChatMessage,
+	ChatToolCall,
+	TokenUsage,
+} from "./begetAi";
+import {
+	AgentToolContext,
+	AgentToolResult,
+	findAgentTool,
+	getAgentToolSpecs,
+} from "./agentTools";
+import { DiffPreviewProvider } from "../ui/diffPreview";
+import { GitIgnoreRule } from "../utils/contextSecurity";
+
+export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
+
+export type AgentEvent =
+	| { type: "iteration"; index: number; max: number }
+	| { type: "assistant"; text: string; isFinal: boolean }
+	| { type: "tool_call"; id: string; name: string; args: string }
+	| { type: "tool_result"; id: string; ok: boolean; content: string }
+	| { type: "permission_denied"; name: string };
+
+export interface AgentRunResult {
+	answer: string;
+	transcript: ChatMessage[];
+	usage?: TokenUsage;
+	readFiles: string[];
+}
+
+export interface AgentRunOptions {
+	service: BegetAiService;
+	systemPrompt: string;
+	initialUserContent: string;
+	history: ChatMessage[];
+	workspaceFolder: vscode.WorkspaceFolder;
+	gitIgnoreRules: GitIgnoreRule[];
+	diffPreview: DiffPreviewProvider;
+	signal: AbortSignal;
+	maxIterations: number;
+	maxReadChars: number;
+	initialContextPaths: string[];
+	log: (message: string) => void;
+	onEvent: (event: AgentEvent) => void;
+	requestApproval: (
+		call: ChatToolCall,
+		args: Record<string, unknown>,
+	) => Promise<AgentApprovalDecision>;
+}
+
+function addUsage(target: TokenUsage | undefined, usage: TokenUsage | undefined): TokenUsage | undefined {
+	if (!usage) {
+		return target;
+	}
+	const base = target ?? {
+		promptTokens: 0,
+		completionTokens: 0,
+		totalTokens: 0,
+		cachedTokens: 0,
+	};
+	return {
+		promptTokens: base.promptTokens + usage.promptTokens,
+		completionTokens: base.completionTokens + usage.completionTokens,
+		totalTokens: base.totalTokens + usage.totalTokens,
+		cachedTokens: (base.cachedTokens ?? 0) + (usage.cachedTokens ?? 0),
+	};
+}
+
+function normalizeCacheKey(name: string, args: Record<string, unknown>): string {
+	const normalizedArgs = Object.keys(args)
+		.sort()
+		.reduce<Record<string, unknown>>((result, key) => {
+			result[key] = args[key];
+			return result;
+		}, {});
+	return `${name}:${JSON.stringify(normalizedArgs)}`;
+}
+
+export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult> {
+	const context: AgentToolContext = {
+		signal: options.signal,
+		workspaceFolder: options.workspaceFolder,
+		gitIgnoreRules: options.gitIgnoreRules,
+		charsRemaining: options.maxReadChars,
+		callsRemaining: 32,
+		log: options.log,
+		initialContextPaths: new Set(
+			options.initialContextPaths.map((value) => value.replace(/\\/g, "/").replace(/^\.\/+/, "")),
+		),
+	};
+	const readCache = new Map<string, AgentToolResult>();
+	const readFiles = new Set<string>();
+	const messages: ChatMessage[] = [
+		{ role: "system", content: options.systemPrompt },
+		...options.history,
+		{ role: "user", content: options.initialUserContent },
+	];
+	let totalUsage: TokenUsage | undefined;
+
+	for (let iteration = 0; iteration < options.maxIterations; iteration += 1) {
+		if (options.signal.aborted) {
+			throw new DOMException("Aborted", "AbortError");
+		}
+		options.onEvent({ type: "iteration", index: iteration + 1, max: options.maxIterations });
+		const result = await options.service.chatWithTools(
+			messages,
+			{ tools: getAgentToolSpecs(), toolChoice: "auto" },
+			options.signal,
+		);
+		totalUsage = addUsage(totalUsage, result.usage);
+
+		if (result.toolCalls.length === 0) {
+			const answer = result.content.trim();
+			if (!answer) {
+				throw new Error("Beget AI returned an empty response.");
+			}
+			options.onEvent({ type: "assistant", text: answer, isFinal: true });
+			messages.push({ role: "assistant", content: answer });
+			return {
+				answer,
+				transcript: messages.slice(1),
+				usage: totalUsage,
+				readFiles: [...readFiles],
+			};
+		}
+
+		messages.push({
+			role: "assistant",
+			content: result.content || null,
+			tool_calls: result.toolCalls,
+		});
+		if (result.content.trim()) {
+			options.onEvent({ type: "assistant", text: result.content, isFinal: false });
+		}
+
+		for (const call of result.toolCalls) {
+			if (options.signal.aborted) {
+				throw new DOMException("Aborted", "AbortError");
+			}
+			let args: Record<string, unknown> = {};
+			try {
+				args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+			} catch {
+				const content = "Invalid JSON arguments for tool call.";
+				options.onEvent({
+					type: "tool_result",
+					id: call.id,
+					ok: false,
+					content,
+				});
+				messages.push({ role: "tool", tool_call_id: call.id, content });
+				continue;
+			}
+			options.onEvent({
+				type: "tool_call",
+				id: call.id,
+				name: call.function.name,
+				args: call.function.arguments,
+			});
+
+			let toolResult: AgentToolResult;
+			try {
+				if (context.callsRemaining <= 0) {
+					throw new Error("The agent tool-call limit has been exhausted.");
+				}
+				const tool = findAgentTool(call.function.name);
+				if (!tool) {
+					throw new Error(`Unknown tool: ${call.function.name}`);
+				}
+
+				const cacheKey = normalizeCacheKey(call.function.name, args);
+				const canCache =
+					call.function.name === "read_file" ||
+					call.function.name === "list_files" ||
+					call.function.name === "search_text";
+				if (canCache) {
+					const cached = readCache.get(cacheKey);
+					if (cached) {
+						toolResult = cached;
+						options.onEvent({
+							type: "tool_result",
+							id: call.id,
+							ok: cached.ok,
+							content: `${cached.content}\n[cache hit]`,
+						});
+						messages.push({
+							role: "tool",
+							tool_call_id: call.id,
+							content: `${cached.content}\n[cache hit]`,
+						});
+						continue;
+					}
+				}
+
+				if (tool.requiresApproval) {
+					const decision = await options.requestApproval(call, args);
+					if (decision === "deny") {
+						toolResult = { ok: false, content: "The user denied this tool request." };
+						options.onEvent({ type: "permission_denied", name: call.function.name });
+					} else {
+						context.callsRemaining -= 1;
+						toolResult = await tool.execute(args, context, {
+							diffPreview: options.diffPreview,
+						});
+					}
+				} else {
+					context.callsRemaining -= 1;
+					toolResult = await tool.execute(args, context, {
+						diffPreview: options.diffPreview,
+					});
+				}
+
+				if (toolResult.charsConsumed) {
+					context.charsRemaining = Math.max(
+						0,
+						context.charsRemaining - toolResult.charsConsumed,
+					);
+				}
+				if (call.function.name === "read_file" && toolResult.ok) {
+					const relPath =
+						typeof args.path === "string"
+							? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
+							: undefined;
+					if (relPath) {
+						readFiles.add(relPath);
+					}
+				}
+				if (canCache && toolResult.ok) {
+					readCache.set(cacheKey, toolResult);
+				}
+			} catch (error) {
+				toolResult = {
+					ok: false,
+					content: error instanceof Error ? error.message : String(error),
+				};
+			}
+
+			options.onEvent({
+				type: "tool_result",
+				id: call.id,
+				ok: toolResult.ok,
+				content: toolResult.content,
+			});
+			messages.push({
+				role: "tool",
+				tool_call_id: call.id,
+				content: toolResult.content,
+			});
+		}
+	}
+
+	const finalResult = await options.service.chatWithTools(
+		[
+			...messages,
+			{
+				role: "user",
+				content:
+					"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.",
+			},
+		],
+		{ tools: [], toolChoice: "none" },
+		options.signal,
+	);
+	totalUsage = addUsage(totalUsage, finalResult.usage);
+	const answer = finalResult.content.trim();
+	if (!answer) {
+		throw new Error("Beget AI could not produce a final answer after the iteration limit.");
+	}
+	options.onEvent({ type: "assistant", text: answer, isFinal: true });
+	messages.push({ role: "assistant", content: answer });
+	return {
+		answer,
+		transcript: messages.slice(1),
+		usage: totalUsage,
+		readFiles: [...readFiles],
+	};
+}

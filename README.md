@@ -13,7 +13,9 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - Live context badge showing the current file and selection range.
 - Persistent chat sessions stored in VS Code workspace state.
 - A session selector in the chat header, plus buttons to create or delete a session.
-- An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` is currently shown as unavailable.
+- An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` provides tool-assisted workspace analysis.
+- In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions.
+- Agent actions can read workspace files, search text, collect diagnostics, and open proposed file replacements in the standard diff preview.
 - In `Ask` mode, code blocks show only a compact copy button. `Apply (Diff)` and `Insert` are shown for `Agent`-mode answers.
 - Up to 50 most recently updated sessions are retained.
 - Cancel and restart controls.
@@ -69,7 +71,9 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 ### Chat modes
 
 - **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
-- **Agent** is reserved for future tool-assisted editing and file operations. It is currently disabled in the mode menu.
+- **Agent** is for tool-assisted workspace analysis and editing proposals. It can list or search files, read approved ranges, collect diagnostics, and open complete-file edits in a diff preview. It never applies file changes without the user's confirmation.
+- Agent tool calls use a character-read budget and cache repeated read/search requests within the active task.
+- If the selected model does not support function calling, the extension displays a message asking the user to select a tool-capable model or switch to `Ask`.
 - The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
 
 ### Internationalization
@@ -118,6 +122,8 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
 | `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
 | `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
+| `begetAi.agent.maxIterations` | `6`                       | Maximum model/tool iterations in Agent mode |
+| `begetAi.agent.maxReadChars` | `100000`                   | Maximum total characters read by Agent tools |
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 
@@ -174,7 +180,7 @@ The result is displayed in the assistant message metadata. It is an estimate bas
 5. Send the request with `Enter` or the send button.
 6. Continue the conversation; code context is included automatically.
 7. In **Ask** mode, use the compact copy button above a code block.
-8. When **Agent** mode is available, use **Apply (Diff)** to inspect changes or **Insert** to place a block at the editor cursor.
+8. In **Agent** mode, approve or deny each tool request. Use **Allow all in this chat** to approve matching requests in the current session. Propose file changes with **Apply (Diff)** and confirm or cancel the standard diff preview.
 9. Use the session selector in the header to switch conversations, or create/delete sessions with `+` and the trash button.
 
 When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.

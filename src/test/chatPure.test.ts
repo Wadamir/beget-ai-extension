@@ -200,6 +200,29 @@ test("parseChatWebviewMessage accepts direct limit-setting actions", () => {
 	});
 });
 
+test("parseChatWebviewMessage validates tool permission responses", () => {
+	assert.deepEqual(
+		parseChatWebviewMessage({
+			type: "toolPermissionResponse",
+			requestId: "read_file:src/app.ts",
+			decision: "allow_all",
+		}),
+		{
+			type: "toolPermissionResponse",
+			requestId: "read_file:src/app.ts",
+			decision: "allow_all",
+		},
+	);
+	assert.equal(
+		parseChatWebviewMessage({
+			type: "toolPermissionResponse",
+			requestId: "read_file:src/app.ts",
+			decision: "maybe",
+		}),
+		undefined,
+	);
+});
+
 test("parseChatWebviewMessage validates reasoning effort", () => {
 	assert.deepEqual(parseChatWebviewMessage({ type: "switchReasoningEffort", effort: "high" }), {
 		type: "switchReasoningEffort",

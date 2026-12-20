@@ -32,7 +32,8 @@ export type ChatWebviewMessage =
 	| { type: "openAttachmentMenu" }
 	| { type: "pickAttachment"; kind: "file" | "folder" }
 	| { type: "removeAttachment"; id: string }
-	| { type: "setActiveEditorContext"; enabled: boolean };
+	| { type: "setActiveEditorContext"; enabled: boolean }
+	| { type: "toolPermissionResponse"; requestId: string; decision: "allow" | "allow_all" | "deny" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -105,6 +106,20 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 			return typeof raw.enabled === "boolean"
 				? { type: "setActiveEditorContext", enabled: raw.enabled }
 				: undefined;
+		case "toolPermissionResponse":
+			if (
+				isLimitedString(raw.requestId, CHAT_INPUT_LIMITS.id) &&
+				(raw.decision === "allow" ||
+					raw.decision === "allow_all" ||
+					raw.decision === "deny")
+			) {
+				return {
+					type: "toolPermissionResponse",
+					requestId: raw.requestId,
+					decision: raw.decision,
+				};
+			}
+			return undefined;
 		default:
 			return undefined;
 	}
