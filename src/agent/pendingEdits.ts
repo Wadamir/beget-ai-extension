@@ -47,10 +47,13 @@ export class AgentEditTracker {
 		uri: vscode.Uri,
 		relPath: string,
 		newContent: string,
-	): Promise<PendingFileEdit> {
+	): Promise<PendingFileEdit | undefined> {
 		const document = await vscode.workspace.openTextDocument(uri);
 		const currentText = document.getText();
 		const existing = this.edits.get(relPath);
+		if (currentText === newContent) {
+			return existing;
+		}
 		const edit = this.setEdit(
 			relPath,
 			uri,

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
+import * as fs from "fs";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import {
 	GitIgnoreRule,
@@ -87,6 +88,22 @@ async function resolveSafeUri(
 	if (!exists) {
 		return undefined;
 	}
+	if (resolvedUri.scheme === "file") {
+		try {
+			const rootRealPath = await fs.promises.realpath(context.workspaceFolder.uri.fsPath);
+			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
+			const relativePath = path.relative(rootRealPath, targetRealPath);
+			if (
+				relativePath === ".." ||
+				relativePath.startsWith(`..${path.sep}`) ||
+				path.isAbsolute(relativePath)
+			) {
+				return undefined;
+			}
+		} catch {
+			return undefined;
+		}
+	}
 	if (
 		isSensitiveContextPath(resolvedRelPath) ||
 		isIgnoredByGitIgnore(resolvedRelPath, context.gitIgnoreRules)
@@ -173,11 +190,11 @@ const readFile: AgentTool = {
 			document.lineAt(to - 1).range.end,
 		);
 		const text = document.getText(range);
-		const limited = truncate(text, Math.min(20_000, context.charsRemaining));
-		const charsConsumed = limited.length;
-		if (charsConsumed === 0 && text.length > 0) {
+		if (context.charsRemaining <= 0) {
 			return { ok: false, content: "The agent read-character budget has been exhausted." };
 		}
+		const limited = truncate(text, Math.min(20_000, context.charsRemaining));
+		const charsConsumed = limited.length;
 		const lines = limited.split(/\r\n|\r|\n/);
 		const numbered = lines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		return { ok: true, content: numbered, charsConsumed };
@@ -449,7 +466,8 @@ const proposeEdit: AgentTool = {
 			const endLine = Math.max(startLine, Math.min(baseLineCount, Math.floor(args.endLine as number)));
 			const baseLines = proposedText.split(/\r\n|\r|\n/);
 			baseLines.splice(startLine - 1, endLine - startLine + 1, ...args.content.split(/\r\n|\r|\n/));
-			proposedText = baseLines.join("\n");
+			const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+			proposedText = baseLines.join(eol);
 		} else {
 			proposedText = args.content;
 		}
@@ -460,6 +478,12 @@ const proposeEdit: AgentTool = {
 		);
 		extra.onPendingEditsUpdated();
 		await vscode.window.showTextDocument(resolved.uri, { preview: false });
+		if (!edit) {
+			return {
+				ok: true,
+				content: `No changes were needed for ${resolved.relPath}.`,
+			};
+		}
 		return {
 			ok: true,
 			content: `Applied ${resolved.relPath} immediately (+${edit.addedLines} -${edit.removedLines}).`,

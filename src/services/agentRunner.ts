@@ -332,6 +332,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						context.charsRemaining - toolResult.charsConsumed,
 					);
 				}
+				if (call.function.name === "propose_edit" && toolResult.ok) {
+					readCache.clear();
+				}
 				if (call.function.name === "read_file" && toolResult.ok) {
 					const relPath =
 						typeof args.path === "string"

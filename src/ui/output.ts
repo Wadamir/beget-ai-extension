@@ -9,7 +9,6 @@ export class OutputChannel {
 
 	logError(text: string): void {
 		this.channel.appendLine(`[${new Date().toISOString()}] ${text}`);
-		this.channel.show(true);
 	}
 
 	logRawNetworkChunk(chunk: unknown): void {

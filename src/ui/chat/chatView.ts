@@ -140,6 +140,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	>();
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly chatModeKey = "begetAi.chatMode";
+	private gitIgnoreRulesCache?: GitIgnoreRule[];
 	private readonly attachments = new Map<
 		string,
 		{ kind: "file" | "folder"; relPath: string; label: string; uri: string }
@@ -203,6 +204,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			receiveMessageDisposable,
 			vscode.window.onDidChangeActiveTextEditor(syncActiveEditorContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
+			vscode.workspace.onDidSaveTextDocument((document) => {
+				if (path.posix.basename(document.uri.path) === ".gitignore") {
+					this.gitIgnoreRulesCache = undefined;
+				}
+			}),
 			vscode.workspace.onDidChangeConfiguration((event) => {
 				const affectsChatConfiguration =
 					event.affectsConfiguration("begetAi.chatFontSize") ||
@@ -589,6 +595,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async loadGitIgnoreRules(): Promise<GitIgnoreRule[]> {
+		if (this.gitIgnoreRulesCache) {
+			return this.gitIgnoreRulesCache;
+		}
 		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 		if (!workspaceFolder) {
 			return [];
@@ -609,7 +618,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				continue;
 			}
 		}
-		return rules;
+		this.gitIgnoreRulesCache = rules;
+		return this.gitIgnoreRulesCache;
 	}
 
 	private cancelActiveRequest(): void {
@@ -1271,15 +1281,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				messages.splice(index, 1);
 			}
 		}
-		const lastIndex = messages.length - 1;
-		if (lastIndex >= 0) {
-			messages[lastIndex] = {
-				role: "user",
-				content: `${promptQuestion}${codeContext}`,
-			};
-		} else {
-			messages.push({ role: "user", content: `${promptQuestion}${codeContext}` });
-		}
+		messages.push({
+			role: "user",
+			content: `${promptQuestion}${codeContext}`,
+		});
 		return messages;
 	}
 
