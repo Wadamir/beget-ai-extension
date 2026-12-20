@@ -33,6 +33,7 @@
 		exportSession: "exportSession",
 		manageModels: "manageModels",
 		openAttachmentMenu: "openAttachmentMenu",
+		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
 	});
 	function normalizeFontSize(value) {
@@ -50,10 +51,10 @@
 	const fontFamily = normalizeFontFamily(body.dataset.fontFamily);
 	body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
 	body.style.setProperty("--beget-chat-font-family", fontFamily);
-	const chatWidth = Number.parseInt(body.dataset.chatWidth || "420", 10);
+	const chatWidth = Number.parseInt(body.dataset.chatWidth || "1200", 10);
 	body.style.setProperty(
 		"--beget-chat-width",
-		`${Number.isFinite(chatWidth) ? Math.min(1200, Math.max(280, chatWidth)) : 420}px`,
+		`${Number.isFinite(chatWidth) ? Math.min(1200, Math.max(280, chatWidth)) : 1200}px`,
 	);
 
 	function parseJsonDataset(value, fallback) {
@@ -91,6 +92,7 @@
 	const contextBadgeLabel = document.getElementById("contextBadgeLabel");
 	const contextBadgeIcon = document.getElementById("contextBadgeIcon");
 	const addContextBtn = document.getElementById("addContextBtn");
+	const attachmentMenu = document.getElementById("attachmentMenu");
 	const extraBadges = document.getElementById("extraBadges");
 
 	const requiredElements = new Map([
@@ -112,6 +114,7 @@
 		["contextBadgeLabel", contextBadgeLabel],
 		["contextBadgeIcon", contextBadgeIcon],
 		["addContextBtn", addContextBtn],
+		["attachmentMenu", attachmentMenu],
 		["extraBadges", extraBadges],
 	]);
 	const missingIds = [...requiredElements]
@@ -445,6 +448,10 @@
 			cancelAnimationFrame(resizeQuestionFrame);
 			resizeQuestionFrame = null;
 		}
+		if (pendingBottomScrollFrame !== null) {
+			cancelAnimationFrame(pendingBottomScrollFrame);
+			pendingBottomScrollFrame = null;
+		}
 		stopLoadingIndicator();
 		lifecycleController.abort();
 	}, { signal: lifecycleController.signal });
@@ -462,13 +469,54 @@
 	function isNearBottom() {
 		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < SCROLL_NEAR_BOTTOM_PX;
 	}
+	let pendingBottomScrollFrame = null;
+	function scrollChatToBottom() {
+		if (pendingBottomScrollFrame !== null) {
+			cancelAnimationFrame(pendingBottomScrollFrame);
+		}
+		pendingBottomScrollFrame = requestAnimationFrame(() => {
+			pendingBottomScrollFrame = null;
+			messages.scrollTop = messages.scrollHeight;
+		});
+	}
 	function scrollToBottomIfNear() {
 		if (isNearBottom()) {
 			messages.scrollTop = messages.scrollHeight;
 		}
 	}
+	function closeAttachmentMenu() {
+		attachmentMenu.hidden = true;
+		addContextBtn.setAttribute("aria-expanded", "false");
+	}
+
+	addContextBtn.setAttribute("aria-haspopup", "menu");
+	addContextBtn.setAttribute("aria-expanded", "false");
 	addContextBtn.addEventListener("click", () => {
-		postMessage({ type: MESSAGE_TYPES.openAttachmentMenu });
+		const willOpen = attachmentMenu.hidden;
+		attachmentMenu.hidden = !willOpen;
+		addContextBtn.setAttribute("aria-expanded", String(willOpen));
+		if (willOpen) {
+			attachmentMenu.querySelector(".attachment-menu-item")?.focus();
+		}
+	});
+	attachmentMenu.addEventListener("click", (event) => {
+		const item = event.target.closest("[data-attachment-kind]");
+		if (!item) return;
+		const kind = item.dataset.attachmentKind;
+		if (kind !== "file" && kind !== "folder") return;
+		closeAttachmentMenu();
+		postMessage({ type: MESSAGE_TYPES.pickAttachment, kind });
+	});
+	document.addEventListener("pointerdown", (event) => {
+		if (!attachmentMenu.hidden && !event.target.closest("#attachmentMenu, #addContextBtn")) {
+			closeAttachmentMenu();
+		}
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape" && !attachmentMenu.hidden) {
+			closeAttachmentMenu();
+			addContextBtn.focus();
+		}
 	});
 	let loadingTimer = null;
 	let loadingStartedAt = 0;
@@ -865,6 +913,7 @@
 		questionEl.value = "";
 		resizeQuestion();
 		syncSendState();
+		scrollChatToBottom();
 	}
 
 	let isLoading = false;
@@ -1009,6 +1058,7 @@
 					addMessage(historyMessage.role, historyMessage.content, false, historyMessage.metadata);
 				}
 			}
+			scrollChatToBottom();
 		}
 		if (message.type === "loading") {
 			isLoading = message.loading;
@@ -1020,6 +1070,7 @@
 				loading.style.display = "none";
 			}
 			syncSendState();
+			scrollChatToBottom();
 		}
 		if (message.type === "message") {
 			if (message.role === "assistant" && streamingAssistantRow) {
@@ -1027,6 +1078,7 @@
 				streamingAssistantRow = null;
 			}
 			addMessage(message.role, message.text, false, message.metadata);
+			scrollChatToBottom();
 		}
 		if (message.type === "assistantChunk") {
 			if (!streamingAssistantRow) {
@@ -1037,6 +1089,7 @@
 				bubble.innerHTML = `<div class="thinking-container"></div><div class="stream-text"></div>`;
 				streamingAssistantRow.appendChild(bubble);
 				messages.appendChild(streamingAssistantRow);
+				scrollChatToBottom();
 			}
 
 			const container = streamingAssistantRow.querySelector(".thinking-container");
@@ -1104,7 +1157,7 @@
 			}
 
 			textEl.textContent = message.text || "";
-			scrollToBottomIfNear();
+			scrollChatToBottom();
 		}
 		if (message.type === "modelsUpdated") {
 			models = Array.isArray(message.models)
@@ -1121,6 +1174,11 @@
 			body.style.setProperty(
 				"--beget-chat-font-family",
 				normalizeFontFamily(message.fontFamily),
+			);
+			const updatedChatWidth = Number.parseInt(String(message.width || "1200"), 10);
+			body.style.setProperty(
+				"--beget-chat-width",
+				`${Number.isFinite(updatedChatWidth) ? Math.min(1200, Math.max(280, updatedChatWidth)) : 1200}px`,
 			);
 			if (message.locale === "ru" || message.locale === "en") {
 				locale = message.locale;
@@ -1167,6 +1225,7 @@
 				pendingReasoningTimer = null;
 			}
 			addMessage("assistant", message.text, true);
+			scrollChatToBottom();
 		}
 		if (message.type === "attachmentsUpdated") {
 			extraBadges.replaceChildren();

@@ -26,6 +26,7 @@ export type ChatWebviewMessage =
 	| { type: "exportSession" }
 	| { type: "renameSession" }
 	| { type: "openAttachmentMenu" }
+	| { type: "pickAttachment"; kind: "file" | "folder" }
 	| { type: "removeAttachment"; id: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -80,6 +81,11 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 				raw.effort === "high"
 			) {
 				return { type: "switchReasoningEffort", effort: raw.effort };
+			}
+			return undefined;
+		case "pickAttachment":
+			if (raw.kind === "file" || raw.kind === "folder") {
+				return { type: "pickAttachment", kind: raw.kind };
 			}
 			return undefined;
 		case "searchSessions":

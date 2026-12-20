@@ -56,6 +56,17 @@
 			<div id="slashMenu" class="slash-menu" role="listbox" hidden></div>
 			<div class="context-bar">
 				<button id="addContextBtn" class="add-ctx-btn" type="button">+</button>
+				<div id="attachmentMenu" class="attachment-menu" role="menu" hidden>
+					<div class="attachment-menu-title" data-i18n-key="searchAttachments" data-fallback-text="Search attachments">Search attachments</div>
+					<button class="attachment-menu-item" type="button" role="menuitem" data-attachment-kind="file">
+						<span class="attachment-menu-icon" aria-hidden="true">▤</span>
+						<span data-i18n-key="attachmentFiles" data-fallback-text="Files...">Files...</span>
+					</button>
+					<button class="attachment-menu-item" type="button" role="menuitem" data-attachment-kind="folder">
+						<span class="attachment-menu-icon" aria-hidden="true">▱</span>
+						<span data-i18n-key="attachmentFilesAndFolders" data-fallback-text="Files and folders...">Files and folders...</span>
+					</button>
+				</div>
 				<div id="activeBadge" class="ctx-pill" hidden>
 					<span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
 					<span id="contextBadgeLabel"></span>

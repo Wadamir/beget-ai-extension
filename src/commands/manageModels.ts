@@ -1,12 +1,14 @@
 import * as vscode from "vscode";
 import {
 	getMaxTokens,
+	getMaxContextChars,
 	getModel,
 	getModels,
 	ModelDefinition,
 	saveModels,
 	setActiveModel,
 	setMaxTokens,
+	setMaxContextChars,
 } from "../config/settings";
 import { ensureConfig } from "../config/ensureConfig";
 import { BegetAiService } from "../services/begetAi";
@@ -38,6 +40,11 @@ export async function runManageModels(
 				id: "maxTokens",
 				label: vscode.l10n.t("$(symbol-number) Maximum response length"),
 				description: vscode.l10n.t("Set the maximum number of response tokens"),
+			},
+			{
+				id: "maxContextChars",
+				label: vscode.l10n.t("$(symbol-number) Maximum context length"),
+				description: vscode.l10n.t("Set the maximum number of context characters"),
 			},
 		],
 		{ placeHolder: vscode.l10n.t("Manage Beget AI settings") },
@@ -238,6 +245,35 @@ export async function runManageModels(
 		output.logInfo(`Maximum response tokens set to ${maxTokens}`);
 		void vscode.window.showInformationMessage(
 			vscode.l10n.t("Maximum response length set to {0} tokens.", maxTokens),
+		);
+	}
+
+	if (action.id === "maxContextChars") {
+		const currentMaxContextChars = getMaxContextChars();
+		const input = await vscode.window.showInputBox({
+			prompt: vscode.l10n.t("Maximum context characters"),
+			value: String(currentMaxContextChars),
+			ignoreFocusOut: true,
+			validateInput: (value) => {
+				const parsed = Number(value.trim());
+				return Number.isInteger(parsed) && parsed >= 1000 && parsed <= 1_000_000
+					? undefined
+					: vscode.l10n.t("Enter an integer from 1000 to 1000000.");
+			},
+		});
+		if (input === undefined) {
+			return;
+		}
+
+		const maxContextChars = Number(input.trim());
+		if (!Number.isInteger(maxContextChars) || maxContextChars < 1000 || maxContextChars > 1_000_000) {
+			return;
+		}
+
+		await setMaxContextChars(maxContextChars);
+		output.logInfo(`Maximum context length set to ${maxContextChars} characters`);
+		void vscode.window.showInformationMessage(
+			vscode.l10n.t("Maximum context length set to {0} characters.", maxContextChars),
 		);
 	}
 }

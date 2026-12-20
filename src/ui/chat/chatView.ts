@@ -6,6 +6,7 @@ import {
 	getModel,
 	getSystemPrompt,
 	getBaseSystemPrompt,
+	getMaxContextChars,
 	setActiveModel,
 	setApiKey,
 	getReasoningEffort,
@@ -51,7 +52,6 @@ export type BegetAiServiceFactory = (config: EnvironmentConfig) => BegetAiServic
 const CHAT_LIMITS = {
 	selectionDebounceMs: 150,
 	attachmentScanLimit: 300,
-	maxAttachmentChars: 20_000,
 	maxTextChars: 1_000_000,
 	maxHistoryChars: 300_000,
 } as const;
@@ -79,7 +79,7 @@ export function getChatConfiguration(
 	const settings = vscode.workspace.getConfiguration(BEGET_AI_CONFIG_SECTION);
 	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
 	const configuredFontSize = settings.get<unknown>("chatFontSize", 13);
-	const configuredWidth = settings.get<unknown>("chatWidth", 420);
+	const configuredWidth = settings.get<unknown>("chatWidth", 1200);
 	const fontSize =
 		typeof configuredFontSize === "number" && Number.isFinite(configuredFontSize)
 			? Math.min(24, Math.max(10, configuredFontSize))
@@ -87,7 +87,7 @@ export function getChatConfiguration(
 	const width =
 		typeof configuredWidth === "number" && Number.isFinite(configuredWidth)
 			? Math.min(1200, Math.max(280, configuredWidth))
-			: 420;
+			: 1200;
 	return {
 		fontSize,
 		fontFamily: configuredFontFamily
@@ -326,7 +326,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				await this.renameActiveSession();
 				break;
 			case "openAttachmentMenu":
-				await this.pickAttachments();
+				await this.pickAttachments("file");
+				break;
+			case "pickAttachment":
+				await this.pickAttachments(message.kind);
 				break;
 			case "removeAttachment":
 				this.attachments.delete(message.id);
@@ -364,35 +367,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		});
 	}
 
-	private async pickAttachments(): Promise<void> {
+	private async pickAttachments(kind: "file" | "folder"): Promise<void> {
 		if (this.isPickingAttachments) {
 			return;
 		}
 		this.isPickingAttachments = true;
 		try {
-			const choice = await vscode.window.showQuickPick<{
-				label: string;
-				description: string;
-				attachmentKind: "file" | "folder";
-			}>(
-				[
-					{
-						label: vscode.l10n.t("$(file) Files..."),
-						description: vscode.l10n.t("Select files"),
-						attachmentKind: "file",
-					},
-					{
-						label: vscode.l10n.t("$(folder) Files and folders..."),
-						description: vscode.l10n.t("Select folders"),
-						attachmentKind: "folder",
-					},
-				],
-				{ placeHolder: vscode.l10n.t("Add attachment") },
-			);
-			if (!choice) {
-				return;
-			}
-
 			const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 			if (!workspaceFolder) {
 				void vscode.window.showWarningMessage(vscode.l10n.t("Open a workspace to add attachments."));
@@ -400,7 +380,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 
 			const gitIgnoreRules = await this.loadGitIgnoreRules();
-			if (choice.attachmentKind === "file") {
+			if (kind === "file") {
 				const selected = await vscode.window.showOpenDialog({
 					canSelectFiles: true,
 					canSelectFolders: false,
@@ -832,9 +812,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const target = this.syncLastTextTargetFromActiveEditor();
 		let codeContext = "";
 
-		if (target && !target.selection.isEmpty) {
+		if (target) {
 			this.lastTarget = target;
-			let code = target.document.getText(target.selection);
+			let code = target.selection.isEmpty
+				? target.document.getText()
+				: target.document.getText(target.selection);
 			const maxCodeContextChars = 12_000;
 			if (Array.from(code).length > maxCodeContextChars) {
 				code = `${Array.from(code).slice(0, maxCodeContextChars).join("")}\n…${vscode.l10n.t(" [code truncated]")}`;
@@ -848,7 +830,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
 		if (workspaceFolder && this.attachments.size > 0) {
-			const maxAttachmentChars = CHAT_LIMITS.maxAttachmentChars;
+			const maxAttachmentChars = getMaxContextChars();
 			let attachmentChars = 0;
 			let truncated = false;
 			const gitIgnoreRules = await this.loadGitIgnoreRules();
@@ -1225,7 +1207,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
 		const sel = target.selection;
 		if (sel.isEmpty) {
-			this.post({ type: "contextUpdate", label: "", fileName: "" });
+			this.post({ type: "contextUpdate", label: fileName, fileName });
 			return;
 		}
 		const from = sel.start.line + 1;

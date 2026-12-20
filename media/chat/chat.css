@@ -22,7 +22,7 @@ body > header,
 body > #messages,
 body > #loading,
 body > .composer {
-    width: min(100%, var(--beget-chat-width, 420px));
+    width: min(100%, var(--beget-chat-width, 1200px));
     margin-inline: auto;
 }
 
@@ -245,11 +245,68 @@ button.secondary {
 }
 
 .context-bar {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 5px;
     margin: 8px 10px 0;
+}
+
+.attachment-menu {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    width: 280px;
+    max-width: calc(100vw - 28px);
+    z-index: 120;
+    padding: 4px;
+    border: 1px solid var(--vscode-editorSuggestWidget-border);
+    border-radius: 6px;
+    background: var(--vscode-editorSuggestWidget-background);
+    box-shadow: 0 4px 12px var(--vscode-widget-shadow);
+}
+
+.attachment-menu[hidden] {
+    display: none;
+}
+
+.attachment-menu-title {
+    margin: 2px 2px 4px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+}
+
+.attachment-menu-item {
+    width: 100%;
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 4px;
+    padding: 5px 8px;
+    color: var(--vscode-foreground);
+    background: transparent;
+    text-align: left;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.attachment-menu-item:hover,
+.attachment-menu-item:focus-visible {
+    background: var(--vscode-editorSuggestWidget-selectedBackground);
+    color: var(--vscode-editorSuggestWidget-selectedForeground);
+    outline: 0;
+}
+
+.attachment-menu-icon {
+    width: 16px;
+    flex: 0 0 16px;
+    color: var(--vscode-descriptionForeground);
+    text-align: center;
 }
 
 .add-ctx-btn {

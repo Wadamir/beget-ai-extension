@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "0.3.23",
+	"version": "0.3.28",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -113,6 +113,13 @@
 					"default": 2000,
 					"description": "Maximum response tokens"
 				},
+				"begetAi.maxContextChars": {
+					"type": "integer",
+					"minimum": 1000,
+					"maximum": 1000000,
+					"default": 20000,
+					"description": "Maximum attachment context length in characters"
+				},
 				"begetAi.reasoningEffort": {
 					"type": "string",
 					"enum": [
@@ -147,7 +154,7 @@
 					"type": "integer",
 					"minimum": 280,
 					"maximum": 1200,
-					"default": 420,
+					"default": 1200,
 					"description": "Maximum content width of the Beget AI chat Webview in pixels"
 				},
 				"begetAi.debugNetwork": {

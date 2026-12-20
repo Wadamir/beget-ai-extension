@@ -49,6 +49,13 @@ export function getMaxTokens(): number {
 	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
 }
 
+export function getMaxContextChars(): number {
+	const value = vscode.workspace
+		.getConfiguration("begetAi")
+		.get<number>("maxContextChars", 20_000);
+	return Number.isInteger(value) ? Math.min(1_000_000, Math.max(1000, value)) : 20_000;
+}
+
 export function getReasoningEffort(context?: vscode.ExtensionContext): ReasoningEffort {
 	const configured = vscode.workspace
 		.getConfiguration("begetAi")
@@ -67,6 +74,10 @@ export async function setReasoningEffort(
 
 export async function setMaxTokens(maxTokens: number): Promise<void> {
 	await updateGlobalSetting("maxTokens", maxTokens);
+}
+
+export async function setMaxContextChars(maxContextChars: number): Promise<void> {
+	await updateGlobalSetting("maxContextChars", maxContextChars);
 }
 
 export function getTimeoutSeconds(): number {

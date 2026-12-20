@@ -110,7 +110,7 @@ npm run package
 | `begetAi.timeoutSeconds` | `300` | Таймаут запроса в секундах |
 | `begetAi.chatFontSize` | `13` | Размер шрифта чата |
 | `begetAi.chatFontFamily` | Шрифт VS Code | Дополнительное семейство шрифта чата |
-| `begetAi.chatWidth` | `420` | Максимальная ширина панели чата |
+| `begetAi.chatWidth` | `1200` | Максимальная ширина панели чата |
 
 API-ключ не хранится в настройках. Выполните **Beget AI: Set API Key** или используйте действие добавления ключа в чате. Ключ сохраняется в защищенном хранилище `SecretStorage`.
 

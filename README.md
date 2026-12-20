@@ -104,7 +104,7 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.timeoutSeconds` | `300`                          | Request timeout in seconds        |
 | `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
 | `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
-| `begetAi.chatWidth`      | `420`                          | Maximum chat content width        |
+| `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 

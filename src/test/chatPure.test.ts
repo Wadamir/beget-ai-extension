@@ -73,6 +73,14 @@ test("parseChatWebviewMessage validates input lengths", () => {
 	);
 });
 
+test("parseChatWebviewMessage validates attachment kind", () => {
+	assert.deepEqual(parseChatWebviewMessage({ type: "pickAttachment", kind: "file" }), {
+		type: "pickAttachment",
+		kind: "file",
+	});
+	assert.equal(parseChatWebviewMessage({ type: "pickAttachment", kind: "other" }), undefined);
+});
+
 test("parseChatWebviewMessage validates reasoning effort", () => {
 	assert.deepEqual(parseChatWebviewMessage({ type: "switchReasoningEffort", effort: "high" }), {
 		type: "switchReasoningEffort",
