@@ -15,8 +15,9 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - A session selector in the chat header, plus buttons to create or delete a session.
 - An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` provides tool-assisted workspace analysis.
 - In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions.
-- Agent actions can read workspace files, search text, collect diagnostics, and open proposed file replacements in the standard diff preview.
-- In `Ask` mode, code blocks show only a compact copy button. `Apply (Diff)` and `Insert` are shown for `Agent`-mode answers.
+- Agent actions can list and read workspace files, search text, collect diagnostics, and propose complete-file or line-range replacements.
+- Applied Agent edits are tracked in a pending-edits panel. The panel shows file and line-change totals and lets the user keep or revert individual edits or all edits.
+- In `Ask` mode, code blocks show a compact copy button and support direct insertion. `Agent` answers track file changes in the pending-edits panel.
 - Up to 50 most recently updated sessions are retained.
 - Cancel and restart controls.
 - Answer metadata with model name, mode, token count, request duration, and calculated cost when pricing is configured.
@@ -32,6 +33,7 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - Select or deselect models for the chat selector.
 - Add a human-readable display name.
 - Set input and output prices per 1 million tokens for automatic RUB cost estimation.
+- Set an optional cached-input price per 1 million tokens when the API reports cached usage.
 - Remove models and automatically switch to another model if the active model is removed.
 
 ### Editor commands
@@ -71,8 +73,8 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 ### Chat modes
 
 - **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
-- **Agent** is for tool-assisted workspace analysis and editing proposals. It can list or search files, read approved ranges, collect diagnostics, and open complete-file or line-range edits in a diff preview. It never applies file changes without the user's confirmation.
-- Agent tool calls use a character-read budget and cache repeated read/search requests within the active task.
+- **Agent** is for tool-assisted workspace analysis and editing. It can list or search files, read approved ranges, collect diagnostics, and apply complete-file or line-range edits. Applied edits remain pending until the user keeps or reverts them in the chat panel.
+- Agent tools include `read_file`, `list_files`, `search_text`, `get_diagnostics`, and `propose_edit`. Reading and searching are bounded by the configured character budget and cache repeated requests within the active task.
 - If the selected model does not support function calling, the extension displays a message asking the user to select a tool-capable model or switch to `Ask`.
 - The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
 
@@ -122,8 +124,14 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
 | `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
 | `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
-| `begetAi.agent.maxIterations` | `6`                       | Maximum model/tool iterations in Agent mode |
+| `begetAi.agent.maxIterations` | `15`                      | Maximum model/tool iterations in Agent mode |
 | `begetAi.agent.maxReadChars` | `100000`                   | Maximum total characters read by Agent tools |
+| `begetAi.systemPrompt`   | Senior engineer prompt        | Base system instruction for chat requests |
+| `begetAi.debugNetwork`   | `false`                        | Log raw Beget AI network chunks |
+| `begetAi.maxChatSessions` | `50`                          | Maximum saved chat sessions (1-500) |
+| `begetAi.maxMessagesPerSession` | `300`                 | Maximum retained messages per session |
+| `begetAi.maxMessageChars` | `20000`                      | Maximum retained characters per message |
+| `begetAi.maxChatHistoryChars` | `3000000`               | Maximum serialized workspace chat history |
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 
@@ -138,7 +146,8 @@ API keys are never read from settings. Run **Beget AI: Set API Key** or use the 
 			"name": "DeepSeek V4.1 Flash 1017",
 			"code": "deepseek-v4.1-flash-1017",
 			"inputPrice": 150,
-			"outputPrice": 600
+			"outputPrice": 600,
+			"cachedInputPrice": 30
 		}
 	],
 	"begetAi.model": "deepseek-v4.1-flash-1017"
@@ -149,6 +158,7 @@ API keys are never read from settings. Run **Beget AI: Set API Key** or use the 
 - `code` is the exact model identifier sent to the API.
 - `inputPrice` is the optional price per 1 million input tokens in RUB.
 - `outputPrice` is the optional price per 1 million output tokens in RUB.
+- `cachedInputPrice` is the optional price per 1 million cached input tokens in RUB.
 
 It is also possible to load and edit this list through the gear button in the chat:
 
@@ -165,7 +175,8 @@ The model list is not fetched automatically on every chat request. Use model syn
 When a model has input and/or output prices, the extension estimates the answer cost using API usage:
 
 ```text
-cost = prompt_tokens / 1,000,000 * inputPrice
+cost = uncachedInputTokens / 1,000,000 * inputPrice
+     + cachedInputTokens / 1,000,000 * cachedInputPrice
      + completion_tokens / 1,000,000 * outputPrice
 ```
 
@@ -180,7 +191,7 @@ The result is displayed in the assistant message metadata. It is an estimate bas
 5. Send the request with `Enter` or the send button.
 6. Continue the conversation; code context is included automatically.
 7. In **Ask** mode, use the compact copy button above a code block.
-8. In **Agent** mode, approve or deny each tool request. Use **Allow all in this chat** to approve matching requests in the current session. Propose file changes with **Apply (Diff)** and confirm or cancel the standard diff preview.
+8. In **Agent** mode, approve or deny read/search tool requests. Use **Allow all in this chat** to approve matching requests in the current session. Keep or revert applied file edits through the pending-edits panel.
 9. Use the session selector in the header to switch conversations, or create/delete sessions with `+` and the trash button.
 
 When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.
@@ -228,12 +239,16 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
 │       └── chat.js
 └── src/
     ├── extension.ts
+    ├── agent/
+    │   └── pendingEdits.ts
     ├── chat/
     │   └── sessionStore.ts
     ├── config/
     │   ├── localization.ts
     │   └── settings.ts
     ├── services/
+    │   ├── agentRunner.ts
+    │   ├── agentTools.ts
     │   └── begetAi.ts
     ├── utils/
     │   ├── chatPure.ts
