@@ -337,8 +337,9 @@ export class BegetAiService {
 						arguments: call.function.arguments,
 					},
 				}));
-			const content =
+			const rawContent =
 				typeof choice.message.content === "string" ? choice.message.content : "";
+			const content = splitThinkTags(rawContent).answer;
 			const finishReason = choice.finish_reason ?? "stop";
 			if (finishReason === "length") {
 				this.log("Tool-aware response ended because the token limit was reached.");

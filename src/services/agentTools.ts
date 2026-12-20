@@ -200,6 +200,10 @@ const listFiles: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(files.length ? files.join("\n") : "No files found.", 8_000),
+			charsConsumed: truncate(
+				files.length ? files.join("\n") : "No files found.",
+				8_000,
+			).length,
 		};
 	},
 };
@@ -268,6 +272,10 @@ const searchText: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000),
+			charsConsumed: truncate(
+				hits.length ? hits.join("\n") : "No matches found.",
+				8_000,
+			).length,
 		};
 	},
 };
@@ -305,6 +313,10 @@ const getDiagnostics: AgentTool = {
 		return {
 			ok: true,
 			content: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000),
+			charsConsumed: truncate(
+				lines.length ? lines.join("\n") : "No problems found.",
+				8_000,
+			).length,
 		};
 	},
 };
@@ -312,12 +324,26 @@ const getDiagnostics: AgentTool = {
 const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
-		description: "Propose replacing a complete file and open the standard diff preview.",
+		description:
+			"Propose replacing a complete file or a line range and open the standard diff preview.",
 		parameters: {
 			type: "object",
 			properties: {
 				path: { type: "string" },
-				content: { type: "string", description: "Complete new file content." },
+				content: {
+					type: "string",
+					description: "Complete file content or replacement text for the requested line range.",
+				},
+				startLine: {
+					type: "integer",
+					minimum: 1,
+					description: "1-based first line for a partial replacement.",
+				},
+				endLine: {
+					type: "integer",
+					minimum: 1,
+					description: "1-based last line for a partial replacement.",
+				},
 			},
 			required: ["path", "content"],
 			additionalProperties: false,
@@ -337,10 +363,33 @@ const proposeEdit: AgentTool = {
 			return { ok: false, content: "File not found." };
 		}
 		const fullText = document.getText();
-		const selection =
-			fullText.length === 0
-				? new vscode.Selection(document.positionAt(0), document.positionAt(0))
-				: new vscode.Selection(document.positionAt(0), document.positionAt(fullText.length));
+		const hasStartLine = typeof args.startLine === "number";
+		const hasEndLine = typeof args.endLine === "number";
+		let selection: vscode.Selection;
+		if (hasStartLine !== hasEndLine) {
+			return { ok: false, content: "startLine and endLine must be provided together." };
+		}
+		if (fullText.length === 0) {
+			selection = new vscode.Selection(document.positionAt(0), document.positionAt(0));
+		} else if (hasStartLine && hasEndLine) {
+			const startLine = Math.max(
+				1,
+				Math.min(document.lineCount, Math.floor(args.startLine as number)),
+			);
+			const endLine = Math.max(
+				startLine,
+				Math.min(document.lineCount, Math.floor(args.endLine as number)),
+			);
+			selection = new vscode.Selection(
+				new vscode.Position(startLine - 1, 0),
+				document.lineAt(endLine - 1).range.end,
+			);
+		} else {
+			selection = new vscode.Selection(
+				document.positionAt(0),
+				document.positionAt(fullText.length),
+			);
+		}
 		await extra.diffPreview.openDiff(
 			{
 				document,

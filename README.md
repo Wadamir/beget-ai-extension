@@ -71,7 +71,7 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 ### Chat modes
 
 - **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
-- **Agent** is for tool-assisted workspace analysis and editing proposals. It can list or search files, read approved ranges, collect diagnostics, and open complete-file edits in a diff preview. It never applies file changes without the user's confirmation.
+- **Agent** is for tool-assisted workspace analysis and editing proposals. It can list or search files, read approved ranges, collect diagnostics, and open complete-file or line-range edits in a diff preview. It never applies file changes without the user's confirmation.
 - Agent tool calls use a character-read budget and cache repeated read/search requests within the active task.
 - If the selected model does not support function calling, the extension displays a message asking the user to select a tool-capable model or switch to `Ask`.
 - The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
