@@ -1,4 +1,7 @@
 import * as vscode from "vscode";
+import { countLineChanges } from "./pendingEditsPure";
+
+export { countLineChanges } from "./pendingEditsPure";
 
 export interface PendingFileEdit {
 	relPath: string;
@@ -7,29 +10,6 @@ export interface PendingFileEdit {
 	proposedContent: string;
 	addedLines: number;
 	removedLines: number;
-}
-
-function countLineChanges(original: string, proposed: string): { addedLines: number; removedLines: number } {
-	const originalLines = original === "" ? [] : original.split(/\r\n|\r|\n/);
-	const proposedLines = proposed === "" ? [] : proposed.split(/\r\n|\r|\n/);
-	const rows = originalLines.length + 1;
-	const cols = proposedLines.length + 1;
-	const lcs = Array.from({ length: rows }, () => new Uint32Array(cols));
-
-	for (let i = 1; i < rows; i += 1) {
-		for (let j = 1; j < cols; j += 1) {
-			lcs[i][j] =
-				originalLines[i - 1] === proposedLines[j - 1]
-					? lcs[i - 1][j - 1] + 1
-					: Math.max(lcs[i - 1][j], lcs[i][j - 1]);
-		}
-	}
-
-	const unchanged = lcs[originalLines.length][proposedLines.length];
-	return {
-		addedLines: proposedLines.length - unchanged,
-		removedLines: originalLines.length - unchanged,
-	};
 }
 
 export class AgentEditTracker {
@@ -86,7 +66,11 @@ export class AgentEditTracker {
 			);
 			const applied = await vscode.workspace.applyEdit(workspaceEdit);
 			if (!applied) {
-				this.discard(relPath);
+				if (existing) {
+					this.edits.set(relPath, existing);
+				} else {
+					this.discard(relPath);
+				}
 				throw new Error(`Could not apply edit to ${relPath}.`);
 			}
 		}

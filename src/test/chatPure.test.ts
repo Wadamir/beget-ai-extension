@@ -21,6 +21,7 @@ import {
 	isSensitiveContextPath,
 	parseGitIgnoreRules,
 } from "../utils/contextSecurity";
+import { countLineChanges } from "../agent/pendingEditsPure";
 
 test("formatReviewSourceSummary lists files and line counts", () => {
 	assert.deepEqual(
@@ -106,6 +107,15 @@ test("context security rejects secret filenames", () => {
 	assert.equal(isSensitiveContextPath("keys/id_rsa"), true);
 	assert.equal(isSensitiveContextPath("certs/server.pem"), true);
 	assert.equal(isSensitiveContextPath("src/index.ts"), false);
+});
+
+test("countLineChanges trims unchanged boundaries and counts LCS changes", () => {
+	assert.deepEqual(
+		countLineChanges("header\nold\nmiddle\nfooter", "header\nnew\nmiddle\nextra\nfooter"),
+		{ addedLines: 2, removedLines: 1 },
+	);
+	assert.deepEqual(countLineChanges("", "line"), { addedLines: 1, removedLines: 0 });
+	assert.deepEqual(countLineChanges("line", ""), { addedLines: 0, removedLines: 1 });
 });
 
 test("gitignore rules support negation and nested directories", () => {
