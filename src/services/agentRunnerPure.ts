@@ -12,7 +12,8 @@ export interface AgentLimitMessage {
 	tool_call_id?: string;
 }
 
-export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300_000): void {
+/** Returns true only when the final user message is truncated. */
+export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300_000): boolean {
 	const messageChars = (message: AgentLimitMessage): number => {
 		const contentChars = typeof message.content === "string" ? Array.from(message.content).length : 0;
 		const argumentChars =
@@ -22,7 +23,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 	};
 	let total = messages.reduce((totalChars, message) => totalChars + messageChars(message), 0);
 	if (total <= maxChars) {
-		return;
+		return false;
 	}
 
 	for (const message of messages) {
@@ -62,7 +63,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 	}
 
 	if (total <= maxChars) {
-		return;
+		return false;
 	}
 
 	let initialUserIndex = -1;
@@ -73,21 +74,32 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		}
 	}
 	if (initialUserIndex < 0) {
-		return;
+		return false;
+	}
+
+	while (total > maxChars && initialUserIndex > 1) {
+		messages.splice(1, 1);
+		initialUserIndex -= 1;
+		total = messages.reduce((totalChars, message) => totalChars + messageChars(message), 0);
+	}
+
+	if (total <= maxChars) {
+		return false;
 	}
 
 	const initialUser = messages[initialUserIndex];
 	if (typeof initialUser.content !== "string") {
 		initialUser.content = "[…context truncated]";
-		return;
+		return true;
 	}
 
 	const initialUserLength = Array.from(initialUser.content).length;
 	const remainingChars = maxChars - (total - initialUserLength);
 	if (remainingChars <= 0) {
 		initialUser.content = "[…context truncated]";
-		return;
+		return true;
 	}
 	const truncated = Array.from(initialUser.content).slice(0, remainingChars);
 	initialUser.content = truncated.join("");
+	return true;
 }

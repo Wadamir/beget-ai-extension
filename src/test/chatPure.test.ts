@@ -42,7 +42,8 @@ test("limitAgentMessages removes old assistant and tool pairs before other messa
 		{ role: "user" as const, content: "Question" },
 	];
 
-	limitAgentMessages(messages, 20);
+	const trimmed = limitAgentMessages(messages, 20);
+	assert.equal(trimmed, false);
 
 	assert.equal(
 		messages.some((message) => message.role === "assistant"),
@@ -64,7 +65,8 @@ test("limitAgentMessages truncates only the initial user message tail after pair
 		{ role: "user" as const, content: "0123456789" },
 	];
 
-	limitAgentMessages(messages, 12);
+	const trimmed = limitAgentMessages(messages, 12);
+	assert.equal(trimmed, true);
 
 	assert.equal(messages[0].content, "SYSTEM");
 	assert.equal(messages[1].content, "012345");
@@ -76,11 +78,29 @@ test("limitAgentMessages keeps a non-empty user marker when no budget remains", 
 		{ role: "user" as const, content: "0123456789" },
 	];
 
-	limitAgentMessages(messages, 1);
+	const trimmed = limitAgentMessages(messages, 1);
+	assert.equal(trimmed, true);
 
 	assert.equal(messages[0].content, "S");
 	assert.equal(messages[1].content, "[…context truncated]");
 	assert.notEqual(messages[1].content, "");
+});
+
+test("limitAgentMessages removes old history before truncating the current question", () => {
+	const messages = [
+		{ role: "system" as const, content: "SYSTEM" },
+		{ role: "user" as const, content: "old question" },
+		{ role: "assistant" as const, content: "old answer" },
+		{ role: "user" as const, content: "current question" },
+	];
+
+	const trimmed = limitAgentMessages(messages, 30);
+
+	assert.equal(trimmed, false);
+	assert.deepEqual(messages, [
+		{ role: "system", content: "SYSTEM" },
+		{ role: "user", content: "current question" },
+	]);
 });
 
 test("formatReviewSourceSummary lists files and line counts", () => {

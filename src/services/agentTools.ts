@@ -349,6 +349,13 @@ const getDiagnostics: AgentTool = {
 			: vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
+			if (
+				!safeExpected &&
+				vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !==
+					context.workspaceFolder.uri.toString()
+			) {
+				continue;
+			}
 			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			const safeUri = await resolveSafeUri(relPath, context);
 			if (!safeUri || (safeExpected && safeUri.relPath !== safeExpected.relPath)) {

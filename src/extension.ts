@@ -33,6 +33,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 }
 
 export async function deactivate(): Promise<void> {
-	await activeSessionStore?.flush();
+	try {
+		await activeSessionStore?.flush();
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "Unknown session flush error";
+		console.error("[Beget AI] Failed to flush chat sessions:", message);
+	}
 	activeSessionStore = undefined;
 }

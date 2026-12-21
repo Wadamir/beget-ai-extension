@@ -284,8 +284,8 @@ export class SessionStore implements vscode.Disposable {
 			this.timer = undefined;
 		}
 		const write = async (): Promise<void> => {
-			this.enforceStateBudget();
 			try {
+				this.enforceStateBudget();
 				await this.memento.update(STORAGE_KEY, this.state);
 				this.persistErrorNotified = false;
 			} catch (error) {

@@ -88,8 +88,8 @@ function normalizeCacheKey(name: string, args: Record<string, unknown>): string 
 	return `${name}:${JSON.stringify(normalizedArgs)}`;
 }
 
-export function limitAgentMessages(messages: ChatMessage[], maxChars = 300_000): void {
-	limitAgentMessagesPure(messages, maxChars);
+export function limitAgentMessages(messages: ChatMessage[], maxChars = 300_000): boolean {
+	return limitAgentMessagesPure(messages, maxChars);
 }
 
 export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult> {
@@ -118,7 +118,13 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		...options.history,
 		{ role: "user", content: options.initialUserContent },
 	];
-	limitAgentMessages(messages);
+	const maxContextChars = 300_000;
+	const enforceMessageBudget = (): void => {
+		if (limitAgentMessages(messages, maxContextChars)) {
+			context.initialContextPaths.clear();
+		}
+	};
+	enforceMessageBudget();
 	let totalUsage: TokenUsage | undefined;
 	let iterationLimit = options.maxIterations;
 	let responseTokenLimit = options.maxTokens;
@@ -132,7 +138,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 	let iteration = 0;
 	while (true) {
-		limitAgentMessages(messages);
+		enforceMessageBudget();
 		if (iteration >= iterationLimit) {
 			const estimatedIterations = 5;
 			const estimatedTokens = 4_000;
@@ -384,7 +390,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				tool_call_id: call.id,
 				content: toolResult.content,
 			});
-			limitAgentMessages(messages);
+			enforceMessageBudget();
 		}
 		iteration += 1;
 	}
