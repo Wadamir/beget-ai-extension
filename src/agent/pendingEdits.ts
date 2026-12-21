@@ -54,12 +54,7 @@ export class AgentEditTracker {
 		if (currentText === newContent) {
 			return existing;
 		}
-		const edit = this.setEdit(
-			relPath,
-			uri,
-			existing?.originalContent ?? currentText,
-			newContent,
-		);
+		const edit = this.setEdit(relPath, uri, existing?.originalContent ?? currentText, newContent);
 		if (currentText !== newContent) {
 			const workspaceEdit = new vscode.WorkspaceEdit();
 			workspaceEdit.replace(

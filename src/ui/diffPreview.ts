@@ -79,11 +79,7 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 		}
 	}
 
-	async openPendingDiff(
-		uri: vscode.Uri,
-		proposedContent: string,
-		title: string,
-	): Promise<void> {
+	async openPendingDiff(uri: vscode.Uri, proposedContent: string, title: string): Promise<void> {
 		const previewUri = vscode.Uri.from({
 			scheme: DiffPreviewProvider.scheme,
 			authority: uri.authority,
@@ -91,12 +87,7 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			query: `ts=${Date.now()}`,
 		});
 		this.contents.set(previewUri.toString(), proposedContent);
-		await vscode.commands.executeCommand(
-			"vscode.diff",
-			uri,
-			previewUri,
-			title,
-		);
+		await vscode.commands.executeCommand("vscode.diff", uri, previewUri, title);
 	}
 
 	async openTrackedDiff(

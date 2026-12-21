@@ -114,11 +114,7 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 				? { type: "switchModel", code: raw.code }
 				: undefined;
 		case "setChatMode":
-			if (
-				raw.mode === "ask" ||
-				raw.mode === "agent" ||
-				raw.mode === "agent-readonly"
-			) {
+			if (raw.mode === "ask" || raw.mode === "agent" || raw.mode === "agent-readonly") {
 				return { type: "setChatMode", mode: raw.mode };
 			}
 			return undefined;
@@ -157,9 +153,7 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "toolPermissionResponse":
 			if (
 				isLimitedString(raw.requestId, CHAT_INPUT_LIMITS.id) &&
-				(raw.decision === "allow" ||
-					raw.decision === "allow_all" ||
-					raw.decision === "deny")
+				(raw.decision === "allow" || raw.decision === "allow_all" || raw.decision === "deny")
 			) {
 				return {
 					type: "toolPermissionResponse",

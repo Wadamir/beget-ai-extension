@@ -1,16 +1,6 @@
 import * as vscode from "vscode";
-import {
-	BegetAiService,
-	ChatMessage,
-	ChatToolCall,
-	TokenUsage,
-} from "./begetAi";
-import {
-	AgentToolContext,
-	AgentToolResult,
-	findAgentTool,
-	getAgentToolSpecs,
-} from "./agentTools";
+import { BegetAiService, ChatMessage, ChatToolCall, TokenUsage } from "./begetAi";
+import { AgentToolContext, AgentToolResult, findAgentTool, getAgentToolSpecs } from "./agentTools";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
@@ -53,10 +43,16 @@ export interface AgentRunOptions {
 		call: ChatToolCall,
 		args: Record<string, unknown>,
 	) => Promise<AgentApprovalDecision>;
-	onBudgetIncrease?: (additionalIterations: number, additionalTokens: number) => void | Promise<void>;
+	onBudgetIncrease?: (
+		additionalIterations: number,
+		additionalTokens: number,
+	) => void | Promise<void>;
 }
 
-function addUsage(target: TokenUsage | undefined, usage: TokenUsage | undefined): TokenUsage | undefined {
+function addUsage(
+	target: TokenUsage | undefined,
+	usage: TokenUsage | undefined,
+): TokenUsage | undefined {
 	if (!usage) {
 		return target;
 	}
@@ -131,14 +127,11 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					}),
 				},
 			};
-			const decision = await options.requestApproval(
-				budgetCall,
-				{
-					additionalIterations: estimatedIterations,
-					additionalResponseTokens: estimatedTokens,
-					reason: "The agent reached the iteration limit while continuing the task.",
-				},
-			);
+			const decision = await options.requestApproval(budgetCall, {
+				additionalIterations: estimatedIterations,
+				additionalResponseTokens: estimatedTokens,
+				reason: "The agent reached the iteration limit while continuing the task.",
+			});
 			if (decision === "deny") {
 				break;
 			}
@@ -181,14 +174,11 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					}),
 				},
 			};
-			const decision = await options.requestApproval(
-				budgetCall,
-				{
-					additionalIterations: estimatedIterations,
-					additionalResponseTokens: estimatedTokens,
-					reason: "The response reached the token limit.",
-				},
-			);
+			const decision = await options.requestApproval(budgetCall, {
+				additionalIterations: estimatedIterations,
+				additionalResponseTokens: estimatedTokens,
+				reason: "The response reached the token limit.",
+			});
 			if (decision === "deny") {
 				throw error;
 			}
@@ -327,10 +317,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				}
 
 				if (toolResult.charsConsumed) {
-					context.charsRemaining = Math.max(
-						0,
-						context.charsRemaining - toolResult.charsConsumed,
-					);
+					context.charsRemaining = Math.max(0, context.charsRemaining - toolResult.charsConsumed);
 				}
 				if (call.function.name === "propose_edit" && toolResult.ok) {
 					readCache.clear();

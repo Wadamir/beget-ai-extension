@@ -1,4 +1,4 @@
-name: CI
+name: Build & Validate Extension
 
 on:
  push:
@@ -6,17 +6,30 @@ on:
 
 jobs:
  validate:
+  name: Lint, Test & Package VSIX
   runs-on: ubuntu-latest
 
   steps:
-   - uses: actions/checkout@v7
-   - uses: actions/setup-node@v7
+   - name: Checkout repository
+     uses: actions/checkout@v7
+
+   - name: Setup Node.js 24
+     uses: actions/setup-node@v7
      with:
       node-version: 24
       cache: npm
 
-   - run: npm ci
-   - run: npm run lint
-   - run: npm test
-   - run: npm run format:check
-   - run: npx vsce package --out /tmp/test.vsix
+   - name: Install dependencies
+     run: npm ci
+
+   - name: Run ESLint
+     run: npm run lint
+
+   - name: Compile and run tests
+     run: npm test
+
+   - name: Check Prettier formatting
+     run: npm run format:check
+
+   - name: Package test VSIX
+     run: npx vsce package --out /tmp/test.vsix

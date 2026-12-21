@@ -161,7 +161,9 @@ export class BegetAiService {
 					model: this.config.model,
 					messages: messages
 						.filter(
-							(message): message is ChatMessage & {
+							(
+								message,
+							): message is ChatMessage & {
 								role: "system" | "user" | "assistant";
 							} => message.role !== "tool",
 						)
@@ -338,8 +340,7 @@ export class BegetAiService {
 						arguments: call.function.arguments,
 					},
 				}));
-			const rawContent =
-				typeof choice.message.content === "string" ? choice.message.content : "";
+			const rawContent = typeof choice.message.content === "string" ? choice.message.content : "";
 			const content = splitThinkTags(rawContent).answer;
 			const finishReason = choice.finish_reason ?? "stop";
 			if (finishReason === "length") {

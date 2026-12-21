@@ -30,7 +30,10 @@ export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
 	pendingEdits: PendingEditsStore;
 	onPendingEditsUpdated: () => void;
-	onBudgetIncrease?: (additionalIterations: number, additionalTokens: number) => void | Promise<void>;
+	onBudgetIncrease?: (
+		additionalIterations: number,
+		additionalTokens: number,
+	) => void | Promise<void>;
 }
 
 export interface AgentToolResult {
@@ -501,9 +504,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 ];
 
 export function getAgentToolSpecs(readOnly = false): AgentToolSpec[] {
-	return AGENT_TOOLS
-		.filter((tool) => !readOnly || tool.spec.name !== "propose_edit")
-		.map((tool) => tool.spec);
+	return AGENT_TOOLS.filter((tool) => !readOnly || tool.spec.name !== "propose_edit").map(
+		(tool) => tool.spec,
+	);
 }
 
 export function findAgentTool(name: string): AgentTool | undefined {

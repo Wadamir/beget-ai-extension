@@ -1,4 +1,7 @@
-export function countLineChanges(original: string, proposed: string): { addedLines: number; removedLines: number } {
+export function countLineChanges(
+	original: string,
+	proposed: string,
+): { addedLines: number; removedLines: number } {
 	const originalLines = original === "" ? [] : original.split(/\r\n|\r|\n/);
 	const proposedLines = proposed === "" ? [] : proposed.split(/\r\n|\r|\n/);
 	let prefixLength = 0;

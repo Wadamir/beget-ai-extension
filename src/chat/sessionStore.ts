@@ -160,8 +160,7 @@ export class SessionStore implements vscode.Disposable {
 		session.archived = true;
 		session.updatedAt = Date.now();
 		if (this.state.activeSessionId === sessionId) {
-			this.state.activeSessionId =
-				this.state.sessions.find((item) => !item.archived)?.id ?? null;
+			this.state.activeSessionId = this.state.sessions.find((item) => !item.archived)?.id ?? null;
 		}
 		this.scheduleSave();
 		return this.activeSession;
@@ -380,9 +379,7 @@ export class SessionStore implements vscode.Disposable {
 
 		const activeSessionId =
 			typeof candidate.activeSessionId === "string" &&
-			trimmedSessions.some(
-				(session) => session.id === candidate.activeSessionId && !session.archived,
-			)
+			trimmedSessions.some((session) => session.id === candidate.activeSessionId && !session.archived)
 				? candidate.activeSessionId
 				: (trimmedSessions.find((session) => !session.archived)?.id ?? null);
 
