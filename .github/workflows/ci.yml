@@ -1,4 +1,4 @@
-name: Github_CI_for_Beget_AI_Extension
+name: CI
 
 on:
  push:
