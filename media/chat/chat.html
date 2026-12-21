@@ -20,6 +20,7 @@
 		data-models="{{MODELS_JSON}}"
 		data-max-tokens="{{MAX_TOKENS}}"
 		data-max-context-tokens="{{MAX_CONTEXT_TOKENS}}"
+		data-max-agent-iterations="{{MAX_AGENT_ITERATIONS}}"
 		data-locale="{{LOCALE}}"
 		data-i18n="{{I18N_JSON}}"
 	>
@@ -32,7 +33,14 @@
 				<input id="sessionSearch" class="session-search" type="search" placeholder="Search" />
 				<select id="sessionSelect" class="session-select"></select>
 				<button id="exportSession" class="session-btn" type="button" title="Export">↓</button>
-				<button id="renameSession" class="session-btn" type="button" title="Rename" aria-label="Rename" disabled>
+				<button
+					id="renameSession"
+					class="session-btn"
+					type="button"
+					title="Rename"
+					aria-label="Rename"
+					disabled
+				>
 					✏️
 				</button>
 				<button id="newSession" class="session-btn" type="button">+</button>
@@ -62,15 +70,57 @@
 					<span id="sessionsCount" class="sessions-count">0</span>
 				</div>
 				<div class="sessions-actions">
-					<button id="refreshSessions" class="session-icon-btn" type="button" title="Refresh" aria-label="Refresh">↻</button>
-					<button id="sessionFilter" class="session-icon-btn" type="button" title="Filter" aria-label="Filter">▽</button>
-					<button id="exportSessionPanel" class="session-icon-btn" type="button" title="Export" aria-label="Export">↓</button>
+					<button
+						id="refreshSessions"
+						class="session-icon-btn"
+						type="button"
+						title="Refresh"
+						aria-label="Refresh"
+					>
+						↻
+					</button>
+					<button
+						id="sessionFilter"
+						class="session-icon-btn"
+						type="button"
+						title="Filter"
+						aria-label="Filter"
+					>
+						▽
+					</button>
+					<button
+						id="exportSessionPanel"
+						class="session-icon-btn"
+						type="button"
+						title="Export"
+						aria-label="Export"
+					>
+						↓
+					</button>
 				</div>
 			</div>
 			<div class="sessions-search-wrap">
 				<input id="sessionPanelSearch" class="session-search" type="search" placeholder="Search" />
-				<button id="renameSessionPanel" class="session-icon-btn" type="button" title="Rename" aria-label="Rename" disabled>✎</button>
-				<button id="deleteSessionPanel" class="session-icon-btn delete" type="button" title="Delete" aria-label="Delete" disabled>⌫</button>
+				<button
+					id="renameSessionPanel"
+					class="session-icon-btn"
+					type="button"
+					title="Rename"
+					aria-label="Rename"
+					disabled
+				>
+					✎
+				</button>
+				<button
+					id="deleteSessionPanel"
+					class="session-icon-btn delete"
+					type="button"
+					title="Delete"
+					aria-label="Delete"
+					disabled
+				>
+					⌫
+				</button>
 			</div>
 			<div id="sessionsList" class="sessions-list" role="list"></div>
 		</section>
@@ -80,13 +130,20 @@
 			<div id="composerActionBar" class="composer-action-bar" hidden></div>
 			<div id="pendingEditsPanel" class="pending-edits-panel" hidden>
 				<div class="pending-edits-header">
-					<button id="pendingEditsToggle" class="pending-edits-toggle" type="button" aria-expanded="false">
+					<button
+						id="pendingEditsToggle"
+						class="pending-edits-toggle"
+						type="button"
+						aria-expanded="false"
+					>
 						<span id="pendingEditsTitle">Изменено файлов: 0 (+0 -0)</span>
 						<span id="pendingEditsChevron" aria-hidden="true">▸</span>
 					</button>
 					<div class="pending-edits-actions">
 						<button id="applyAllEdits" class="pending-edits-action" type="button">Сохранить</button>
-						<button id="discardAllEdits" class="pending-edits-action secondary" type="button">Отменить</button>
+						<button id="discardAllEdits" class="pending-edits-action secondary" type="button">
+							Отменить
+						</button>
 					</div>
 				</div>
 				<div id="pendingEditsList" class="pending-edits-list collapsed"></div>
@@ -95,14 +152,27 @@
 			<div class="context-bar">
 				<button id="addContextBtn" class="add-ctx-btn" type="button">+</button>
 				<div id="attachmentMenu" class="attachment-menu" role="menu" hidden>
-					<div class="attachment-menu-title" data-i18n-key="searchAttachments" data-fallback-text="Search attachments">Search attachments</div>
+					<div
+						class="attachment-menu-title"
+						data-i18n-key="searchAttachments"
+						data-fallback-text="Search attachments"
+					>
+						Search attachments
+					</div>
 					<button class="attachment-menu-item" type="button" role="menuitem" data-attachment-kind="file">
 						<span class="attachment-menu-icon" aria-hidden="true">▤</span>
 						<span data-i18n-key="attachmentFiles" data-fallback-text="Files...">Files...</span>
 					</button>
-					<button class="attachment-menu-item" type="button" role="menuitem" data-attachment-kind="folder">
+					<button
+						class="attachment-menu-item"
+						type="button"
+						role="menuitem"
+						data-attachment-kind="folder"
+					>
 						<span class="attachment-menu-icon" aria-hidden="true">▱</span>
-						<span data-i18n-key="attachmentFilesAndFolders" data-fallback-text="Files and folders...">Files and folders...</span>
+						<span data-i18n-key="attachmentFilesAndFolders" data-fallback-text="Files and folders..."
+							>Files and folders...</span
+						>
 					</button>
 				</div>
 				<button id="activeBadge" class="ctx-pill" type="button" hidden aria-pressed="false">
@@ -146,7 +216,9 @@
 								viewBox="0 0 16 16"
 								aria-hidden="true"
 							>
-								<path d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708" />
+								<path
+									d="M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708"
+								/>
 							</svg>
 						</button>
 						<div id="modeMenu" class="mode-menu" role="menu" hidden>
@@ -156,7 +228,9 @@
 							</button>
 							<button class="mode-menu-item" type="button" role="menuitem" data-chat-mode="agent-readonly">
 								<span class="mode-menu-icon" aria-hidden="true">◉</span>
-								<span data-i18n-key="modeAgentReadOnly" data-fallback-text="Agent read-only">Agent read-only</span>
+								<span data-i18n-key="modeAgentReadOnly" data-fallback-text="Agent read-only"
+									>Agent read-only</span
+								>
 							</button>
 							<button
 								class="mode-menu-item selected"
@@ -182,7 +256,9 @@
 						>
 							<option value="auto" data-i18n-key="reasoningAuto" data-fallback-text="Auto">Auto</option>
 							<option value="low" data-i18n-key="reasoningLow" data-fallback-text="Low">Low</option>
-							<option value="medium" data-i18n-key="reasoningMedium" data-fallback-text="Medium">Medium</option>
+							<option value="medium" data-i18n-key="reasoningMedium" data-fallback-text="Medium">
+								Medium
+							</option>
 							<option value="high" data-i18n-key="reasoningHigh" data-fallback-text="High">High</option>
 						</select>
 					</div>
@@ -199,26 +275,51 @@
 				</div>
 			</div>
 		</div>
-        <div class="limit-actions" aria-label="Context and response limits">
-            <button
-                id="maxResponseLength"
-                class="limit-btn"
-                type="button"
-                data-i18n-key="maximumResponseLength"
-                data-fallback-text="Out"
-            >
-                Out
-            </button>
-            <button
-                id="maxContextLength"
-                class="limit-btn"
-                type="button"
-                data-i18n-key="maximumContextLength"
-                data-fallback-text="Ctx"
-            >
-                Ctx
-            </button>
-        </div>
+		<div class="limit-actions" aria-label="Context and response limits">
+			<div class="token-limit">
+				<span id="tokensLimitLabel" class="limit-group-label">Tokens</span>
+				<button
+					id="maxResponseLength"
+					class="limit-btn"
+					type="button"
+					data-i18n-key="maximumResponseLength"
+					data-fallback-text="Answer"
+				>
+					Answer
+				</button>
+				<button
+					id="maxContextLength"
+					class="limit-btn"
+					type="button"
+					data-i18n-key="maximumContextLength"
+					data-fallback-text="Context"
+				>
+					Context
+				</button>
+			</div>
+			<span class="limit-divider" aria-hidden="true">|</span>
+			<div class="iteration-limit" aria-label="Maximum Agent iterations">
+				<span id="iterationsLimitLabel" class="limit-group-label">Iterations</span>
+				<button
+					id="maxAgentIterationsDefault"
+					class="limit-btn iteration-limit-btn"
+					type="button"
+					data-i18n-key="defaultMaxAgentIterations"
+					data-fallback-text="Std"
+				>
+					Std
+				</button>
+				<button
+					id="maxAgentIterationsSession"
+					class="limit-btn iteration-limit-btn"
+					type="button"
+					data-i18n-key="sessionMaxAgentIterations"
+					data-fallback-text="Sess"
+				>
+					Sess
+				</button>
+			</div>
+		</div>
 		<script nonce="{{NONCE}}" src="{{JS_URI}}"></script>
 	</body>
 </html>

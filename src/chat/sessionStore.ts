@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import * as vscode from "vscode";
+import { normalizeAgentIterations } from "../utils/chatPure";
 
 export interface ChatMessageMetadata {
 	timestamp?: string;
@@ -40,6 +41,7 @@ export interface ChatSession {
 	titleIsDefault?: boolean;
 	pinned?: boolean;
 	archived?: boolean;
+	maxAgentIterations?: number;
 	createdAt: number;
 	updatedAt: number;
 	messages: ChatMessage[];
@@ -131,6 +133,25 @@ export class SessionStore implements vscode.Disposable {
 			return undefined;
 		}
 		this.state.activeSessionId = sessionId;
+		this.scheduleSave();
+		return this.copySession(session);
+	}
+
+	setMaxAgentIterations(
+		sessionId: string,
+		maxAgentIterations: number | undefined,
+	): ChatSession | undefined {
+		if (this.disposed) {
+			return undefined;
+		}
+		const session = this.state.sessions.find((item) => item.id === sessionId);
+		if (!session) {
+			return undefined;
+		}
+		session.maxAgentIterations = Number.isInteger(maxAgentIterations)
+			? normalizeAgentIterations(maxAgentIterations)
+			: undefined;
+		session.updatedAt = Date.now();
 		this.scheduleSave();
 		return this.copySession(session);
 	}
@@ -343,6 +364,13 @@ export class SessionStore implements vscode.Disposable {
 						: session.title === "New chat" || session.title === "Новый чат",
 				pinned: typeof session.pinned === "boolean" ? session.pinned : false,
 				archived: typeof session.archived === "boolean" ? session.archived : false,
+				maxAgentIterations:
+					typeof session.maxAgentIterations === "number" &&
+					Number.isInteger(session.maxAgentIterations) &&
+					session.maxAgentIterations >= 1 &&
+					session.maxAgentIterations <= 32
+						? session.maxAgentIterations
+						: undefined,
 				createdAt: typeof session.createdAt === "number" ? session.createdAt : Date.now(),
 				updatedAt: typeof session.updatedAt === "number" ? session.updatedAt : Date.now(),
 				messages: session.messages

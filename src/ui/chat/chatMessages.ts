@@ -29,6 +29,7 @@ export type ChatWebviewMessage =
 	| { type: "manageModels" }
 	| { type: "setMaxResponseLength" }
 	| { type: "setMaxContextLength" }
+	| { type: "setMaxAgentIterations"; scope: "default" | "session" }
 	| { type: "searchSessions"; query: string }
 	| { type: "exportSession" }
 	| { type: "renameSession"; id?: string }
@@ -68,6 +69,10 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "exportSession":
 		case "openAttachmentMenu":
 			return { type: raw.type };
+		case "setMaxAgentIterations":
+			return raw.scope === "default" || raw.scope === "session"
+				? { type: "setMaxAgentIterations", scope: raw.scope }
+				: undefined;
 		case "renameSession":
 			if (raw.id === undefined) {
 				return { type: "renameSession" };

@@ -11,6 +11,7 @@ import {
 	estimateTextTokens,
 	truncateTextByTokens,
 	migrateLegacyContextTokens,
+	normalizeAgentIterations,
 	formatReviewSourceSummary,
 	formatReviewAnalysisInstruction,
 	extractCodeFromAnswer,
@@ -321,6 +322,18 @@ test("parseChatWebviewMessage accepts direct limit-setting actions", () => {
 	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxContextLength" }), {
 		type: "setMaxContextLength",
 	});
+	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxAgentIterations", scope: "default" }), {
+		type: "setMaxAgentIterations",
+		scope: "default",
+	});
+	assert.deepEqual(parseChatWebviewMessage({ type: "setMaxAgentIterations", scope: "session" }), {
+		type: "setMaxAgentIterations",
+		scope: "session",
+	});
+	assert.equal(
+		parseChatWebviewMessage({ type: "setMaxAgentIterations", scope: "invalid" }),
+		undefined,
+	);
 });
 
 test("parseChatWebviewMessage validates tool permission responses", () => {
@@ -455,6 +468,10 @@ test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
 	assert.equal(estimateTextTokens("abcd"), 1);
 	assert.equal(estimateTextTokens("ab cd"), 2);
 	assert.equal(migrateLegacyContextTokens(70_000), 17_500);
+	assert.equal(normalizeAgentIterations(-5), 1);
+	assert.equal(normalizeAgentIterations(20), 20);
+	assert.equal(normalizeAgentIterations(99), 32);
+	assert.equal(normalizeAgentIterations("20"), 15);
 	const text = "abcdefghijklmnopqrstuvwxyz";
 	const truncated = truncateTextByTokens(text, 3);
 	assert.ok(estimateTextTokens(truncated) <= 3);

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { migrateLegacyContextTokens } from "../utils/chatPure";
+import { migrateLegacyContextTokens, normalizeAgentIterations } from "../utils/chatPure";
 
 export interface ModelDefinition {
 	name: string;
@@ -66,6 +66,22 @@ export function getMaxContextTokens(): number {
 	}
 
 	return 20_000;
+}
+
+export function getMaxAgentIterations(): number {
+	const configured = vscode.workspace
+		.getConfiguration("begetAi")
+		.get<number>("agent.maxIterations", 15);
+	return normalizeAgentIterations(configured);
+}
+
+export async function setMaxAgentIterations(maxIterations: number): Promise<void> {
+	const configuration = vscode.workspace.getConfiguration("begetAi");
+	const target =
+		vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
+			? vscode.ConfigurationTarget.Workspace
+			: vscode.ConfigurationTarget.Global;
+	await configuration.update("agent.maxIterations", maxIterations, target);
 }
 
 export function getReasoningEffort(_context?: vscode.ExtensionContext): ReasoningEffort {

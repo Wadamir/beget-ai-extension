@@ -49,6 +49,7 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 			escapeAttribute(JSON.stringify(chat.models).replace(/</g, "\\u003c")),
 		)
 		.replaceAll("{{MAX_TOKENS}}", String(chat.maxTokens))
-		.replaceAll("{{MAX_CONTEXT_TOKENS}}", String(chat.maxContextTokens));
+		.replaceAll("{{MAX_CONTEXT_TOKENS}}", String(chat.maxContextTokens))
+		.replaceAll("{{MAX_AGENT_ITERATIONS}}", String(chat.maxAgentIterations));
 	return html;
 }

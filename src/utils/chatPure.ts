@@ -117,6 +117,12 @@ export function migrateLegacyContextTokens(legacyChars: number): number {
 	return Math.min(250_000, Math.max(100, Math.ceil(legacyChars / 4)));
 }
 
+export function normalizeAgentIterations(value: unknown, fallback = 15): number {
+	return typeof value === "number" && Number.isInteger(value)
+		? Math.min(32, Math.max(1, value))
+		: fallback;
+}
+
 export function truncateTextByTokens(text: string, maxTokens: number): string {
 	if (maxTokens < 1 || text.length === 0) {
 		return "";

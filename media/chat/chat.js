@@ -37,6 +37,7 @@
 		manageModels: "manageModels",
 		setMaxResponseLength: "setMaxResponseLength",
 		setMaxContextLength: "setMaxContextLength",
+		setMaxAgentIterations: "setMaxAgentIterations",
 		openAttachmentMenu: "openAttachmentMenu",
 		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
@@ -87,10 +88,19 @@
 	let locale = body.dataset.locale || "en";
 	let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
 	let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "20000", 10);
+	let maxAgentIterations = Number.parseInt(body.dataset.maxAgentIterations || "15", 10);
+	let sessionMaxAgentIterations = maxAgentIterations;
+	let sessionMaxAgentIterationsOverride = null;
 	if (!Number.isFinite(maxTokens) || maxTokens < 1) maxTokens = 2000;
 	if (!Number.isFinite(maxContextTokens) || maxContextTokens < 100) maxContextTokens = 20000;
+	if (!Number.isFinite(maxAgentIterations) || maxAgentIterations < 1) maxAgentIterations = 15;
+	maxAgentIterations = Math.min(32, maxAgentIterations);
+	if (!Number.isFinite(sessionMaxAgentIterations) || sessionMaxAgentIterations < 1)
+		sessionMaxAgentIterations = maxAgentIterations;
+	sessionMaxAgentIterations = Math.min(32, sessionMaxAgentIterations);
 	const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
-	let i18n = parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
+	let i18n =
+		parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
 	const modelSelect = document.getElementById("modelSelect");
 	const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
 	const questionEl = document.getElementById("question");
@@ -101,6 +111,10 @@
 	const modeMenu = document.getElementById("modeMenu");
 	const maxResponseLengthBtn = document.getElementById("maxResponseLength");
 	const maxContextLengthBtn = document.getElementById("maxContextLength");
+	const tokensLimitLabel = document.getElementById("tokensLimitLabel");
+	const iterationsLimitLabel = document.getElementById("iterationsLimitLabel");
+	const maxAgentIterationsDefaultBtn = document.getElementById("maxAgentIterationsDefault");
+	const maxAgentIterationsSessionBtn = document.getElementById("maxAgentIterationsSession");
 	const modelPricing = document.getElementById("modelPricing");
 	const sendBtn = document.getElementById("send");
 	const sessionsToggle = document.getElementById("sessionsToggle");
@@ -145,8 +159,12 @@
 		["modeButton", modeButton],
 		["modeButtonLabel", modeButtonLabel],
 		["modeMenu", modeMenu],
+		["tokensLimitLabel", tokensLimitLabel],
+		["iterationsLimitLabel", iterationsLimitLabel],
 		["maxResponseLength", maxResponseLengthBtn],
 		["maxContextLength", maxContextLengthBtn],
+		["maxAgentIterationsDefault", maxAgentIterationsDefaultBtn],
+		["maxAgentIterationsSession", maxAgentIterationsSessionBtn],
 		["modelPricing", modelPricing],
 		["send", sendBtn],
 		["sessionsToggle", sessionsToggle],
@@ -174,9 +192,7 @@
 		["attachmentMenu", attachmentMenu],
 		["extraBadges", extraBadges],
 	]);
-	const missingIds = [...requiredElements]
-		.filter(([, element]) => !element)
-		.map(([id]) => id);
+	const missingIds = [...requiredElements].filter(([, element]) => !element).map(([id]) => id);
 	if (missingIds.length > 0) {
 		console.error("Beget AI chat: missing required DOM elements:", missingIds);
 		return;
@@ -184,9 +200,7 @@
 
 	function t(key, fallback) {
 		const value = i18n[key];
-		return typeof value === "string" && value
-			? value
-			: fallback || key;
+		return typeof value === "string" && value ? value : fallback || key;
 	}
 
 	function formatLimitValue(value) {
@@ -196,12 +210,26 @@
 	}
 
 	function updateLimitLabels() {
-		const responseLabel = t("maximumResponseLength", "Out");
-		const contextLabel = t("maximumContextLength", "Ctx");
+		const responseLabel = t("maximumResponseLength", "Answer");
+		const contextLabel = t("maximumContextLength", "Context");
+		const defaultLabel = t("defaultMaxAgentIterations", "Std");
+		const sessionLabel = t("sessionMaxAgentIterations", "Sess");
+		tokensLimitLabel.textContent = t("tokensLimit", "Tokens");
+		iterationsLimitLabel.textContent = t("iterationsLimit", "Iterations");
 		maxResponseLengthBtn.textContent = `${responseLabel}: ${formatLimitValue(maxTokens)}`;
 		maxContextLengthBtn.textContent = `${contextLabel}: ${formatLimitValue(maxContextTokens)}`;
+		maxAgentIterationsDefaultBtn.textContent = `${defaultLabel}: ${maxAgentIterations}`;
+		maxAgentIterationsSessionBtn.textContent =
+			sessionMaxAgentIterationsOverride === null
+				? `${sessionLabel}: —`
+				: `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
 		maxResponseLengthBtn.title = `${responseLabel}: ${maxTokens} tokens`;
 		maxContextLengthBtn.title = `${contextLabel}: ${maxContextTokens} tokens`;
+		maxAgentIterationsDefaultBtn.title = `${defaultLabel}: ${maxAgentIterations}`;
+		maxAgentIterationsSessionBtn.title =
+			sessionMaxAgentIterationsOverride === null
+				? `${sessionLabel}: inherited from ${defaultLabel} (${maxAgentIterations})`
+				: `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
 	}
 
 	function setAriaLabel(element, key, fallback) {
@@ -229,8 +257,7 @@
 		const addedLines = Number.isFinite(message.addedLines) ? message.addedLines : 0;
 		const removedLines = Number.isFinite(message.removedLines) ? message.removedLines : 0;
 		pendingEditsPanel.hidden = filesCount === 0;
-		pendingEditsTitle.textContent =
-			`Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+		pendingEditsTitle.textContent = `Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
 		if (filesCount > 0) {
 			pendingEditsList.classList.add("collapsed");
 			pendingEditsToggle.setAttribute("aria-expanded", "false");
@@ -357,6 +384,16 @@
 		});
 		setAriaLabel(maxResponseLengthBtn, "maximumResponseLength", "Maximum response length");
 		setAriaLabel(maxContextLengthBtn, "maximumContextLength", "Maximum context length");
+		setAriaLabel(
+			maxAgentIterationsDefaultBtn,
+			"defaultMaxAgentIterations",
+			"Default maximum Agent iterations",
+		);
+		setAriaLabel(
+			maxAgentIterationsSessionBtn,
+			"sessionMaxAgentIterations",
+			"Session maximum Agent iterations",
+		);
 		setAriaLabel(modelSelect, "model", "Beget AI model");
 		setAriaLabel(reasoningEffortSelect, "reasoningEffort", "Reasoning effort");
 		reasoningEffortSelect.querySelectorAll("[data-i18n-key]").forEach((option) => {
@@ -392,7 +429,9 @@
 	function resolveLocale() {
 		const candidate = locale === "ru" ? "ru-RU" : locale || "en-US";
 		try {
-			const supported = Intl.NumberFormat.supportedLocalesOf([candidate], { localeMatcher: "best fit" });
+			const supported = Intl.NumberFormat.supportedLocalesOf([candidate], {
+				localeMatcher: "best fit",
+			});
 			return supported[0] || "en-US";
 		} catch {
 			return "en-US";
@@ -429,7 +468,8 @@
 			return;
 		}
 		const hasInputPrice = typeof model.inputPrice === "number" && Number.isFinite(model.inputPrice);
-		const hasOutputPrice = typeof model.outputPrice === "number" && Number.isFinite(model.outputPrice);
+		const hasOutputPrice =
+			typeof model.outputPrice === "number" && Number.isFinite(model.outputPrice);
 		const inputLabel = hasInputPrice ? `${formatRoubles(model.inputPrice)} ₽` : "—";
 		const outputLabel = hasOutputPrice ? `${formatRoubles(model.outputPrice)} ₽` : "—";
 		const label = `in ${inputLabel} | out ${outputLabel}`;
@@ -543,13 +583,14 @@
 	}
 	function renderSessions(sessions, currentId) {
 		const sessionList = Array.isArray(sessions)
-			? sessions.filter((session) => session && typeof session === "object" && typeof session.id === "string")
+			? sessions.filter(
+					(session) => session && typeof session === "object" && typeof session.id === "string",
+				)
 			: [];
 		renderedSessions = sessionList;
-		activeSessionId =
-			sessionList.some((session) => session.id === currentId)
-				? currentId
-				: sessionList[0]?.id || "";
+		activeSessionId = sessionList.some((session) => session.id === currentId)
+			? currentId
+			: sessionList[0]?.id || "";
 		sessionSelect.replaceChildren();
 		const fragment = document.createDocumentFragment();
 		if (sessionList.length === 0) {
@@ -746,43 +787,63 @@
 	maxContextLengthBtn.addEventListener("click", () => {
 		postMessage({ type: MESSAGE_TYPES.setMaxContextLength });
 	});
+	maxAgentIterationsDefaultBtn.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.setMaxAgentIterations, scope: "default" });
+	});
+	maxAgentIterationsSessionBtn.addEventListener("click", () => {
+		postMessage({ type: MESSAGE_TYPES.setMaxAgentIterations, scope: "session" });
+	});
 	const lifecycleController = new AbortController();
-	window.addEventListener("blur", () => clearSessionSearchTimer(), { signal: lifecycleController.signal });
-	window.addEventListener("resize", () => {
-		textareaMetrics = null;
-		resizeQuestion();
-	}, { signal: lifecycleController.signal });
-	window.addEventListener("pagehide", () => {
-		clearSessionSearchTimer();
-		if (pendingModelTimer) clearTimeout(pendingModelTimer);
-		if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
-		pendingModelTimer = null;
-		pendingReasoningTimer = null;
-		if (textareaResizeObserver) {
-			textareaResizeObserver.disconnect();
-			textareaResizeObserver = null;
-		}
-		if (resizeQuestionFrame !== null) {
-			cancelAnimationFrame(resizeQuestionFrame);
-			resizeQuestionFrame = null;
-		}
-		if (pendingBottomScrollFrame !== null) {
-			cancelAnimationFrame(pendingBottomScrollFrame);
-			pendingBottomScrollFrame = null;
-		}
-		stopLoadingIndicator();
-		lifecycleController.abort();
-	}, { signal: lifecycleController.signal });
-	document.addEventListener("visibilitychange", () => {
-		if (document.hidden) {
+	window.addEventListener("blur", () => clearSessionSearchTimer(), {
+		signal: lifecycleController.signal,
+	});
+	window.addEventListener(
+		"resize",
+		() => {
+			textareaMetrics = null;
+			resizeQuestion();
+		},
+		{ signal: lifecycleController.signal },
+	);
+	window.addEventListener(
+		"pagehide",
+		() => {
 			clearSessionSearchTimer();
+			if (pendingModelTimer) clearTimeout(pendingModelTimer);
+			if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+			pendingModelTimer = null;
+			pendingReasoningTimer = null;
+			if (textareaResizeObserver) {
+				textareaResizeObserver.disconnect();
+				textareaResizeObserver = null;
+			}
 			if (resizeQuestionFrame !== null) {
 				cancelAnimationFrame(resizeQuestionFrame);
 				resizeQuestionFrame = null;
 			}
+			if (pendingBottomScrollFrame !== null) {
+				cancelAnimationFrame(pendingBottomScrollFrame);
+				pendingBottomScrollFrame = null;
+			}
 			stopLoadingIndicator();
-		}
-	}, { signal: lifecycleController.signal });
+			lifecycleController.abort();
+		},
+		{ signal: lifecycleController.signal },
+	);
+	document.addEventListener(
+		"visibilitychange",
+		() => {
+			if (document.hidden) {
+				clearSessionSearchTimer();
+				if (resizeQuestionFrame !== null) {
+					cancelAnimationFrame(resizeQuestionFrame);
+					resizeQuestionFrame = null;
+				}
+				stopLoadingIndicator();
+			}
+		},
+		{ signal: lifecycleController.signal },
+	);
 
 	function isNearBottom() {
 		return messages.scrollHeight - messages.scrollTop - messages.clientHeight < SCROLL_NEAR_BOTTOM_PX;
@@ -813,10 +874,7 @@
 	}
 
 	function setActiveMode(mode) {
-		activeMode =
-			mode === "agent" || mode === "agent-readonly"
-				? mode
-				: "ask";
+		activeMode = mode === "agent" || mode === "agent-readonly" ? mode : "ask";
 		const modeLabels = {
 			ask: ["modeAsk", "Ask"],
 			agent: ["modeAgent", "Agent"],
@@ -848,11 +906,7 @@
 		const item = event.target.closest("[data-chat-mode]");
 		if (!item || item.disabled) return;
 		const selectedMode = item.dataset.chatMode;
-		if (
-			selectedMode === "ask" ||
-			selectedMode === "agent" ||
-			selectedMode === "agent-readonly"
-		) {
+		if (selectedMode === "ask" || selectedMode === "agent" || selectedMode === "agent-readonly") {
 			setActiveMode(selectedMode);
 			postMessage({ type: MESSAGE_TYPES.setChatMode, mode: selectedMode });
 			closeModeMenu();
@@ -1000,10 +1054,12 @@
 			dotIndex > 0 && dotIndex < normalizedName.length - 1
 				? normalizedName.slice(dotIndex + 1).toLowerCase()
 				: "";
-		return FILE_META[extension] || {
-			icon: extension ? extension.toUpperCase().slice(0, 3) : "FILE",
-			color: "gray",
-		};
+		return (
+			FILE_META[extension] || {
+				icon: extension ? extension.toUpperCase().slice(0, 3) : "FILE",
+				color: "gray",
+			}
+		);
 	}
 
 	function getFileIcon(fileName) {
@@ -1055,14 +1111,16 @@
 		if (button.dataset.copyTimer) {
 			clearTimeout(Number(button.dataset.copyTimer));
 		}
-		button.dataset.copyTimer = String(setTimeout(() => {
-			button.classList.remove("copied");
-			const labelKey = button.dataset.copyLabelKey || "copy";
-			const fallbackLabel = button.dataset.copyFallbackLabel || "Copy answer";
-			button.title = t(labelKey, fallbackLabel);
-			button.setAttribute("aria-label", t(labelKey, fallbackLabel));
-			delete button.dataset.copyTimer;
-		}, COPY_FEEDBACK_MS));
+		button.dataset.copyTimer = String(
+			setTimeout(() => {
+				button.classList.remove("copied");
+				const labelKey = button.dataset.copyLabelKey || "copy";
+				const fallbackLabel = button.dataset.copyFallbackLabel || "Copy answer";
+				button.title = t(labelKey, fallbackLabel);
+				button.setAttribute("aria-label", t(labelKey, fallbackLabel));
+				delete button.dataset.copyTimer;
+			}, COPY_FEEDBACK_MS),
+		);
 	}
 
 	function createCopyButton(text, labelKey = "copy", fallbackLabel = "Copy answer") {
@@ -1215,8 +1273,7 @@
 			const filesCount = Number(metadata.editedFiles.filesCount) || 0;
 			const addedLines = Number(metadata.editedFiles.addedLines) || 0;
 			const removedLines = Number(metadata.editedFiles.removedLines) || 0;
-			editedFiles.textContent =
-				`Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+			editedFiles.textContent = `Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
 			bubble.appendChild(editedFiles);
 		}
 
@@ -1224,7 +1281,12 @@
 		footer.className = "message-footer";
 		footer.appendChild(createCopyButton(text));
 
-		if (metadata?.model || metadata?.tokens !== undefined || metadata?.cost !== undefined || metadata?.duration) {
+		if (
+			metadata?.model ||
+			metadata?.tokens !== undefined ||
+			metadata?.cost !== undefined ||
+			metadata?.duration
+		) {
 			const details = [];
 			if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
 			if (metadata.model) details.push(metadata.model);
@@ -1447,20 +1509,41 @@
 			sessionSearch.value = "";
 			const hydratedMaxTokens = Number.parseInt(message.maxTokens, 10);
 			const hydratedMaxContextTokens = Number.parseInt(message.maxContextTokens, 10);
+			const hydratedMaxAgentIterations = Number.parseInt(message.maxAgentIterations, 10);
+			const hydratedSessionMaxAgentIterations = Number.parseInt(message.sessionMaxAgentIterations, 10);
+			const hydratedSessionMaxAgentIterationsOverride = Number.parseInt(
+				message.sessionMaxAgentIterationsOverride,
+				10,
+			);
 			if (Number.isFinite(hydratedMaxTokens) && hydratedMaxTokens >= 1) {
 				maxTokens = hydratedMaxTokens;
 			}
 			if (Number.isFinite(hydratedMaxContextTokens) && hydratedMaxContextTokens >= 100) {
 				maxContextTokens = hydratedMaxContextTokens;
 			}
+			if (Number.isFinite(hydratedMaxAgentIterations) && hydratedMaxAgentIterations >= 1) {
+				maxAgentIterations = Math.min(32, hydratedMaxAgentIterations);
+			}
+			if (
+				Number.isFinite(hydratedSessionMaxAgentIterations) &&
+				hydratedSessionMaxAgentIterations >= 1
+			) {
+				sessionMaxAgentIterations = Math.min(32, hydratedSessionMaxAgentIterations);
+			} else {
+				sessionMaxAgentIterations = maxAgentIterations;
+			}
+			sessionMaxAgentIterationsOverride =
+				Number.isFinite(hydratedSessionMaxAgentIterationsOverride) &&
+				hydratedSessionMaxAgentIterationsOverride >= 1
+					? Math.min(32, hydratedSessionMaxAgentIterationsOverride)
+					: null;
 			updateLimitLabels();
 			if (message.activeModel) {
 				renderModels(models, message.activeModel);
 			}
 			renderSessions(message.sessions || [], message.activeSessionId || "");
 			const hydratedMode =
-				message.activeChatMode === "agent" ||
-				message.activeChatMode === "agent-readonly"
+				message.activeChatMode === "agent" || message.activeChatMode === "agent-readonly"
 					? message.activeChatMode
 					: "ask";
 			setActiveMode(hydratedMode);
@@ -1660,10 +1743,27 @@
 		if (message.type === "limitsUpdated") {
 			const updatedMaxTokens = Number.parseInt(message.maxTokens, 10);
 			const updatedMaxContextTokens = Number.parseInt(message.maxContextTokens, 10);
+			const updatedMaxAgentIterations = Number.parseInt(message.maxAgentIterations, 10);
+			const updatedSessionMaxAgentIterations = Number.parseInt(message.sessionMaxAgentIterations, 10);
+			const updatedSessionMaxAgentIterationsOverride = Number.parseInt(
+				message.sessionMaxAgentIterationsOverride,
+				10,
+			);
 			if (Number.isFinite(updatedMaxTokens) && updatedMaxTokens >= 1) maxTokens = updatedMaxTokens;
 			if (Number.isFinite(updatedMaxContextTokens) && updatedMaxContextTokens >= 100) {
 				maxContextTokens = updatedMaxContextTokens;
 			}
+			if (Number.isFinite(updatedMaxAgentIterations) && updatedMaxAgentIterations >= 1) {
+				maxAgentIterations = Math.min(32, updatedMaxAgentIterations);
+			}
+			if (Number.isFinite(updatedSessionMaxAgentIterations) && updatedSessionMaxAgentIterations >= 1) {
+				sessionMaxAgentIterations = Math.min(32, updatedSessionMaxAgentIterations);
+			}
+			sessionMaxAgentIterationsOverride =
+				Number.isFinite(updatedSessionMaxAgentIterationsOverride) &&
+				updatedSessionMaxAgentIterationsOverride >= 1
+					? Math.min(32, updatedSessionMaxAgentIterationsOverride)
+					: null;
 			updateLimitLabels();
 		}
 		if (message.type === "configurationUpdated") {
@@ -1671,10 +1771,7 @@
 			fontSize = updatedFontSize;
 			textareaMetrics = null;
 			body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
-			body.style.setProperty(
-				"--beget-chat-font-family",
-				normalizeFontFamily(message.fontFamily),
-			);
+			body.style.setProperty("--beget-chat-font-family", normalizeFontFamily(message.fontFamily));
 			const updatedChatWidth = Number.parseInt(String(message.width || "1200"), 10);
 			body.style.setProperty(
 				"--beget-chat-width",
@@ -1763,11 +1860,11 @@
 			contextBadgeLabel.textContent = label;
 			activeBadge.hidden = !label;
 			activeBadge.setAttribute("aria-pressed", message.selected === true ? "true" : "false");
-			activeBadge.title = message.selected === true
-				? t("activeContextEnabled", "Active file will be sent")
-				: t("activeContextDisabled", "Click to include active file");
-			const fileName =
-				(typeof message.fileName === "string" ? message.fileName : label).trim();
+			activeBadge.title =
+				message.selected === true
+					? t("activeContextEnabled", "Active file will be sent")
+					: t("activeContextDisabled", "Click to include active file");
+			const fileName = (typeof message.fileName === "string" ? message.fileName : label).trim();
 			contextBadgeIcon.textContent = getFileIcon(fileName);
 			contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(fileName)}`;
 		}

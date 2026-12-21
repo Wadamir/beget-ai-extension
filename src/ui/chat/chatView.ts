@@ -12,6 +12,8 @@ import {
 	setApiKey,
 	getReasoningEffort,
 	setReasoningEffort,
+	getMaxAgentIterations,
+	setMaxAgentIterations,
 	ReasoningEffort,
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
@@ -88,6 +90,7 @@ export function getChatConfiguration(
 	reasoningEffort: ReasoningEffort;
 	maxTokens: number;
 	maxContextTokens: number;
+	maxAgentIterations: number;
 	locale: "ru" | "en";
 	i18n: Record<string, string>;
 } {
@@ -114,6 +117,7 @@ export function getChatConfiguration(
 		reasoningEffort: getReasoningEffort(context),
 		maxTokens: getMaxTokens(),
 		maxContextTokens: getMaxContextTokens(),
+		maxAgentIterations: getMaxAgentIterations(),
 		locale: getWebviewLocale(),
 		i18n: getWebviewTranslations(),
 	};
@@ -210,17 +214,21 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 			}),
 			vscode.workspace.onDidChangeConfiguration((event) => {
+				const affectsLimits =
+					event.affectsConfiguration("begetAi.maxTokens") ||
+					event.affectsConfiguration("begetAi.maxContextTokens") ||
+					event.affectsConfiguration("begetAi.agent.maxIterations") ||
+					event.affectsConfiguration("begetAi.maxContextChars");
 				const affectsChatConfiguration =
 					event.affectsConfiguration("begetAi.chatFontSize") ||
 					event.affectsConfiguration("begetAi.chatFontFamily") ||
 					event.affectsConfiguration("begetAi.chatWidth") ||
 					event.affectsConfiguration("begetAi.models") ||
 					event.affectsConfiguration("begetAi.model") ||
-					event.affectsConfiguration("begetAi.reasoningEffort") ||
-					event.affectsConfiguration("begetAi.maxTokens") ||
-					event.affectsConfiguration("begetAi.maxContextTokens") ||
-					event.affectsConfiguration("begetAi.maxContextChars");
-				if (affectsChatConfiguration) {
+					event.affectsConfiguration("begetAi.reasoningEffort");
+				if (affectsLimits) {
+					this.postLimitsUpdated();
+				} else if (affectsChatConfiguration) {
 					void this.refresh();
 				}
 			}),
@@ -270,11 +278,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				locale: configuration.locale,
 				i18n: configuration.i18n,
 			});
-			this.post({
-				type: "limitsUpdated",
-				maxTokens: getMaxTokens(),
-				maxContextTokens: getMaxContextTokens(),
-			});
+			this.postLimitsUpdated();
 		}
 	}
 
@@ -386,19 +390,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "setMaxResponseLength":
 				await runSetMaxResponseLength(this.output);
-				this.post({
-					type: "limitsUpdated",
-					maxTokens: getMaxTokens(),
-					maxContextTokens: getMaxContextTokens(),
-				});
+				this.postLimitsUpdated();
 				break;
 			case "setMaxContextLength":
 				await runSetMaxContextLength(this.output);
-				this.post({
-					type: "limitsUpdated",
-					maxTokens: getMaxTokens(),
-					maxContextTokens: getMaxContextTokens(),
-				});
+				this.postLimitsUpdated();
+				break;
+			case "setMaxAgentIterations":
+				await this.setMaxAgentIterations(message.scope);
 				break;
 			case "searchSessions":
 				this.sessionSearchQuery = message.query;
@@ -493,6 +492,55 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				await this.previewPendingEdit(message.relPath);
 				break;
 		}
+	}
+
+	private async setMaxAgentIterations(scope: "default" | "session"): Promise<void> {
+		const defaultValue = getMaxAgentIterations();
+		const activeSession = this.sessions.getOrCreateActive();
+		const currentValue =
+			scope === "session" ? (activeSession?.maxAgentIterations ?? "") : defaultValue;
+		const input = await vscode.window.showInputBox({
+			prompt:
+				scope === "session"
+					? vscode.l10n.t(
+							"Maximum Agent iterations for this session. Leave empty to inherit the default.",
+						)
+					: vscode.l10n.t("Default maximum Agent iterations"),
+			value: String(currentValue),
+			ignoreFocusOut: true,
+			validateInput: (value) => {
+				const trimmed = value.trim();
+				if (scope === "session" && trimmed === "") {
+					return undefined;
+				}
+				const parsed = Number(trimmed);
+				return Number.isInteger(parsed) && parsed >= 1 && parsed <= 32
+					? undefined
+					: vscode.l10n.t("Enter an integer from 1 to 32.");
+			},
+		});
+		if (input === undefined) {
+			return;
+		}
+		const trimmedInput = input.trim();
+		if (scope === "default") {
+			const maxIterations = Number(trimmedInput);
+			if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+				return;
+			}
+			await setMaxAgentIterations(maxIterations);
+		} else if (activeSession) {
+			if (trimmedInput === "") {
+				this.sessions.setMaxAgentIterations(activeSession.id, undefined);
+			} else {
+				const maxIterations = Number(trimmedInput);
+				if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+					return;
+				}
+				this.sessions.setMaxAgentIterations(activeSession.id, maxIterations);
+			}
+		}
+		this.postLimitsUpdated();
 	}
 
 	private resetActiveRequest(): void {
@@ -1458,9 +1506,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			content: message.content,
 		})) as ApiChatMessage[];
 		const lastUser = args.messagesForRequest[args.messagesForRequest.length - 1]?.content ?? "";
-		const maxIterations = vscode.workspace
-			.getConfiguration(BEGET_AI_CONFIG_SECTION)
-			.get<number>("agent.maxIterations", 15);
+		const requestSession = this.sessions.sessions.find(
+			(session) => session.id === args.requestSessionId,
+		);
+		const maxIterations = requestSession?.maxAgentIterations ?? getMaxAgentIterations();
 		const maxReadChars = vscode.workspace
 			.getConfiguration(BEGET_AI_CONFIG_SECTION)
 			.get<number>("agent.maxReadChars", 100_000);
@@ -1745,6 +1794,18 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		});
 	}
 
+	private postLimitsUpdated(): void {
+		const session = this.sessions.activeSession;
+		this.post({
+			type: "limitsUpdated",
+			maxTokens: getMaxTokens(),
+			maxContextTokens: getMaxContextTokens(),
+			maxAgentIterations: getMaxAgentIterations(),
+			sessionMaxAgentIterations: session?.maxAgentIterations ?? getMaxAgentIterations(),
+			sessionMaxAgentIterationsOverride: session?.maxAgentIterations,
+		});
+	}
+
 	private postHydratedState(): void {
 		const session = this.sessions.getOrCreateActive();
 		if (!session) {
@@ -1755,6 +1816,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			activeModel: this.activeModelCode,
 			maxTokens: getMaxTokens(),
 			maxContextTokens: getMaxContextTokens(),
+			maxAgentIterations: getMaxAgentIterations(),
+			sessionMaxAgentIterations: session.maxAgentIterations ?? getMaxAgentIterations(),
+			sessionMaxAgentIterationsOverride: session.maxAgentIterations,
 			sessions: this.visibleSessions.map((item) => ({
 				id: item.id,
 				title: item.title,
