@@ -14,7 +14,16 @@
 		"vscode": "^1.85.0"
 	},
 	"categories": [
-		"Other"
+		"AI",
+		"Chat",
+		"Programming Languages"
+	],
+	"keywords": [
+		"beget",
+		"ai",
+		"chat",
+		"deepseek",
+		"assistant"
 	],
 	"main": "./out/extension.js",
 	"capabilities": {
@@ -56,18 +65,18 @@
 				"begetAi.apiUrl": {
 					"type": "string",
 					"default": "https://api-llm.beget.com/v1",
-					"scope": "application",
+					"scope": "window",
 					"description": "OpenAI-compatible Beget AI API base URL"
 				},
 				"begetAi.model": {
 					"type": "string",
 					"default": "deepseek-v4.1-flash-1017",
-					"scope": "application",
+					"scope": "window",
 					"description": "Beget AI model identifier"
 				},
 				"begetAi.models": {
 					"type": "array",
-					"scope": "application",
+					"scope": "window",
 					"default": [
 						{
 							"name": "DeepSeek V4.1 Flash 1017",
@@ -181,14 +190,14 @@
 				},
 				"begetAi.debugNetwork": {
 					"type": "boolean",
-					"scope": "application",
+					"scope": "window",
 					"default": false,
 					"description": "Log raw Beget AI network chunks for debugging"
 				},
 				"begetAi.systemPrompt": {
 					"type": "string",
 					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful.",
-					"scope": "application",
+					"scope": "window",
 					"description": "Base system instruction used for Beget AI chat requests"
 				},
 				"begetAi.maxChatSessions": {
