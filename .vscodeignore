@@ -1,8 +1,13 @@
-.git/
-.github/
-src/
-tsconfig.json
+.git/**
+.github/**
+.vscode/**
+.gitignore
 .prettierrc.json
 .prettierignore
+eslint.config.cjs
+tsconfig.json
+src/**
+out/test/**
+**/*.map
+**/*.ts
 Pasted Graphic.png
-*.map
