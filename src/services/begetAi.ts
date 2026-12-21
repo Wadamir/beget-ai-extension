@@ -345,9 +345,11 @@ export class BegetAiService {
 			const finishReason = choice.finish_reason ?? "stop";
 			if (finishReason === "length") {
 				this.log("Tool-aware response ended because the token limit was reached.");
-				throw new Error(
-					"Beget AI reached begetAi.maxTokens. Increase the maximum response length and retry.",
-				);
+				if (toolCalls.length === 0) {
+					throw new Error(
+						"Beget AI reached begetAi.maxTokens. Increase the maximum response length and retry.",
+					);
+				}
 			}
 			return { content, toolCalls, finishReason, usage: this.lastUsage };
 		} catch (error) {
@@ -360,6 +362,20 @@ export class BegetAiService {
 				const apiError = error as { status: number; message?: string };
 				this.log(`Tool API error ${apiError.status}: ${apiError.message ?? "Unknown API error"}`);
 				if (apiError.status === 400) {
+					const details =
+						typeof apiError.message === "string" ? apiError.message : JSON.stringify(error);
+					const looksLikeContextOverflow =
+						/context[_ -]?length|context window|too many (?:input )?tokens|maximum context|token limit|context overflow/i.test(
+							details,
+						);
+					if (looksLikeContextOverflow) {
+						throw Object.assign(
+							new Error(
+								`Beget AI rejected the agent request because the context is too large: ${details}`,
+							),
+							{ isContextOverflow: true },
+						);
+					}
 					throw new Error(
 						"The selected model does not support tool calling or rejected the agent request. Choose a tool-capable model or switch to Ask mode.",
 					);

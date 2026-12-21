@@ -1,9 +1,17 @@
 import * as vscode from "vscode";
+import * as fs from "fs";
 import { BegetAiService, ChatMessage, ChatToolCall, TokenUsage } from "./begetAi";
-import { AgentToolContext, AgentToolResult, findAgentTool, getAgentToolSpecs } from "./agentTools";
+import {
+	AgentToolContext,
+	AgentToolResult,
+	findAgentTool,
+	getAgentToolSpecs,
+	resolveSafeUri,
+} from "./agentTools";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
+import { limitAgentMessages as limitAgentMessagesPure } from "./agentRunnerPure";
 
 export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
 
@@ -80,10 +88,21 @@ function normalizeCacheKey(name: string, args: Record<string, unknown>): string 
 	return `${name}:${JSON.stringify(normalizedArgs)}`;
 }
 
+export function limitAgentMessages(messages: ChatMessage[], maxChars = 300_000): void {
+	limitAgentMessagesPure(messages, maxChars);
+}
+
 export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult> {
+	let rootRealPath = options.workspaceFolder.uri.fsPath;
+	try {
+		rootRealPath = await fs.promises.realpath(rootRealPath);
+	} catch {
+		// Keep the workspace path as a conservative fallback.
+	}
 	const context: AgentToolContext = {
 		signal: options.signal,
 		workspaceFolder: options.workspaceFolder,
+		rootRealPath,
 		gitIgnoreRules: options.gitIgnoreRules,
 		charsRemaining: options.maxReadChars,
 		callsRemaining: 32,
@@ -99,6 +118,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		...options.history,
 		{ role: "user", content: options.initialUserContent },
 	];
+	limitAgentMessages(messages);
 	let totalUsage: TokenUsage | undefined;
 	let iterationLimit = options.maxIterations;
 	let responseTokenLimit = options.maxTokens;
@@ -112,6 +132,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 	let iteration = 0;
 	while (true) {
+		limitAgentMessages(messages);
 		if (iteration >= iterationLimit) {
 			const estimatedIterations = 5;
 			const estimatedTokens = 4_000;
@@ -153,6 +174,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				options.signal,
 			);
 		} catch (error) {
+			if ((error as { isContextOverflow?: boolean }).isContextOverflow) {
+				throw error;
+			}
 			const message = error instanceof Error ? error.message : String(error);
 			if (!/maxTokens|max_tokens|token limit/i.test(message)) {
 				throw error;
@@ -283,7 +307,6 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						toolResult = await tool.execute(args, context, {
 							diffPreview: options.diffPreview,
 							pendingEdits: options.pendingEdits,
-							onBudgetIncrease: options.onBudgetIncrease,
 							onPendingEditsUpdated: () => {
 								options.onEvent({
 									type: "pendingEditsUpdated",
@@ -307,7 +330,6 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					toolResult = await tool.execute(args, context, {
 						diffPreview: options.diffPreview,
 						pendingEdits: options.pendingEdits,
-						onBudgetIncrease: options.onBudgetIncrease,
 						onPendingEditsUpdated: () => {
 							options.onEvent({
 								type: "pendingEditsUpdated",
@@ -321,6 +343,16 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				}
 				if (call.function.name === "propose_edit" && toolResult.ok) {
 					readCache.clear();
+					const relPath =
+						typeof args.path === "string"
+							? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
+							: undefined;
+					if (relPath) {
+						const resolved = await resolveSafeUri(relPath, context);
+						if (resolved) {
+							context.initialContextPaths.delete(resolved.relPath);
+						}
+					}
 				}
 				if (call.function.name === "read_file" && toolResult.ok) {
 					const relPath =
@@ -352,6 +384,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				tool_call_id: call.id,
 				content: toolResult.content,
 			});
+			limitAgentMessages(messages);
 		}
 		iteration += 1;
 	}

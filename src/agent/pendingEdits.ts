@@ -118,6 +118,9 @@ export class AgentEditTracker {
 	private async revertEdit(edit: PendingFileEdit): Promise<boolean> {
 		try {
 			const document = await vscode.workspace.openTextDocument(edit.uri);
+			if (document.getText() !== edit.proposedContent) {
+				return false;
+			}
 			const workspaceEdit = new vscode.WorkspaceEdit();
 			workspaceEdit.replace(
 				edit.uri,

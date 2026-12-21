@@ -22,6 +22,66 @@ import {
 	parseGitIgnoreRules,
 } from "../utils/contextSecurity";
 import { countLineChanges } from "../agent/pendingEditsPure";
+import { limitAgentMessages } from "../services/agentRunnerPure";
+
+test("limitAgentMessages removes old assistant and tool pairs before other messages", () => {
+	const messages = [
+		{ role: "system" as const, content: "SYSTEM" },
+		{
+			role: "assistant" as const,
+			content: "Calling a tool",
+			tool_calls: [
+				{
+					id: "call-1",
+					type: "function" as const,
+					function: { name: "read_file", arguments: "{}" },
+				},
+			],
+		},
+		{ role: "tool" as const, content: "x".repeat(100), tool_call_id: "call-1" },
+		{ role: "user" as const, content: "Question" },
+	];
+
+	limitAgentMessages(messages, 20);
+
+	assert.equal(
+		messages.some((message) => message.role === "assistant"),
+		false,
+	);
+	assert.equal(
+		messages.some((message) => message.role === "tool"),
+		false,
+	);
+	assert.deepEqual(messages, [
+		{ role: "system", content: "SYSTEM" },
+		{ role: "user", content: "Question" },
+	]);
+});
+
+test("limitAgentMessages truncates only the initial user message tail after pair removal", () => {
+	const messages = [
+		{ role: "system" as const, content: "SYSTEM" },
+		{ role: "user" as const, content: "0123456789" },
+	];
+
+	limitAgentMessages(messages, 12);
+
+	assert.equal(messages[0].content, "SYSTEM");
+	assert.equal(messages[1].content, "012345");
+});
+
+test("limitAgentMessages keeps a non-empty user marker when no budget remains", () => {
+	const messages = [
+		{ role: "system" as const, content: "S" },
+		{ role: "user" as const, content: "0123456789" },
+	];
+
+	limitAgentMessages(messages, 1);
+
+	assert.equal(messages[0].content, "S");
+	assert.equal(messages[1].content, "[…context truncated]");
+	assert.notEqual(messages[1].content, "");
+});
 
 test("formatReviewSourceSummary lists files and line counts", () => {
 	assert.deepEqual(

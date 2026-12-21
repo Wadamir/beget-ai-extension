@@ -11,6 +11,20 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 	private readonly contents = new Map<string, string>();
 	private readonly onDidChangeEmitter = new vscode.EventEmitter<vscode.Uri>();
 	readonly onDidChange = this.onDidChangeEmitter.event;
+	private readonly closeListener: vscode.Disposable;
+
+	constructor() {
+		this.closeListener = vscode.workspace.onDidCloseTextDocument((document) => {
+			if (document.uri.scheme === DiffPreviewProvider.scheme) {
+				this.contents.delete(document.uri.toString());
+			}
+		});
+	}
+
+	dispose(): void {
+		this.closeListener.dispose();
+		this.onDidChangeEmitter.dispose();
+	}
 
 	provideTextDocumentContent(uri: vscode.Uri): string {
 		return this.contents.get(uri.toString()) ?? "";
@@ -75,7 +89,10 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 				document.positionAt(fullOriginalText.length),
 			);
 			edit.replace(document.uri, fullRange, fullNewText);
-			await vscode.workspace.applyEdit(edit);
+			const applied = await vscode.workspace.applyEdit(edit);
+			if (!applied) {
+				void vscode.window.showWarningMessage(vscode.l10n.t("Could not apply the proposed changes."));
+			}
 		}
 	}
 
@@ -87,7 +104,12 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 			query: `ts=${Date.now()}`,
 		});
 		this.contents.set(previewUri.toString(), proposedContent);
-		await vscode.commands.executeCommand("vscode.diff", uri, previewUri, title);
+		try {
+			await vscode.commands.executeCommand("vscode.diff", uri, previewUri, title);
+		} catch (error) {
+			this.contents.delete(previewUri.toString());
+			throw error;
+		}
 	}
 
 	async openTrackedDiff(
@@ -111,7 +133,13 @@ export class DiffPreviewProvider implements vscode.TextDocumentContentProvider {
 		});
 		this.contents.set(originalUri.toString(), originalContent);
 		this.contents.set(currentUri.toString(), currentContent);
-		await vscode.commands.executeCommand("vscode.diff", originalUri, currentUri, title);
+		try {
+			await vscode.commands.executeCommand("vscode.diff", originalUri, currentUri, title);
+		} catch (error) {
+			this.contents.delete(originalUri.toString());
+			this.contents.delete(currentUri.toString());
+			throw error;
+		}
 	}
 
 	private async closePreviewTab(previewUri: vscode.Uri): Promise<void> {

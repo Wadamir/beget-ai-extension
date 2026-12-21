@@ -4,6 +4,14 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.0.0
+
+- **Agent mode:** autonomous tool-assisted workspace analysis and editing with approval controls, iteration budgets, and bounded reads.
+- **Edit rollback:** pending Agent changes can be kept or reverted individually or all at once.
+- **Chat sessions:** persistent workspace conversations with switching, automatic titles, and configurable retention.
+- **Streaming reasoning:** answers and model reasoning are displayed incrementally, with reasoning-effort controls.
+- **RUB cost estimation:** request costs are calculated from input, cached-input, and output token prices.
+
 ## Features
 
 ### Chat panel
@@ -227,6 +235,7 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
 ├── package.nls.ru.json
 ├── README.md
 ├── README_RU.md
+├── CHANGELOG.md
 ├── LICENSE
 ├── l10n/
 ├── media/

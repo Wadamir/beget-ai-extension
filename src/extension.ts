@@ -10,7 +10,7 @@ let activeSessionStore: SessionStore | undefined;
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const output = new OutputChannel();
 	const diffPreview = new DiffPreviewProvider();
-	context.subscriptions.push(output);
+	context.subscriptions.push(output, diffPreview);
 	try {
 		context.subscriptions.push(
 			vscode.workspace.registerTextDocumentContentProvider(DiffPreviewProvider.scheme, diffPreview),

@@ -476,10 +476,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.pendingEdits.keep(message.relPath);
 				this.postPendingEditsUpdated();
 				break;
-			case "discardPendingEdit":
-				await this.pendingEdits.revert(message.relPath);
+			case "discardPendingEdit": {
+				const reverted = await this.pendingEdits.revert(message.relPath);
+				if (!reverted) {
+					void vscode.window.showWarningMessage(
+						vscode.l10n.t(
+							"Could not revert {0}. The file was changed or formatted after the agent edit. You can accept it with Save (Keep).",
+							message.relPath,
+						),
+					);
+				}
 				this.postPendingEditsUpdated();
 				break;
+			}
 			case "previewPendingEdit":
 				await this.previewPendingEdit(message.relPath);
 				break;
@@ -1719,7 +1728,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const reverted = await this.pendingEdits.revert();
 		if (!reverted) {
 			void vscode.window.showWarningMessage(
-				vscode.l10n.t("Could not revert one or more pending edits."),
+				vscode.l10n.t(
+					"Could not revert one or more pending edits. Files were changed or formatted after the agent edits. You can accept them with Save (Keep).",
+				),
 			);
 		}
 	}

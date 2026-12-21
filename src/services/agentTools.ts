@@ -19,6 +19,7 @@ export interface AgentToolSpec {
 export interface AgentToolContext {
 	signal: AbortSignal;
 	workspaceFolder: vscode.WorkspaceFolder;
+	rootRealPath: string;
 	gitIgnoreRules: GitIgnoreRule[];
 	charsRemaining: number;
 	callsRemaining: number;
@@ -30,10 +31,6 @@ export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
 	pendingEdits: PendingEditsStore;
 	onPendingEditsUpdated: () => void;
-	onBudgetIncrease?: (
-		additionalIterations: number,
-		additionalTokens: number,
-	) => void | Promise<void>;
 }
 
 export interface AgentToolResult {
@@ -66,7 +63,7 @@ function normalizeRelativePath(value: unknown): string | undefined {
 	return normalized;
 }
 
-async function resolveSafeUri(
+export async function resolveSafeUri(
 	value: unknown,
 	context: AgentToolContext,
 ): Promise<{ uri: vscode.Uri; relPath: string } | undefined> {
@@ -93,9 +90,8 @@ async function resolveSafeUri(
 	}
 	if (resolvedUri.scheme === "file") {
 		try {
-			const rootRealPath = await fs.promises.realpath(context.workspaceFolder.uri.fsPath);
 			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
-			const relativePath = path.relative(rootRealPath, targetRealPath);
+			const relativePath = path.relative(context.rootRealPath, targetRealPath);
 			if (
 				relativePath === ".." ||
 				relativePath.startsWith(`..${path.sep}`) ||
@@ -275,6 +271,9 @@ const searchText: AgentTool = {
 		if (typeof args.query !== "string" || !args.query) {
 			return { ok: false, content: "The search query is required." };
 		}
+		if (args.query.length > 200) {
+			return { ok: false, content: "The regular expression is too long (maximum 200 characters)." };
+		}
 		let pattern: RegExp;
 		try {
 			pattern = args.isRegex
@@ -334,20 +333,31 @@ const getDiagnostics: AgentTool = {
 		},
 	},
 	requiresApproval: false,
-	execute: async (args) => {
+	execute: async (args, context) => {
 		const expectedPath =
 			typeof args.path === "string" ? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "") : undefined;
-		const all = vscode.languages.getDiagnostics();
+		const safeExpected = expectedPath ? await resolveSafeUri(expectedPath, context) : undefined;
+		if (expectedPath && !safeExpected) {
+			return {
+				ok: false,
+				content: "The requested path was rejected or not found.",
+				charsConsumed: "The requested path was rejected or not found.".length,
+			};
+		}
+		const all = safeExpected
+			? [[safeExpected.uri, vscode.languages.getDiagnostics(safeExpected.uri)] as const]
+			: vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
 			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
-			if (expectedPath && relPath !== expectedPath) {
+			const safeUri = await resolveSafeUri(relPath, context);
+			if (!safeUri || (safeExpected && safeUri.relPath !== safeExpected.relPath)) {
 				continue;
 			}
 			for (const diagnostic of diagnostics) {
 				const severity = vscode.DiagnosticSeverity[diagnostic.severity];
 				lines.push(
-					`${relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${diagnostic.message}`,
+					`${safeUri.relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${diagnostic.message}`,
 				);
 			}
 		}
@@ -389,7 +399,7 @@ const requestBudgetIncrease: AgentTool = {
 		},
 	},
 	requiresApproval: true,
-	execute: async (args, _context, extra) => {
+	execute: async (args) => {
 		const additionalIterations =
 			typeof args.additionalIterations === "number"
 				? Math.min(32, Math.max(1, Math.floor(args.additionalIterations)))
@@ -398,9 +408,6 @@ const requestBudgetIncrease: AgentTool = {
 			typeof args.additionalResponseTokens === "number"
 				? Math.min(100_000, Math.max(500, Math.floor(args.additionalResponseTokens)))
 				: 2_000;
-		if (extra.onBudgetIncrease) {
-			await extra.onBudgetIncrease(additionalIterations, additionalResponseTokens);
-		}
 		return {
 			ok: true,
 			content: `Budget increase approved: +${additionalIterations} iterations, +${additionalResponseTokens} response tokens. Continue the task.`,
