@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "2.0.9",
+	"version": "2.0.16",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -134,7 +134,7 @@
 					"type": "integer",
 					"minimum": 100,
 					"maximum": 250000,
-					"default": 20000,
+					"default": 40000,
 					"description": "Maximum context length in estimated tokens"
 				},
 				"begetAi.reasoningEffort": {
@@ -185,7 +185,7 @@
 					"type": "integer",
 					"minimum": 1000,
 					"maximum": 1000000,
-					"default": 100000,
+					"default": 200000,
 					"description": "Maximum total characters read by Agent mode tools"
 				},
 				"begetAi.debugNetwork": {

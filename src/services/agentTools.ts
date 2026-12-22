@@ -9,6 +9,7 @@ import {
 } from "../utils/contextSecurity";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
+import { normalizeBudgetIncreaseArgs } from "./agentRunnerPure";
 
 export interface AgentToolSpec {
 	name: string;
@@ -119,6 +120,11 @@ function truncate(text: string, limit: number): string {
 	return text.length > limit ? `${text.slice(0, limit)}\n…[truncated]` : text;
 }
 
+function truncateToolText(text: string, limit: number): { content: string; charsConsumed: number } {
+	const content = truncate(text, limit);
+	return { content, charsConsumed: content.length };
+}
+
 async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
 	try {
 		return await vscode.workspace.openTextDocument(uri);
@@ -140,7 +146,7 @@ const readFile: AgentTool = {
 	spec: {
 		name: "read_file",
 		description:
-			"Read a line range from a text file in the workspace. When startLine and endLine are omitted, the complete file is returned; for files under 300 lines, prefer the complete read instead of splitting it into 1-30, 31-60, and other small ranges.",
+			"Read text from a workspace file with line numbers. Single reads are capped at 16,000 characters (~350-400 lines); for larger files or when output ends with '...[truncated]', pass explicit startLine/endLine ranges.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -192,8 +198,9 @@ const readFile: AgentTool = {
 		if (context.charsRemaining <= 0) {
 			return { ok: false, content: "The agent read-character budget has been exhausted." };
 		}
-		const limited = truncate(text, Math.min(20_000, context.charsRemaining));
-		const charsConsumed = limited.length;
+		const limit = Math.min(16_000, context.charsRemaining);
+		const limited = truncate(text, limit);
+		const charsConsumed = Math.min(text.length, limit);
 		const lines = limited.split(/\r\n|\r|\n/);
 		const numbered = lines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		return { ok: true, content: numbered, charsConsumed };
@@ -244,8 +251,7 @@ const listFiles: AgentTool = {
 		}
 		return {
 			ok: true,
-			content: truncate(files.length ? files.join("\n") : "No files found.", 8_000),
-			charsConsumed: truncate(files.length ? files.join("\n") : "No files found.", 8_000).length,
+			...truncateToolText(files.length ? files.join("\n") : "No files found.", 8_000),
 		};
 	},
 };
@@ -316,8 +322,7 @@ const searchText: AgentTool = {
 		}
 		return {
 			ok: true,
-			content: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000),
-			charsConsumed: truncate(hits.length ? hits.join("\n") : "No matches found.", 8_000).length,
+			...truncateToolText(hits.length ? hits.join("\n") : "No matches found.", 8_000),
 		};
 	},
 };
@@ -370,8 +375,7 @@ const getDiagnostics: AgentTool = {
 		}
 		return {
 			ok: true,
-			content: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000),
-			charsConsumed: truncate(lines.length ? lines.join("\n") : "No problems found.", 8_000).length,
+			...truncateToolText(lines.length ? lines.join("\n") : "No problems found.", 8_000),
 		};
 	},
 };
@@ -380,7 +384,7 @@ const requestBudgetIncrease: AgentTool = {
 	spec: {
 		name: "request_budget_increase",
 		description:
-			"Request user approval to increase the agent iteration and response-token budgets. Use it before work can stop due to budget limits and provide conservative estimates.",
+			"Request user approval to increase the agent iteration and response-token budgets only when the trailing [agent iteration X/Y] marker shows at least 70% of iterations used (ceil(Y * 0.7)), only if genuinely needed, and at most once per run.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -407,14 +411,7 @@ const requestBudgetIncrease: AgentTool = {
 	},
 	requiresApproval: true,
 	execute: async (args) => {
-		const additionalIterations =
-			typeof args.additionalIterations === "number"
-				? Math.min(32, Math.max(1, Math.floor(args.additionalIterations)))
-				: 5;
-		const additionalResponseTokens =
-			typeof args.additionalResponseTokens === "number"
-				? Math.min(100_000, Math.max(500, Math.floor(args.additionalResponseTokens)))
-				: 2_000;
+		const { additionalIterations, additionalResponseTokens } = normalizeBudgetIncreaseArgs(args);
 		return {
 			ok: true,
 			content: `Budget increase approved: +${additionalIterations} iterations, +${additionalResponseTokens} response tokens. Continue the task.`,

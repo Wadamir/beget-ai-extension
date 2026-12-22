@@ -65,7 +65,7 @@ export function getMaxContextTokens(): number {
 		return migrateLegacyContextTokens(legacyChars);
 	}
 
-	return 20_000;
+	return 40_000;
 }
 
 export function getMaxAgentIterations(): number {

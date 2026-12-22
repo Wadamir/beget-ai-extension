@@ -126,14 +126,14 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.models`         | DeepSeek V4.1 Flash 1017       | Models shown in the chat selector |
 | `begetAi.maxTokens`      | `2000`                         | Maximum response tokens           |
 | `begetAi.maxContextChars`| `20000`                        | Deprecated legacy context limit in characters |
-| `begetAi.maxContextTokens`| `20000`                      | Maximum context length in estimated tokens |
+| `begetAi.maxContextTokens`| `40000`                      | Maximum context length in estimated tokens |
 | `begetAi.reasoningEffort`| `auto`                         | Reasoning effort: `auto`, `low`, `medium`, or `high` |
 | `begetAi.timeoutSeconds` | `300`                          | Request timeout in seconds        |
 | `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
 | `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
 | `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
 | `begetAi.agent.maxIterations` | `15`                      | Maximum model/tool iterations in Agent mode |
-| `begetAi.agent.maxReadChars` | `100000`                   | Maximum total characters read by Agent tools |
+| `begetAi.agent.maxReadChars` | `200000`                   | Maximum total characters read by Agent tools |
 | `begetAi.systemPrompt`   | Senior engineer prompt        | Base system instruction for chat requests |
 | `begetAi.debugNetwork`   | `false`                        | Log raw Beget AI network chunks |
 | `begetAi.maxChatSessions` | `50`                          | Maximum saved chat sessions (1-500) |

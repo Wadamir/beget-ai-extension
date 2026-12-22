@@ -11,7 +11,17 @@ import {
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
-import { limitAgentMessages as limitAgentMessagesPure } from "./agentRunnerPure";
+import {
+	appendAnswerChunk,
+	budgetIncreaseThreshold,
+	canRequestAgentBudgetIncrease,
+	joinAnswerSections,
+	limitAgentMessages as limitAgentMessagesPure,
+	markTruncatedAnswer,
+	normalizeBudgetIncreaseArgs,
+	shouldRetryFinalWithoutTools,
+	shouldOfferLimitEscalation,
+} from "./agentRunnerPure";
 
 export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
 
@@ -43,6 +53,7 @@ export interface AgentRunOptions {
 	signal: AbortSignal;
 	maxIterations: number;
 	maxTokens?: number;
+	maxContextChars: number;
 	maxReadChars: number;
 	initialContextPaths: string[];
 	log: (message: string) => void;
@@ -118,7 +129,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		...options.history,
 		{ role: "user", content: options.initialUserContent },
 	];
-	const maxContextChars = 300_000;
+	const maxContextChars = Math.max(4_000, Math.floor(options.maxContextChars));
 	const enforceMessageBudget = (): void => {
 		if (limitAgentMessages(messages, maxContextChars)) {
 			context.initialContextPaths.clear();
@@ -128,6 +139,13 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	let totalUsage: TokenUsage | undefined;
 	let iterationLimit = options.maxIterations;
 	let responseTokenLimit = options.maxTokens;
+	let catchRetryUsed = false;
+	let lengthRetryUsed = false;
+	let partialAnswerPrefix = "";
+	let manualBudgetIncreaseUsed = false;
+	let budgetIncreaseDenied = false;
+	let manualIncreaseBlocked = false;
+	let limitEscalationUsed = false;
 	const applyBudgetIncrease = async (additionalIterations: number, additionalTokens: number) => {
 		iterationLimit = Math.min(64, iterationLimit + additionalIterations);
 		responseTokenLimit = responseTokenLimit
@@ -140,6 +158,14 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	while (true) {
 		enforceMessageBudget();
 		if (iteration >= iterationLimit) {
+			if (
+				!shouldOfferLimitEscalation({
+					limitEscalationUsed,
+					budgetIncreaseDenied,
+				})
+			) {
+				break;
+			}
 			const estimatedIterations = 5;
 			const estimatedTokens = 4_000;
 			const budgetCall: ChatToolCall = {
@@ -160,18 +186,28 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				reason: "The agent reached the iteration limit while continuing the task.",
 			});
 			if (decision === "deny") {
+				budgetIncreaseDenied = true;
 				break;
 			}
+			limitEscalationUsed = true;
+			manualIncreaseBlocked = true;
 			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
 		}
 		if (options.signal.aborted) {
 			throw new DOMException("Aborted", "AbortError");
 		}
 		options.onEvent({ type: "iteration", index: iteration + 1, max: iterationLimit });
+		const requestMessages: ChatMessage[] = [
+			...messages,
+			{
+				role: "user",
+				content: `[agent iteration ${iteration + 1}/${iterationLimit} — internal metadata, do not reply to this line]`,
+			},
+		];
 		let result;
 		try {
 			result = await options.service.chatWithTools(
-				messages,
+				requestMessages,
 				{
 					tools: getAgentToolSpecs(Boolean(options.readOnly)),
 					toolChoice: "auto",
@@ -187,6 +223,12 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			if (!/maxTokens|max_tokens|token limit/i.test(message)) {
 				throw error;
 			}
+			if (catchRetryUsed) {
+				throw new Error(
+					"The agent response token limit was reached again. The additional retry was blocked.",
+				);
+			}
+			catchRetryUsed = true;
 			const estimatedIterations = 1;
 			const estimatedTokens = Math.min(
 				100_000,
@@ -212,20 +254,111 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			if (decision === "deny") {
 				throw error;
 			}
+			manualIncreaseBlocked = true;
 			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
 			continue;
 		}
 		totalUsage = addUsage(totalUsage, result.usage);
+		options.log(
+			`iteration ${iteration + 1}: in=${result.usage?.promptTokens ?? 0}, ` +
+				`out=${result.usage?.completionTokens ?? 0}, ` +
+				`cached=${result.usage?.cachedTokens ?? 0}, ` +
+				`finish=${result.finishReason}`,
+		);
 
 		if (result.toolCalls.length === 0) {
 			const answer = result.content.trim();
+			if (result.finishReason === "length") {
+				if (lengthRetryUsed) {
+					if (answer) {
+						partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
+					}
+					const completeAnswer = partialAnswerPrefix.trim();
+					if (completeAnswer) {
+						const markedAnswer = markTruncatedAnswer(
+							completeAnswer,
+							vscode.l10n.t("Answer truncated due to the token limit."),
+						);
+						options.onEvent({
+							type: "assistant",
+							text: markedAnswer,
+							isFinal: true,
+						});
+						messages.push({ role: "assistant", content: markedAnswer });
+						return {
+							answer: markedAnswer,
+							transcript: messages.slice(1),
+							usage: totalUsage,
+							readFiles: [...readFiles],
+						};
+					}
+					throw new Error(
+						"The agent response token limit was reached again. The additional retry was blocked.",
+					);
+				}
+				lengthRetryUsed = true;
+				if (answer) {
+					partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
+					messages.push({ role: "assistant", content: result.content });
+					messages.push({
+						role: "user",
+						content: "Continue exactly where you stopped without repeating.",
+					});
+				} else {
+					throw new Error("Beget AI returned an empty response after a length limit.");
+				}
+				const estimatedIterations = 1;
+				const estimatedTokens = Math.min(
+					100_000,
+					Math.max(2_000, Math.ceil((responseTokenLimit ?? 2_000) * 0.5)),
+				);
+				const budgetCall: ChatToolCall = {
+					id: `budget-length-${iteration + 1}`,
+					type: "function",
+					function: {
+						name: "request_budget_increase",
+						arguments: JSON.stringify({
+							additionalIterations: estimatedIterations,
+							additionalResponseTokens: estimatedTokens,
+							reason: "The response reached the token limit.",
+						}),
+					},
+				};
+				const decision = await options.requestApproval(budgetCall, {
+					additionalIterations: estimatedIterations,
+					additionalResponseTokens: estimatedTokens,
+					reason: "The response reached the token limit.",
+				});
+				if (decision === "deny") {
+					const completeAnswer = partialAnswerPrefix.trim();
+					if (completeAnswer) {
+						options.onEvent({
+							type: "assistant",
+							text: completeAnswer,
+							isFinal: true,
+						});
+						messages.push({ role: "assistant", content: completeAnswer });
+						return {
+							answer: completeAnswer,
+							transcript: messages.slice(1),
+							usage: totalUsage,
+							readFiles: [...readFiles],
+						};
+					}
+					throw new Error("The response reached the token limit and the retry was denied.");
+				}
+				manualIncreaseBlocked = true;
+				await applyBudgetIncrease(estimatedIterations, estimatedTokens);
+				continue;
+			}
 			if (!answer) {
 				throw new Error("Beget AI returned an empty response.");
 			}
-			options.onEvent({ type: "assistant", text: answer, isFinal: true });
-			messages.push({ role: "assistant", content: answer });
+			const completeAnswer = joinAnswerSections(partialAnswerPrefix, answer);
+			options.onEvent({ type: "assistant", text: completeAnswer, isFinal: true });
+			messages.push({ role: "assistant", content: completeAnswer });
 			return {
-				answer,
+				answer: completeAnswer,
 				transcript: messages.slice(1),
 				usage: totalUsage,
 				readFiles: [...readFiles],
@@ -267,8 +400,35 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			});
 
 			let toolResult: AgentToolResult;
+			if (call.function.name === "request_budget_increase") {
+				const currentIteration = iteration + 1;
+				const allowed = canRequestAgentBudgetIncrease({
+					currentIteration,
+					iterationLimit,
+					manualBudgetIncreaseUsed,
+					budgetIncreaseDenied,
+					manualIncreaseBlocked,
+				});
+				options.log(
+					`budget guard: ${currentIteration}/${iterationLimit} allowed=${allowed} ` +
+						`(used=${manualBudgetIncreaseUsed}, denied=${budgetIncreaseDenied}, blocked=${manualIncreaseBlocked}, limitEscalated=${limitEscalationUsed})`,
+				);
+				if (!allowed) {
+					const content = budgetIncreaseDenied
+						? "Budget increase was already denied by the user. Do not call this tool again; finish with the information you have."
+						: manualIncreaseBlocked
+							? "Budget has already been extended automatically in this run. Do not call this tool again."
+							: manualBudgetIncreaseUsed
+								? "Budget increase has already been used in this run. Do not call this tool again."
+								: `Budget increase is available only from iteration ${budgetIncreaseThreshold(iterationLimit)} of ${iterationLimit} (now ${currentIteration}/${iterationLimit}). Do not call this tool again until then.`;
+					options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
+					messages.push({ role: "tool", tool_call_id: call.id, content });
+					enforceMessageBudget();
+					continue;
+				}
+			}
 			try {
-				if (context.callsRemaining <= 0) {
+				if (context.callsRemaining <= 0 && call.function.name !== "request_budget_increase") {
 					throw new Error("The agent tool-call limit has been exhausted.");
 				}
 				const tool = findAgentTool(call.function.name);
@@ -306,10 +466,15 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				if (tool.requiresApproval) {
 					const decision = await options.requestApproval(call, args);
 					if (decision === "deny") {
+						if (call.function.name === "request_budget_increase") {
+							budgetIncreaseDenied = true;
+						}
 						toolResult = { ok: false, content: "The user denied this tool request." };
 						options.onEvent({ type: "permission_denied", name: call.function.name });
 					} else {
-						context.callsRemaining -= 1;
+						if (call.function.name !== "request_budget_increase") {
+							context.callsRemaining -= 1;
+						}
 						toolResult = await tool.execute(args, context, {
 							diffPreview: options.diffPreview,
 							pendingEdits: options.pendingEdits,
@@ -320,19 +485,15 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 							},
 						});
 						if (call.function.name === "request_budget_increase") {
-							const additionalIterations =
-								typeof args.additionalIterations === "number"
-									? Math.min(32, Math.max(1, Math.floor(args.additionalIterations)))
-									: 5;
-							const additionalResponseTokens =
-								typeof args.additionalResponseTokens === "number"
-									? Math.min(100_000, Math.max(500, Math.floor(args.additionalResponseTokens)))
-									: 2_000;
+							manualBudgetIncreaseUsed = true;
+							const { additionalIterations, additionalResponseTokens } = normalizeBudgetIncreaseArgs(args);
 							await applyBudgetIncrease(additionalIterations, additionalResponseTokens);
 						}
 					}
 				} else {
-					context.callsRemaining -= 1;
+					if (call.function.name !== "request_budget_increase") {
+						context.callsRemaining -= 1;
+					}
 					toolResult = await tool.execute(args, context, {
 						diffPreview: options.diffPreview,
 						pendingEdits: options.pendingEdits,
@@ -395,20 +556,82 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		iteration += 1;
 	}
 
-	const finalResult = await options.service.chatWithTools(
-		[
+	const finalToolSpecs = getAgentToolSpecs(Boolean(options.readOnly));
+	const chatFinal = async (finalMessages: ChatMessage[]) => {
+		try {
+			return await options.service.chatWithTools(
+				finalMessages,
+				{ tools: finalToolSpecs, toolChoice: "none", maxTokens: responseTokenLimit },
+				options.signal,
+			);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (
+				!shouldRetryFinalWithoutTools(message, {
+					aborted: options.signal.aborted,
+					isContextOverflow: (error as { isContextOverflow?: boolean }).isContextOverflow,
+				})
+			) {
+				throw error;
+			}
+			options.log(`final tools+tool_choice=none rejected; retrying without tools`);
+			try {
+				return await options.service.chatWithTools(
+					finalMessages,
+					{ tools: [], toolChoice: "none", maxTokens: responseTokenLimit },
+					options.signal,
+				);
+			} catch (fallbackError) {
+				if ((fallbackError as { isContextOverflow?: boolean }).isContextOverflow) {
+					throw fallbackError;
+				}
+				const details = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+				throw new Error(`Final retry without tools failed: ${details}`, { cause: fallbackError });
+			}
+		}
+	};
+
+	const finalResult = await chatFinal([
+		...messages,
+		{
+			role: "user",
+			content:
+				"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.",
+		},
+	]);
+	totalUsage = addUsage(totalUsage, finalResult.usage);
+	options.log(
+		`final response: in=${finalResult.usage?.promptTokens ?? 0}, ` +
+			`out=${finalResult.usage?.completionTokens ?? 0}, ` +
+			`cached=${finalResult.usage?.cachedTokens ?? 0}, ` +
+			`finish=${finalResult.finishReason}`,
+	);
+	let finalAnswerContent = finalResult.content;
+	if (finalResult.finishReason === "length" && finalAnswerContent.trim()) {
+		const continuedResult = await chatFinal([
 			...messages,
+			{ role: "assistant", content: finalAnswerContent },
 			{
 				role: "user",
-				content:
-					"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.",
+				content: "Continue exactly where you stopped without repeating.",
 			},
-		],
-		{ tools: [], toolChoice: "none", maxTokens: responseTokenLimit },
-		options.signal,
-	);
-	totalUsage = addUsage(totalUsage, finalResult.usage);
-	const answer = finalResult.content.trim();
+		]);
+		totalUsage = addUsage(totalUsage, continuedResult.usage);
+		options.log(
+			`continued final response: in=${continuedResult.usage?.promptTokens ?? 0}, ` +
+				`out=${continuedResult.usage?.completionTokens ?? 0}, ` +
+				`cached=${continuedResult.usage?.cachedTokens ?? 0}, ` +
+				`finish=${continuedResult.finishReason}`,
+		);
+		finalAnswerContent = appendAnswerChunk(finalAnswerContent, continuedResult.content);
+		if (continuedResult.finishReason === "length") {
+			finalAnswerContent = markTruncatedAnswer(
+				finalAnswerContent,
+				vscode.l10n.t("Answer truncated due to the token limit."),
+			);
+		}
+	}
+	const answer = joinAnswerSections(partialAnswerPrefix, finalAnswerContent);
 	if (!answer) {
 		throw new Error("Beget AI could not produce a final answer after the iteration limit.");
 	}

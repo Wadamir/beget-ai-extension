@@ -95,12 +95,12 @@
 	let activeMode = "ask";
 	let locale = body.dataset.locale || "en";
 	let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
-	let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "20000", 10);
+	let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "40000", 10);
 	let maxAgentIterations = Number.parseInt(body.dataset.maxAgentIterations || "15", 10);
 	let sessionMaxAgentIterations = maxAgentIterations;
 	let sessionMaxAgentIterationsOverride = null;
 	if (!Number.isFinite(maxTokens) || maxTokens < 1) maxTokens = 2000;
-	if (!Number.isFinite(maxContextTokens) || maxContextTokens < 100) maxContextTokens = 20000;
+	if (!Number.isFinite(maxContextTokens) || maxContextTokens < 100) maxContextTokens = 40000;
 	if (!Number.isFinite(maxAgentIterations) || maxAgentIterations < 1) maxAgentIterations = 15;
 	maxAgentIterations = Math.min(32, maxAgentIterations);
 	if (!Number.isFinite(sessionMaxAgentIterations) || sessionMaxAgentIterations < 1)
@@ -1376,6 +1376,15 @@
 			if (metadata.timestamp) details.push(formatTime(metadata.timestamp));
 			if (metadata.model) details.push(metadata.model);
 			if (metadata.tokens !== undefined) details.push(`${metadata.tokens} ${t("tokens", "tokens")}`);
+			if (
+				metadata.promptTokens !== undefined ||
+				metadata.completionTokens !== undefined ||
+				metadata.cachedTokens !== undefined
+			) {
+				details.push(
+					`in ${Number(metadata.promptTokens) || 0} · out ${Number(metadata.completionTokens) || 0} · cached ${Number(metadata.cachedTokens) || 0}`,
+				);
+			}
 			if (typeof metadata.cost === "string" && metadata.cost.trim()) details.push(metadata.cost);
 			if (metadata.duration) details.push(metadata.duration);
 			footer.appendChild(createMeta(details.join(" · ")));

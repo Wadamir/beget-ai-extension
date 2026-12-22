@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
 	buildSmartSessionTitle,
@@ -24,7 +26,109 @@ import {
 	parseGitIgnoreRules,
 } from "../utils/contextSecurity";
 import { countLineChanges } from "../agent/pendingEditsPure";
-import { limitAgentMessages } from "../services/agentRunnerPure";
+import {
+	appendAnswerChunk,
+	joinAnswerSections,
+	limitAgentMessages,
+	markTruncatedAnswer,
+	normalizeRecentAgentHistory,
+	budgetIncreaseThreshold,
+	canRequestAgentBudgetIncrease,
+	normalizeBudgetIncreaseArgs,
+	shouldRetryFinalWithoutTools,
+	shouldOfferLimitEscalation,
+} from "../services/agentRunnerPure";
+
+test("markTruncatedAnswer adds a consistent localized marker", () => {
+	assert.equal(
+		markTruncatedAnswer("Answer", "Ответ обрезан из-за лимита токенов."),
+		"Answer\n\n*[Ответ обрезан из-за лимита токенов.]*",
+	);
+	assert.equal(markTruncatedAnswer(" \n ", "Marker"), "");
+	assert.equal(markTruncatedAnswer("Answer  ", "Marker"), "Answer\n\n*[Marker]*");
+});
+
+test("l10n bundles contain every vscode l10n key", () => {
+	const collectFiles = (directory: string): string[] =>
+		readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
+			entry.isDirectory()
+				? collectFiles(join(directory, entry.name))
+				: entry.name.endsWith(".ts")
+					? [join(directory, entry.name)]
+					: [],
+		);
+
+	const keys = new Set<string>();
+	for (const file of collectFiles("src")) {
+		const source = readFileSync(file, "utf8");
+		for (const match of source.matchAll(/vscode\.l10n\.t\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+			const raw = match[1];
+			keys.add(JSON.parse(`"${raw}"`) as string);
+		}
+	}
+
+	for (const bundlePath of ["l10n/bundle.l10n.json", "l10n/bundle.l10n.ru.json"]) {
+		const bundle = JSON.parse(readFileSync(bundlePath, "utf8")) as Record<string, string>;
+		const missing = [...keys].filter((key) => !(key in bundle)).sort();
+		assert.deepEqual(missing, [], `${bundlePath} is missing l10n keys`);
+	}
+});
+
+test("answer chunk and section joins preserve continuation boundaries", () => {
+	assert.equal(
+		appendAnswerChunk("call `combineAnswerPart", "s(prefix, suffix)` here"),
+		"call `combineAnswerParts(prefix, suffix)` here",
+	);
+	assert.equal(appendAnswerChunk("foo", " bar"), "foo bar");
+	assert.equal(joinAnswerSections("First answer", "Second answer"), "First answer\nSecond answer");
+});
+
+test("normalizeRecentAgentHistory keeps a valid user-led role sequence", () => {
+	const history = normalizeRecentAgentHistory([
+		{ role: "assistant", content: "old answer" },
+		{ role: "user", content: "question 1" },
+		{ role: "user", content: "question 2" },
+		{ role: "assistant", content: "answer" },
+	]);
+
+	assert.deepEqual(history, [
+		{ role: "user", content: "question 1\n\nquestion 2" },
+		{ role: "assistant", content: "answer" },
+	]);
+});
+
+test("limitAgentMessages removes assistant and tool pairs atomically", () => {
+	const messages = [
+		{ role: "system" as const, content: "SYSTEM" },
+		{
+			role: "assistant" as const,
+			content: null,
+			tool_calls: [
+				{
+					id: "call-1",
+					type: "function" as const,
+					function: { name: "read_file", arguments: "{}" },
+				},
+			],
+		},
+		{ role: "tool" as const, content: "tool result", tool_call_id: "call-1" },
+		{ role: "user" as const, content: "Question" },
+	];
+
+	limitAgentMessages(messages, 1);
+
+	assert.equal(
+		messages.some((message) => message.role === "tool"),
+		false,
+	);
+	assert.equal(
+		messages.some(
+			(message) =>
+				message.role === "assistant" && (message as { tool_calls?: unknown[] }).tool_calls?.length,
+		),
+		false,
+	);
+});
 
 test("limitAgentMessages removes old assistant and tool pairs before other messages", () => {
 	const messages = [
@@ -366,8 +470,14 @@ test("chat HTML attributes and configuration states carry reasoning effort direc
 
 	assert.match(builderSource, /escapeAttribute\(chat\.activeModel\)/);
 	assert.match(builderSource, /escapeAttribute\(chat\.reasoningEffort\)/);
-	assert.match(viewSource, /type:\s*"hydrate"[\s\S]*reasoningEffort:\s*getReasoningEffort\(this\.context\)/);
-	assert.match(viewSource, /type:\s*"configurationUpdated"[\s\S]*reasoningEffort:\s*configuration\.reasoningEffort/);
+	assert.match(
+		viewSource,
+		/type:\s*"hydrate"[\s\S]*reasoningEffort:\s*getReasoningEffort\(this\.context\)/,
+	);
+	assert.match(
+		viewSource,
+		/type:\s*"configurationUpdated"[\s\S]*reasoningEffort:\s*configuration\.reasoningEffort/,
+	);
 });
 
 test("splitThinkTags separates complete and unfinished think blocks", () => {
@@ -485,6 +595,133 @@ test("normalizeChatRules trims, removes empties and duplicates", () => {
 		["Answer briefly", "Use TypeScript"],
 	);
 	assert.deepEqual(normalizeChatRules(["Cafe\u0301", "Café"]), ["Cafe\u0301"]);
+});
+
+test("canRequestAgentBudgetIncrease enforces the 70% threshold once", () => {
+	const base = {
+		iterationLimit: 10,
+		manualBudgetIncreaseUsed: false,
+		budgetIncreaseDenied: false,
+		manualIncreaseBlocked: false,
+	};
+	assert.equal(budgetIncreaseThreshold(10), 7);
+	assert.equal(budgetIncreaseThreshold(15), 11);
+	assert.equal(budgetIncreaseThreshold(1), 1);
+	assert.equal(budgetIncreaseThreshold(2), 1);
+	assert.equal(budgetIncreaseThreshold(3), 2);
+	assert.equal(canRequestAgentBudgetIncrease({ ...base, currentIteration: 6 }), false);
+	assert.equal(canRequestAgentBudgetIncrease({ ...base, currentIteration: 7 }), true);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, iterationLimit: 15, currentIteration: 10 }),
+		false,
+	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, iterationLimit: 15, currentIteration: 11 }),
+		true,
+	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, currentIteration: 9, manualBudgetIncreaseUsed: true }),
+		false,
+	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, currentIteration: 9, budgetIncreaseDenied: true }),
+		false,
+	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, currentIteration: 9, manualIncreaseBlocked: true }),
+		false,
+	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, iterationLimit: 1, currentIteration: 1 }),
+		false,
+	);
+});
+
+test("shouldRetryFinalWithoutTools only retries supported tool incompatibilities", () => {
+	assert.equal(
+		shouldRetryFinalWithoutTools("tool_choice is not supported", { aborted: false }),
+		true,
+	);
+	assert.equal(shouldRetryFinalWithoutTools("invalid request body", { aborted: false }), false);
+	assert.equal(
+		shouldRetryFinalWithoutTools("tool_choice is not supported", { aborted: true }),
+		false,
+	);
+	assert.equal(
+		shouldRetryFinalWithoutTools("tools are unsupported", {
+			aborted: false,
+			isContextOverflow: true,
+		}),
+		false,
+	);
+	assert.equal(
+		shouldRetryFinalWithoutTools(
+			"The selected model does not support tool calling or rejected the agent request.",
+			{ aborted: false },
+		),
+		true,
+	);
+});
+
+test("shouldOfferLimitEscalation only allows one approved or un-denied hard-limit escalation", () => {
+	assert.equal(
+		shouldOfferLimitEscalation({
+			limitEscalationUsed: false,
+			budgetIncreaseDenied: false,
+		}),
+		true,
+	);
+	assert.equal(
+		shouldOfferLimitEscalation({
+			limitEscalationUsed: true,
+			budgetIncreaseDenied: false,
+		}),
+		false,
+	);
+	assert.equal(
+		shouldOfferLimitEscalation({
+			limitEscalationUsed: false,
+			budgetIncreaseDenied: true,
+		}),
+		false,
+	);
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	assert.match(runnerSource, /shouldOfferLimitEscalation\(\{/);
+});
+
+test("normalizeBudgetIncreaseArgs clamps and defaults budget values", () => {
+	assert.deepEqual(
+		normalizeBudgetIncreaseArgs({ additionalIterations: 2.9, additionalResponseTokens: 700 }),
+		{ additionalIterations: 2, additionalResponseTokens: 700 },
+	);
+	assert.deepEqual(
+		normalizeBudgetIncreaseArgs({ additionalIterations: 99, additionalResponseTokens: 200 }),
+		{ additionalIterations: 32, additionalResponseTokens: 500 },
+	);
+	assert.deepEqual(normalizeBudgetIncreaseArgs({}), {
+		additionalIterations: 5,
+		additionalResponseTokens: 2_000,
+	});
+});
+
+test("budget guard runs before the tool-call quota check and sends an iteration marker", () => {
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	const guard = runnerSource.indexOf('call.function.name === "request_budget_increase"');
+	const quota = runnerSource.indexOf("context.callsRemaining <= 0");
+	assert.ok(guard > -1 && quota > -1 && guard < quota);
+	assert.match(runnerSource, /\[agent iteration \$\{iteration \+ 1\}\/\$\{iterationLimit\}/);
+	assert.match(runnerSource, /budgetIncreaseThreshold\(iterationLimit\)/);
+});
+
+test("deny branch does not emit a duplicate tool_result", () => {
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	const requiresApproval = runnerSource.indexOf("if (tool.requiresApproval)");
+	const deny = runnerSource.indexOf('decision === "deny"', requiresApproval);
+	const approvalEnd = runnerSource.indexOf("} else {", requiresApproval + 1);
+	assert.ok(requiresApproval > -1);
+	assert.ok(deny > requiresApproval);
+	assert.ok(approvalEnd > deny);
+	assert.doesNotMatch(runnerSource.slice(deny, approvalEnd), /type: "tool_result"/);
 });
 
 test("formatRoubles formats and rounds prices", () => {

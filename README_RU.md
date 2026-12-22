@@ -133,14 +133,14 @@ npm run package
 | `begetAi.models` | DeepSeek V4.1 Flash 1017 | Модели в выпадающем списке чата |
 | `begetAi.maxTokens` | `2000` | Максимальное количество токенов ответа |
 | `begetAi.maxContextChars` | `20000` | Устаревший лимит контекста в символах |
-| `begetAi.maxContextTokens` | `20000` | Максимальный контекст в оценочных токенах |
+| `begetAi.maxContextTokens` | `40000` | Максимальный контекст в оценочных токенах |
 | `begetAi.reasoningEffort` | `auto` | Уровень рассуждений: `auto`, `low`, `medium` или `high` |
 | `begetAi.timeoutSeconds` | `300` | Таймаут запроса в секундах |
 | `begetAi.chatFontSize` | `13` | Размер шрифта чата |
 | `begetAi.chatFontFamily` | Шрифт VS Code | Дополнительное семейство шрифта чата |
 | `begetAi.chatWidth` | `1200` | Максимальная ширина панели чата |
 | `begetAi.agent.maxIterations` | `15` | Максимальное число итераций модель/инструменты в Agent Mode |
-| `begetAi.agent.maxReadChars` | `100000` | Максимальный суммарный объем чтения инструментами Agent в символах |
+| `begetAi.agent.maxReadChars` | `200000` | Максимальный суммарный объем чтения инструментами Agent в символах |
 | `begetAi.systemPrompt` | Базовая инженерная инструкция | Системная инструкция для запросов чата |
 | `begetAi.debugNetwork` | `false` | Логировать необработанные сетевые фрагменты Beget AI |
 | `begetAi.maxChatSessions` | `50` | Максимальное число сохраненных сеансов (1-500) |

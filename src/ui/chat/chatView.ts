@@ -18,6 +18,7 @@ import {
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
 import { runAgent, AgentApprovalDecision } from "../../services/agentRunner";
+import { normalizeRecentAgentHistory } from "../../services/agentRunnerPure";
 import { ChatToolCall } from "../../services/begetAi";
 import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
@@ -875,7 +876,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 			config.model = this.activeModelCode;
 
-			const { codeContext, target, reviewSources, contextTruncated } = await this.prepareCodeContext();
+			const loadFullActiveFileForReview =
+				slashCommand?.command === "review" &&
+				(request.mode === "agent" || request.mode === "agent-readonly");
+			const { codeContext, target, reviewSources, contextTruncated } = await this.prepareCodeContext(
+				request.mode,
+				loadFullActiveFileForReview,
+			);
 			if (slashCommand?.command === "review") {
 				promptQuestion = `${promptQuestion}\n\n${formatReviewAnalysisInstruction(
 					reviewSources,
@@ -888,8 +895,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			if (!targetSession) {
 				return;
 			}
+			const activeFileWasNotLoaded =
+				(request.mode === "agent" || request.mode === "agent-readonly") &&
+				target !== undefined &&
+				target.selection.isEmpty &&
+				!loadFullActiveFileForReview;
 			const contextReference =
-				target && codeContext
+				target && codeContext && !activeFileWasNotLoaded
 					? {
 							filePath: vscode.workspace.asRelativePath(target.document.uri, false),
 							startLine: target.selection.isEmpty ? 1 : target.selection.start.line + 1,
@@ -945,6 +957,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					messagesForRequest,
 					requestController,
 					mode: request.mode,
+					loadFullActiveFileForReview,
+					contextTruncated,
 				});
 				answer = result.answer;
 				agentUsage = result.usage;
@@ -1002,6 +1016,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				timestamp: new Date().toISOString(),
 				model: modelMeta?.name || config.model,
 				tokens: usage?.totalTokens ?? 0,
+				promptTokens: usage?.promptTokens,
+				completionTokens: usage?.completionTokens,
+				cachedTokens: usage?.cachedTokens,
 				cost: costLabel,
 				duration: formatLocalizedDuration(durationMilliseconds),
 				mode: request.mode,
@@ -1042,7 +1059,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				});
 			}
 			this.output.logInfo(
-				`Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}`,
+				`Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}` +
+					`${usage ? `; in=${usage.promptTokens}, out=${usage.completionTokens}, cached=${usage.cachedTokens ?? 0}` : ""}`,
 			);
 		} catch (error) {
 			this.postSessionSummaries();
@@ -1079,7 +1097,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 	}
 
-	private async prepareCodeContext(): Promise<{
+	private async prepareCodeContext(
+		mode: ChatMode,
+		loadFullActiveFileForReview = false,
+	): Promise<{
 		codeContext: string;
 		target: EditTarget | undefined;
 		reviewSources: ReviewSource[];
@@ -1124,10 +1145,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		if (target) {
 			this.lastTarget = target;
-			let code = target.selection.isEmpty
-				? target.document.getText()
-				: target.document.getText(target.selection);
+			const isAgent = mode === "agent" || mode === "agent-readonly";
 			const isSelection = !target.selection.isEmpty;
+			if (isAgent && !isSelection && !loadFullActiveFileForReview) {
+				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
+				codeContext += `\n\nActive editor: ${relPath} (not loaded; call read_file if needed)`;
+			}
+			let code = isSelection
+				? target.document.getText(target.selection)
+				: isAgent
+					? loadFullActiveFileForReview
+						? target.document.getText()
+						: ""
+					: target.document.getText();
 			const originalLineCount = isSelection
 				? code
 						.split(/\r\n|\r|\n/)
@@ -1443,11 +1473,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		return mode === "agent" || mode === "agent-readonly" ? mode : "ask";
 	}
 
-	private getInitialAgentContextPaths(): string[] {
+	private getInitialAgentContextPaths(
+		loadFullActiveFileForReview = false,
+		contextTruncated = false,
+	): string[] {
+		if (contextTruncated) {
+			return [];
+		}
 		const paths = new Set<string>();
-		if (!this.activeEditorContextBlocked) {
+		if (loadFullActiveFileForReview && !this.activeEditorContextBlocked && !contextTruncated) {
 			const target = this.lastTextTarget ?? this.syncLastTextTargetFromActiveEditor();
-			if (target) {
+			if (target && target.selection.isEmpty) {
 				paths.add(vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/"));
 			}
 		}
@@ -1490,6 +1526,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		messagesForRequest: ApiChatMessage[];
 		requestController: AbortController;
 		mode: "agent" | "agent-readonly";
+		loadFullActiveFileForReview: boolean;
+		contextTruncated: boolean;
 	}): Promise<{
 		answer: string;
 		usage?: ReturnType<BegetAiService["getLastUsage"]>;
@@ -1500,10 +1538,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			throw new Error(vscode.l10n.t("Agent mode requires an open workspace."));
 		}
 		const gitIgnoreRules = await this.loadGitIgnoreRules();
-		const history = args.messagesForRequest.slice(0, -1).map((message) => ({
-			role: message.role,
-			content: message.content,
-		})) as ApiChatMessage[];
+		const history = normalizeRecentAgentHistory(
+			args.messagesForRequest.slice(0, -1).map((message) => ({
+				role: message.role,
+				content: message.content,
+			})) as ApiChatMessage[],
+		);
 		const lastUser = args.messagesForRequest[args.messagesForRequest.length - 1]?.content ?? "";
 		const requestSession = this.sessions.sessions.find(
 			(session) => session.id === args.requestSessionId,
@@ -1511,7 +1551,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const maxIterations = requestSession?.maxAgentIterations ?? getMaxAgentIterations();
 		const maxReadChars = vscode.workspace
 			.getConfiguration(BEGET_AI_CONFIG_SECTION)
-			.get<number>("agent.maxReadChars", 100_000);
+			.get<number>("agent.maxReadChars", 200_000);
+		const maxContextTokens = getMaxContextTokens();
+		const maxContextChars = Math.max(4_000, maxContextTokens * 4);
 
 		const result = await runAgent({
 			service: args.service,
@@ -1525,11 +1567,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			pendingEdits: this.pendingEdits,
 			signal: args.requestController.signal,
 			maxTokens: getMaxTokens(),
+			maxContextChars,
 			maxIterations: Number.isInteger(maxIterations) ? Math.min(32, Math.max(1, maxIterations)) : 15,
 			maxReadChars: Number.isInteger(maxReadChars)
 				? Math.min(1_000_000, Math.max(1000, maxReadChars))
-				: 100_000,
-			initialContextPaths: this.getInitialAgentContextPaths(),
+				: 200_000,
+			initialContextPaths: this.getInitialAgentContextPaths(
+				args.loadFullActiveFileForReview,
+				args.contextTruncated,
+			),
 			log: (message) => this.output.logInfo(`[agent] ${message}`),
 			requestApproval: (call, toolArgs) => this.requestToolApproval(call, toolArgs),
 			onEvent: (event) => {
@@ -1579,16 +1625,28 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private buildSystemPrompt(mode: ChatMode): string {
 		const rules = this.getChatRules();
 		const base = getBaseSystemPrompt();
+		const batchingRules =
+			mode === "agent" || mode === "agent-readonly"
+				? [
+						"TURN BUDGET & BATCHING RULES:",
+						"- You have a strict limit of turns. Every extra turn re-sends the conversation history.",
+						"- ALWAYS batch independent tool calls into a SINGLE response: call read_file on 2-3 small files or up to 2 large files (~30k chars total per turn), and batch search_text + get_diagnostics when useful.",
+						'- Read up to ~350-400 lines (or ~15,000 chars) per read_file call instead of tiny 50-line chunks. If the output ends with "...[truncated]", read the remaining line range explicitly.',
+					].join("\n")
+				: "";
+		const budgetRules =
+			mode === "agent" || mode === "agent-readonly"
+				? [
+						"Call `request_budget_increase` only when the trailing `[agent iteration X/Y]` marker shows at least 70% of iterations used (ceil(Y * 0.7)), and only if genuinely needed; it can be approved at most once per run.",
+						"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
+					].join("\n")
+				: "";
 		const modeInstruction =
 			mode === "agent-readonly"
 				? [
 						"You are working autonomously in read-only Agent mode inside VS Code.",
 						"You can use read_file, list_files, search_text, and get_diagnostics.",
 						"Write tools are unavailable. NEVER call propose_edit or attempt to modify workspace files.",
-						"Estimate remaining work and call `request_budget_increase` before the iteration or response-token budget may be exhausted.",
-						"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
-						"Prefer search_text or list_files before read_file.",
-						"Read only files needed for the task and do not repeat identical requests.",
 						"Analyze the workspace, explain findings clearly, and give a concise final answer.",
 						"Do not include modified-code blocks or claim that files were changed.",
 					].join("\n")
@@ -1596,23 +1654,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					? [
 							"You are working autonomously in Agent mode inside VS Code.",
 							"You can use read_file, list_files, search_text, get_diagnostics, and propose_edit.",
-							"Estimate remaining work and call `request_budget_increase` before the iteration or response-token budget may be exhausted.",
-							"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
-							"Prefer search_text or list_files before read_file.",
-							"Read only files needed for the task and do not repeat identical requests.",
-							"Batch independent tool calls in a single turn whenever possible (e.g., read multiple files or apply edits to multiple files in one response).",
-							"Do not spend extra turns over-verifying small files; apply edits as soon as you have the target lines.",
+							"- When modifying multiple files, batch independent propose_edit calls in a single turn.",
+							"Stop calling tools once edits are applied and enough facts are collected; do not spend extra turns over-verifying small files.",
 							"When the user asks to modify, fix, or create code in a workspace file, ALWAYS call propose_edit instead of returning the code only in a text response.",
 							"For edits, call propose_edit with the complete new file content. The tool applies the change immediately and records an undo snapshot.",
 							"Pass the exact workspace-relative path to propose_edit; never infer a patch target from the previously opened file.",
 							"For code blocks that only cite existing code, do not present them as proposed patches.",
 							"Never invent file contents or claim that a change was applied.",
-							"When enough information is collected, stop using tools.",
 							"When you have applied changes using `propose_edit`, DO NOT repeat the modified code blocks in your final message.",
 							"Give only a concise bullet-point summary (3–5 short bullets) of what was changed and in which files.",
 						].join("\n")
 					: "You are working in Ask mode: provide precise code consultation and explanations, and do not rewrite entire files unless directly asked.";
-		const withMode = `${base}\n\n${modeInstruction}`;
+		const agentRules = [modeInstruction, budgetRules, batchingRules].filter(Boolean).join("\n\n");
+		const withMode = agentRules ? `${base}\n\n${agentRules}` : `${base}\n\n${modeInstruction}`;
 		if (!rules.length) {
 			return withMode;
 		}

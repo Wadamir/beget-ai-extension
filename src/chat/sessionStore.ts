@@ -6,6 +6,9 @@ export interface ChatMessageMetadata {
 	timestamp?: string;
 	model?: string;
 	tokens?: number;
+	promptTokens?: number;
+	completionTokens?: number;
+	cachedTokens?: number;
 	cost?: string;
 	duration?: string;
 	mode?: "ask" | "agent" | "agent-readonly";
