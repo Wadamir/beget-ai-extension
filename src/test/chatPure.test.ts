@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
 	buildSmartSessionTitle,
@@ -271,17 +272,6 @@ test("parseChatWebviewMessage validates attachment kind", () => {
 	assert.equal(parseChatWebviewMessage({ type: "pickAttachment", kind: "other" }), undefined);
 });
 
-test("parseChatWebviewMessage validates active editor context toggle", () => {
-	assert.deepEqual(parseChatWebviewMessage({ type: "setActiveEditorContext", enabled: true }), {
-		type: "setActiveEditorContext",
-		enabled: true,
-	});
-	assert.equal(
-		parseChatWebviewMessage({ type: "setActiveEditorContext", enabled: "yes" }),
-		undefined,
-	);
-});
-
 test("parseChatWebviewMessage validates apply diff target paths", () => {
 	assert.deepEqual(
 		parseChatWebviewMessage({
@@ -368,6 +358,16 @@ test("parseChatWebviewMessage validates reasoning effort", () => {
 		parseChatWebviewMessage({ type: "switchReasoningEffort", effort: "extreme" }),
 		undefined,
 	);
+});
+
+test("chat HTML attributes and configuration states carry reasoning effort directly", () => {
+	const builderSource = readFileSync("src/ui/chat/chatHtmlBuilder.ts", "utf8");
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+
+	assert.match(builderSource, /escapeAttribute\(chat\.activeModel\)/);
+	assert.match(builderSource, /escapeAttribute\(chat\.reasoningEffort\)/);
+	assert.match(viewSource, /type:\s*"hydrate"[\s\S]*reasoningEffort:\s*getReasoningEffort\(this\.context\)/);
+	assert.match(viewSource, /type:\s*"configurationUpdated"[\s\S]*reasoningEffort:\s*configuration\.reasoningEffort/);
 });
 
 test("splitThinkTags separates complete and unfinished think blocks", () => {

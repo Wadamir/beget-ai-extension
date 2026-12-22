@@ -38,11 +38,11 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{I18N_JSON}}", escapeAttribute(JSON.stringify(chat.i18n).replace(/</g, "\\u003c")))
 		.replaceAll(
 			"{{ACTIVE_MODEL}}",
-			escapeAttribute(JSON.stringify(chat.activeModel).replace(/</g, "\\u003c")),
+			escapeAttribute(chat.activeModel),
 		)
 		.replaceAll(
 			"{{REASONING_EFFORT}}",
-			escapeAttribute(JSON.stringify(chat.reasoningEffort).replace(/</g, "\\u003c")),
+			escapeAttribute(chat.reasoningEffort),
 		)
 		.replaceAll(
 			"{{MODELS_JSON}}",

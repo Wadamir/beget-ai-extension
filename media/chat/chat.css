@@ -698,7 +698,8 @@ button.secondary {
 
 .ctx-pill {
 	max-width: calc(100% - 34px);
-	height: 24px;
+	min-height: 24px;
+	height: auto;
 	min-width: 0;
 	display: inline-flex;
 	align-items: center;
@@ -716,15 +717,34 @@ button.secondary {
 	background: var(--vscode-toolbar-hoverBackground);
 }
 
-.ctx-pill[aria-pressed="true"] {
-	color: var(--vscode-foreground);
-	background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
-	border-color: var(--vscode-focusBorder);
-}
-
 .ctx-pill[hidden],
 .extra-badges:empty {
 	display: none;
+}
+
+.ctx-pill-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 0;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.ctx-pill-group .ctx-pill {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+}
+
+.ctx-pill-group[hidden] {
+	display: none;
+}
+
+.ctx-pill-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .extra-badges {
@@ -733,7 +753,9 @@ button.secondary {
 
 .ctx-remove {
 	border: 0;
-	padding: 0 2px;
+	min-width: 24px;
+	min-height: 24px;
+	padding: 0 4px;
 	background: transparent;
 	color: inherit;
 	cursor: pointer;
@@ -783,13 +805,6 @@ button.secondary {
 }
 .file-icon-gray {
 	background: #68737d;
-}
-
-#contextBadgeLabel {
-	max-width: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .composer {

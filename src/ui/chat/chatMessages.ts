@@ -36,7 +36,6 @@ export type ChatWebviewMessage =
 	| { type: "openAttachmentMenu" }
 	| { type: "pickAttachment"; kind: "file" | "folder" }
 	| { type: "removeAttachment"; id: string }
-	| { type: "setActiveEditorContext"; enabled: boolean }
 	| { type: "applyAllEdits" }
 	| { type: "discardAllEdits" }
 	| { type: "applyPendingEdit"; relPath: string }
@@ -141,10 +140,6 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "searchSessions":
 			return isLimitedString(raw.query, CHAT_INPUT_LIMITS.query)
 				? { type: "searchSessions", query: raw.query }
-				: undefined;
-		case "setActiveEditorContext":
-			return typeof raw.enabled === "boolean"
-				? { type: "setActiveEditorContext", enabled: raw.enabled }
 				: undefined;
 		case "applyAllEdits":
 		case "discardAllEdits":

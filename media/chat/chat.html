@@ -136,13 +136,13 @@
 						type="button"
 						aria-expanded="false"
 					>
-						<span id="pendingEditsTitle">Изменено файлов: 0 (+0 -0)</span>
+						<span id="pendingEditsTitle">Changed files: 0 (+0 -0)</span>
 						<span id="pendingEditsChevron" aria-hidden="true">▸</span>
 					</button>
 					<div class="pending-edits-actions">
-						<button id="applyAllEdits" class="pending-edits-action" type="button">Сохранить</button>
+						<button id="applyAllEdits" class="pending-edits-action" type="button">Save</button>
 						<button id="discardAllEdits" class="pending-edits-action secondary" type="button">
-							Отменить
+							Revert
 						</button>
 					</div>
 				</div>
@@ -175,10 +175,12 @@
 						>
 					</button>
 				</div>
-				<button id="activeBadge" class="ctx-pill" type="button" hidden aria-pressed="false">
-					<span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
-					<span id="contextBadgeLabel"></span>
-				</button>
+				<div id="activeBadge" class="ctx-pill-group" hidden>
+					<span class="ctx-pill">
+						<span id="contextBadgeIcon" class="context-badge-icon" aria-hidden="true"></span>
+						<span id="contextBadgeLabel" class="ctx-pill-label"></span>
+					</span>
+				</div>
 				<div id="extraBadges" class="extra-badges"></div>
 			</div>
 			<textarea id="question"></textarea>
@@ -275,7 +277,7 @@
 				</div>
 			</div>
 		</div>
-		<div class="limit-actions" aria-label="Context and response limits">
+		<div id="limitActions" class="limit-actions" aria-label="Context and response limits">
 			<div class="token-limit">
 				<span id="tokensLimitLabel" class="limit-group-label">Tokens</span>
 				<button
@@ -298,7 +300,7 @@
 				</button>
 			</div>
 			<span class="limit-divider" aria-hidden="true">|</span>
-			<div class="iteration-limit" aria-label="Maximum Agent iterations">
+			<div id="iterationLimit" class="iteration-limit" aria-label="Maximum Agent iterations">
 				<span id="iterationsLimitLabel" class="limit-group-label">Iterations</span>
 				<button
 					id="maxAgentIterationsDefault"

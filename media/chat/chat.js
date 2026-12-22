@@ -41,7 +41,6 @@
 		openAttachmentMenu: "openAttachmentMenu",
 		pickAttachment: "pickAttachment",
 		removeAttachment: "removeAttachment",
-		setActiveEditorContext: "setActiveEditorContext",
 		applyAllEdits: "applyAllEdits",
 		discardAllEdits: "discardAllEdits",
 		applyPendingEdit: "applyPendingEdit",
@@ -83,7 +82,16 @@
 		? parsedModels.filter((model) => model && typeof model === "object")
 		: [];
 	let activeModel = body.dataset.activeModel || "";
-	let activeReasoningEffort = body.dataset.reasoningEffort || "auto";
+	const savedState = vscode.getState() || {};
+	const datasetReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(body.dataset.reasoningEffort)
+		? body.dataset.reasoningEffort
+		: "auto";
+	let activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(savedState.reasoningEffort)
+		? savedState.reasoningEffort
+		: datasetReasoningEffort;
+	function saveReasoningEffortState(effort) {
+		vscode.setState({ ...(vscode.getState() || {}), reasoningEffort: effort });
+	}
 	let activeMode = "ask";
 	let locale = body.dataset.locale || "en";
 	let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
@@ -115,6 +123,8 @@
 	const iterationsLimitLabel = document.getElementById("iterationsLimitLabel");
 	const maxAgentIterationsDefaultBtn = document.getElementById("maxAgentIterationsDefault");
 	const maxAgentIterationsSessionBtn = document.getElementById("maxAgentIterationsSession");
+	const limitActions = document.getElementById("limitActions");
+	const iterationLimit = document.getElementById("iterationLimit");
 	const modelPricing = document.getElementById("modelPricing");
 	const sendBtn = document.getElementById("send");
 	const sessionsToggle = document.getElementById("sessionsToggle");
@@ -149,6 +159,13 @@
 	const addContextBtn = document.getElementById("addContextBtn");
 	const attachmentMenu = document.getElementById("attachmentMenu");
 	const extraBadges = document.getElementById("extraBadges");
+	let lastActiveBadgeSelected = true;
+	let lastActiveBadgeTooltip = "";
+	let lastPendingEditsStats = {
+		filesCount: 0,
+		addedLines: 0,
+		removedLines: 0,
+	};
 
 	const requiredElements = new Map([
 		["modelSelect", modelSelect],
@@ -165,6 +182,8 @@
 		["maxContextLength", maxContextLengthBtn],
 		["maxAgentIterationsDefault", maxAgentIterationsDefaultBtn],
 		["maxAgentIterationsSession", maxAgentIterationsSessionBtn],
+		["limitActions", limitActions],
+		["iterationLimit", iterationLimit],
 		["modelPricing", modelPricing],
 		["send", sendBtn],
 		["sessionsToggle", sessionsToggle],
@@ -191,6 +210,12 @@
 		["addContextBtn", addContextBtn],
 		["attachmentMenu", attachmentMenu],
 		["extraBadges", extraBadges],
+		["pendingEditsPanel", pendingEditsPanel],
+		["pendingEditsToggle", pendingEditsToggle],
+		["pendingEditsTitle", pendingEditsTitle],
+		["pendingEditsList", pendingEditsList],
+		["applyAllEdits", applyAllEditsBtn],
+		["discardAllEdits", discardAllEditsBtn],
 	]);
 	const missingIds = [...requiredElements].filter(([, element]) => !element).map(([id]) => id);
 	if (missingIds.length > 0) {
@@ -223,12 +248,13 @@
 			sessionMaxAgentIterationsOverride === null
 				? `${sessionLabel}: —`
 				: `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
-		maxResponseLengthBtn.title = `${responseLabel}: ${maxTokens} tokens`;
-		maxContextLengthBtn.title = `${contextLabel}: ${maxContextTokens} tokens`;
+		const tokensTitle = t("tokensLimitTitle", "tokens");
+		maxResponseLengthBtn.title = `${responseLabel}: ${maxTokens} ${tokensTitle}`;
+		maxContextLengthBtn.title = `${contextLabel}: ${maxContextTokens} ${tokensTitle}`;
 		maxAgentIterationsDefaultBtn.title = `${defaultLabel}: ${maxAgentIterations}`;
 		maxAgentIterationsSessionBtn.title =
 			sessionMaxAgentIterationsOverride === null
-				? `${sessionLabel}: inherited from ${defaultLabel} (${maxAgentIterations})`
+				? `${sessionLabel}: ${t("inheritedFrom", "inherited from")} ${defaultLabel} (${maxAgentIterations})`
 				: `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
 	}
 
@@ -236,6 +262,30 @@
 		const label = t(key, fallback);
 		element.title = label;
 		element.setAttribute("aria-label", label);
+	}
+
+	function updateActiveBadgeState(
+		label,
+		selected = lastActiveBadgeSelected,
+		tooltip = lastActiveBadgeTooltip,
+	) {
+		lastActiveBadgeSelected = selected === false ? false : true;
+		lastActiveBadgeTooltip = tooltip;
+		activeBadge.hidden = !label;
+		if (!label) {
+			activeBadge.removeAttribute("role");
+			activeBadge.removeAttribute("aria-label");
+			activeBadge.title = "";
+			contextBadgeLabel.title = "";
+			return;
+		}
+		const blockedText = t("activeContextDisabled", "Active file is blocked from chat context");
+		const isBlocked = selected === false;
+		const badgeTitle = tooltip || label;
+		contextBadgeLabel.title = isBlocked ? `${badgeTitle}\n${blockedText}` : badgeTitle;
+		activeBadge.title = isBlocked ? blockedText : badgeTitle;
+		activeBadge.setAttribute("role", "img");
+		activeBadge.setAttribute("aria-label", isBlocked ? `${badgeTitle}. ${blockedText}` : badgeTitle);
 	}
 
 	/** @param {ChatWebviewMessage} message */
@@ -256,8 +306,9 @@
 		const filesCount = Number.isFinite(message.filesCount) ? message.filesCount : files.length;
 		const addedLines = Number.isFinite(message.addedLines) ? message.addedLines : 0;
 		const removedLines = Number.isFinite(message.removedLines) ? message.removedLines : 0;
+		lastPendingEditsStats = { filesCount, addedLines, removedLines };
 		pendingEditsPanel.hidden = filesCount === 0;
-		pendingEditsTitle.textContent = `Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+		pendingEditsTitle.textContent = `${t("editedFilesSummary", "Changed files")}: ${filesCount} (+${addedLines} -${removedLines})`;
 		if (filesCount > 0) {
 			pendingEditsList.classList.add("collapsed");
 			pendingEditsToggle.setAttribute("aria-expanded", "false");
@@ -286,8 +337,9 @@
 			const apply = document.createElement("button");
 			apply.type = "button";
 			apply.className = "pending-edit-icon apply";
-			apply.title = "Сохранить этот файл";
-			apply.setAttribute("aria-label", "Сохранить этот файл");
+			const saveLabel = t("saveEditedFile", "Save this file");
+			apply.title = saveLabel;
+			apply.setAttribute("aria-label", saveLabel);
 			apply.textContent = "✓";
 			apply.addEventListener("click", () =>
 				postMessage({ type: MESSAGE_TYPES.applyPendingEdit, relPath }),
@@ -296,8 +348,9 @@
 			const discard = document.createElement("button");
 			discard.type = "button";
 			discard.className = "pending-edit-icon";
-			discard.title = "Отменить правку этого файла";
-			discard.setAttribute("aria-label", "Отменить правку этого файла");
+			const revertLabel = t("revertEditedFile", "Revert this file");
+			discard.title = revertLabel;
+			discard.setAttribute("aria-label", revertLabel);
 			discard.textContent = "↩";
 			discard.addEventListener("click", () =>
 				postMessage({ type: MESSAGE_TYPES.discardPendingEdit, relPath }),
@@ -369,6 +422,16 @@
 		questionEl.placeholder = t("messagePlaceholder", "Ask me anything");
 		setAriaLabel(questionEl, "message", messageLabel);
 		setAriaLabel(slashMenu, "slashCommands", "Slash commands");
+		document.querySelectorAll("[data-i18n-key]").forEach((item) => {
+			const key = item.dataset.i18nKey;
+			if (item.dataset.fallbackText === undefined) {
+				item.dataset.fallbackText = item.textContent;
+			}
+			if (item.matches("span, strong, .attachment-menu-title")) {
+				item.textContent = t(key, item.dataset.fallbackText);
+			}
+		});
+		setAriaLabel(sessionsToggle, "sessions", "Sessions");
 		setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
 		setActiveMode(activeMode);
 		setAriaLabel(modeButton, "modeAsk", "Ask");
@@ -413,6 +476,30 @@
 		setAriaLabel(deleteSessionBtn, "deleteSession", "Delete current chat");
 		setAriaLabel(renameSessionBtn, "renameChat", "Rename chat");
 		setAriaLabel(addContextBtn, "addContext", "Add context");
+		setAriaLabel(sessionsPanel, "sessions", "Sessions");
+		setAriaLabel(refreshSessions, "refreshSessions", "Refresh");
+		setAriaLabel(sessionFilter, "filterSessions", "Filter");
+		setAriaLabel(exportSessionPanel, "exportChat", "Export");
+		setAriaLabel(renameSessionPanel, "renameChat", "Rename");
+		setAriaLabel(deleteSessionPanel, "deleteSession", "Delete");
+		sessionPanelSearch.placeholder = t("search", "Search");
+		setAriaLabel(limitActions, "contextAndResponseLimits", "Context and response limits");
+		setAriaLabel(iterationLimit, "maximumAgentIterations", "Maximum Agent iterations");
+		const editedFilesLabel = t("editedFilesSummary", "Changed files");
+		pendingEditsTitle.textContent =
+			`${editedFilesLabel}: ${lastPendingEditsStats.filesCount} ` +
+			`(+${lastPendingEditsStats.addedLines} -${lastPendingEditsStats.removedLines})`;
+		const applyAllLabel = t("applyAllEdits", "Save all");
+		const discardAllLabel = t("discardAllEdits", "Revert all");
+		applyAllEditsBtn.textContent = applyAllLabel;
+		applyAllEditsBtn.setAttribute("aria-label", applyAllLabel);
+		discardAllEditsBtn.textContent = discardAllLabel;
+		discardAllEditsBtn.setAttribute("aria-label", discardAllLabel);
+		updateActiveBadgeState(
+			contextBadgeLabel.textContent,
+			lastActiveBadgeSelected,
+			lastActiveBadgeTooltip,
+		);
 		const updatedSlashCommands = buildSlashCommands();
 		SLASH_COMMANDS = updatedSlashCommands;
 		if (!slashMenu.hidden) {
@@ -535,10 +622,12 @@
 			: "auto";
 		pendingReasoningEffort = { effort: activeReasoningEffort, previousEffort };
 		if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+		saveReasoningEffortState(activeReasoningEffort);
 		pendingReasoningTimer = setTimeout(() => {
 			if (pendingReasoningEffort) {
 				activeReasoningEffort = pendingReasoningEffort.previousEffort;
 				reasoningEffortSelect.value = activeReasoningEffort;
+				saveReasoningEffortState(activeReasoningEffort);
 			}
 			pendingReasoningEffort = null;
 			pendingReasoningTimer = null;
@@ -658,16 +747,16 @@
 				});
 				actions.appendChild(button);
 			};
-			addAction(session.pinned ? "Unpin" : "Pin", "📌", () => {
+			addAction(session.pinned ? t("unpinSession", "Unpin") : t("pinSession", "Pin"), "📌", () => {
 				postMessage({ type: MESSAGE_TYPES.pinSession, id: session.id });
 			});
 			addAction(t("renameChat", "Rename"), "✎", () => {
 				postMessage({ type: MESSAGE_TYPES.renameSession, id: session.id });
 			});
-			addAction("Archive", "▣", () => {
+			addAction(t("archiveSession", "Archive"), "▣", () => {
 				postMessage({ type: MESSAGE_TYPES.archiveSession, id: session.id });
 			});
-			addAction(t("deleteSession", "Delete"), "⌫", () => {
+			addAction(t("deleteSessionRow", "Delete chat"), "⌫", () => {
 				postMessage({ type: MESSAGE_TYPES.deleteSession, id: session.id });
 			});
 			row.append(content, actions);
@@ -930,10 +1019,6 @@
 		if (kind !== "file" && kind !== "folder") return;
 		closeAttachmentMenu();
 		postMessage({ type: MESSAGE_TYPES.pickAttachment, kind });
-	});
-	activeBadge.addEventListener("click", () => {
-		const enabled = activeBadge.getAttribute("aria-pressed") !== "true";
-		postMessage({ type: MESSAGE_TYPES.setActiveEditorContext, enabled });
 	});
 	document.addEventListener("pointerdown", (event) => {
 		if (!attachmentMenu.hidden && !event.target.closest("#attachmentMenu, #addContextBtn")) {
@@ -1273,7 +1358,7 @@
 			const filesCount = Number(metadata.editedFiles.filesCount) || 0;
 			const addedLines = Number(metadata.editedFiles.addedLines) || 0;
 			const removedLines = Number(metadata.editedFiles.removedLines) || 0;
-			editedFiles.textContent = `Изменено файлов: ${filesCount} (+${addedLines} -${removedLines})`;
+			editedFiles.textContent = `${t("editedFilesSummary", "Changed files")}: ${filesCount} (+${addedLines} -${removedLines})`;
 			bubble.appendChild(editedFiles);
 		}
 
@@ -1541,6 +1626,15 @@
 			if (message.activeModel) {
 				renderModels(models, message.activeModel);
 			}
+			const hydratedEffort = ALLOWED_REASONING_EFFORTS.includes(message.reasoningEffort)
+				? message.reasoningEffort
+				: "auto";
+			activeReasoningEffort = hydratedEffort;
+			reasoningEffortSelect.value = hydratedEffort;
+			saveReasoningEffortState(hydratedEffort);
+			if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+			pendingReasoningEffort = null;
+			pendingReasoningTimer = null;
 			renderSessions(message.sessions || [], message.activeSessionId || "");
 			const hydratedMode =
 				message.activeChatMode === "agent" || message.activeChatMode === "agent-readonly"
@@ -1583,7 +1677,7 @@
 			card.className = "tool-permission-card";
 			const title = document.createElement("div");
 			title.className = "tool-permission-title";
-			title.textContent = `Permission: ${String(message.name || "")}`;
+			title.textContent = `${t("permissionTitle", "Permission")}: ${String(message.name || "")}`;
 			const detail = document.createElement("div");
 			detail.className = "tool-permission-detail";
 			if (message.name === "request_budget_increase") {
@@ -1591,13 +1685,15 @@
 				try {
 					const args = JSON.parse(String(message.arguments || "{}"));
 					budgetDetail =
-						`Увеличить на +${Number(args.additionalIterations) || 0} итераций ` +
-						`и +${Number(args.additionalResponseTokens) || 0} токенов`;
+						`${t("budgetIncreaseDetail", "Increase by")} ` +
+						`+${Number(args.additionalIterations) || 0} ${t("budgetIncreaseIterations", "iterations")} ` +
+						`${t("and", "and")} ` +
+						`+${Number(args.additionalResponseTokens) || 0} ${t("budgetIncreaseTokens", "tokens")}`;
 					if (typeof args.reason === "string" && args.reason.trim()) {
 						budgetDetail += `\n${args.reason.trim()}`;
 					}
 				} catch {
-					budgetDetail = "Увеличить лимиты для завершения работы агента";
+					budgetDetail = t("budgetIncreaseFallback", "Increase limits to complete the agent task");
 				}
 				detail.textContent = budgetDetail;
 			} else {
@@ -1641,8 +1737,10 @@
 			}
 			const label =
 				message.phase === "call"
-					? `Calling ${String(message.name || "")}`
-					: `${message.ok ? "Finished" : "Failed"} ${String(message.name || "")}`;
+					? `${t("agentCalling", "Calling")} ${String(message.name || "")}`
+					: `${
+							message.ok ? t("agentFinished", "Finished") : t("agentFailed", "Failed")
+						} ${String(message.name || "")}`;
 			agentStatusElement.textContent = label;
 			scrollChatToBottom();
 		}
@@ -1784,6 +1882,14 @@
 				i18n = message.i18n;
 				applyTranslations();
 			}
+			if (ALLOWED_REASONING_EFFORTS.includes(message.reasoningEffort)) {
+				activeReasoningEffort = message.reasoningEffort;
+				reasoningEffortSelect.value = activeReasoningEffort;
+				saveReasoningEffortState(activeReasoningEffort);
+				if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
+				pendingReasoningEffort = null;
+				pendingReasoningTimer = null;
+			}
 			resizeQuestion();
 		}
 		if (message.type === "sessionsUpdated") {
@@ -1802,6 +1908,7 @@
 				? message.effort
 				: "auto";
 			reasoningEffortSelect.value = activeReasoningEffort;
+			saveReasoningEffortState(activeReasoningEffort);
 			if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
 			pendingReasoningEffort = null;
 			pendingReasoningTimer = null;
@@ -1820,6 +1927,7 @@
 				pendingReasoningEffort = null;
 				if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
 				pendingReasoningTimer = null;
+				saveReasoningEffortState(activeReasoningEffort);
 			}
 			addMessage("assistant", message.text, true);
 			scrollChatToBottom();
@@ -1840,7 +1948,9 @@
 					pill.appendChild(icon);
 				}
 				const label = document.createElement("span");
+				label.className = "ctx-pill-label";
 				label.textContent = item.label;
+				label.title = item.relPath ?? item.label;
 				pill.appendChild(label);
 				const remove = document.createElement("button");
 				remove.type = "button";
@@ -1857,13 +1967,9 @@
 		}
 		if (message.type === "contextUpdate") {
 			const label = typeof message.label === "string" ? message.label.trim() : "";
+			const relPath = typeof message.relPath === "string" ? message.relPath.trim() : "";
 			contextBadgeLabel.textContent = label;
-			activeBadge.hidden = !label;
-			activeBadge.setAttribute("aria-pressed", message.selected === true ? "true" : "false");
-			activeBadge.title =
-				message.selected === true
-					? t("activeContextEnabled", "Active file will be sent")
-					: t("activeContextDisabled", "Click to include active file");
+			updateActiveBadgeState(label, message.selected, relPath || label);
 			const fileName = (typeof message.fileName === "string" ? message.fileName : label).trim();
 			contextBadgeIcon.textContent = getFileIcon(fileName);
 			contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${getFileIconColor(fileName)}`;

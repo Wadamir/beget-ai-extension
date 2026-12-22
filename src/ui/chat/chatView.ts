@@ -135,7 +135,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private selectionContextTimer?: ReturnType<typeof setTimeout>;
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
-	private includeActiveEditorContext = true;
+	private activeEditorContextBlocked = false;
+	private readonly blockedActiveEditorUris = new Map<
+		string,
+		"sensitive" | "ignored" | "size" | "error"
+	>();
 	private readonly sessionApprovals = new Set<string>();
 	private readonly pendingEdits = new PendingEditsStore();
 	private readonly pendingToolApprovals = new Map<
@@ -209,8 +213,21 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			vscode.window.onDidChangeActiveTextEditor(syncActiveEditorContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
 			vscode.workspace.onDidSaveTextDocument((document) => {
-				if (path.posix.basename(document.uri.path) === ".gitignore") {
+				const savedUri = document.uri.toString();
+				const isGitIgnore = path.posix.basename(document.uri.path) === ".gitignore";
+				if (isGitIgnore) {
 					this.gitIgnoreRulesCache = undefined;
+					this.blockedActiveEditorUris.clear();
+					this.pushEditorContext();
+				} else {
+					const reason = this.blockedActiveEditorUris.get(savedUri);
+					if (reason === "size" || reason === "error") {
+						this.blockedActiveEditorUris.delete(savedUri);
+					}
+				}
+				const activeUri = vscode.window.activeTextEditor?.document.uri.toString();
+				if (!isGitIgnore && activeUri === savedUri) {
+					this.pushEditorContext();
 				}
 			}),
 			vscode.workspace.onDidChangeConfiguration((event) => {
@@ -228,6 +245,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					event.affectsConfiguration("begetAi.reasoningEffort");
 				if (affectsLimits) {
 					this.postLimitsUpdated();
+					this.blockedActiveEditorUris.clear();
+					this.pushEditorContext();
 				} else if (affectsChatConfiguration) {
 					void this.refresh();
 				}
@@ -277,6 +296,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				width: configuration.width,
 				locale: configuration.locale,
 				i18n: configuration.i18n,
+				reasoningEffort: configuration.reasoningEffort,
 			});
 			this.postLimitsUpdated();
 		}
@@ -419,38 +439,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.attachments.delete(message.id);
 				this.postAttachmentsUpdated();
 				break;
-			case "setActiveEditorContext":
-				if (message.enabled) {
-					const target = this.syncLastTextTargetFromActiveEditor();
-					if (!target) {
-						this.includeActiveEditorContext = false;
-					} else {
-						try {
-							const relPath = vscode.workspace
-								.asRelativePath(target.document.uri, false)
-								.replace(/\\/g, "/");
-							const gitIgnoreRules = await this.loadGitIgnoreRules();
-							const stat = await vscode.workspace.fs.stat(target.document.uri);
-							this.includeActiveEditorContext =
-								!isSensitiveContextPath(relPath) &&
-								!isIgnoredByGitIgnore(relPath, gitIgnoreRules) &&
-								stat.size <= CHAT_LIMITS.maxTextChars;
-						} catch {
-							this.includeActiveEditorContext = false;
-						}
-						if (!this.includeActiveEditorContext) {
-							void vscode.window.showWarningMessage(
-								vscode.l10n.t(
-									"This file is excluded from chat context because it is sensitive or too large.",
-								),
-							);
-						}
-					}
-				} else {
-					this.includeActiveEditorContext = false;
-				}
-				this.pushEditorContext();
-				break;
 			case "toolPermissionResponse":
 				if (message.decision === "allow_all") {
 					const pending = this.pendingToolApprovals.get(message.requestId);
@@ -572,6 +560,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				id,
 				kind: attachment.kind,
 				label: attachment.label,
+				relPath: attachment.relPath,
 			})),
 		});
 	}
@@ -611,7 +600,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						this.attachments.set(id, {
 							kind: "file",
 							relPath,
-							label: relPath,
+							label: path.posix.basename(relPath),
 							uri: uri.toString(),
 						});
 					} catch {
@@ -705,6 +694,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.pendingToolApprovals.clear();
 		this.lastTarget = undefined;
 		this.lastTextTarget = undefined;
+		this.activeEditorContextBlocked = false;
 		if (resetSearch) {
 			this.sessionSearchQuery = "";
 		}
@@ -1095,9 +1085,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		reviewSources: ReviewSource[];
 		contextTruncated: boolean;
 	}> {
-		let target = this.includeActiveEditorContext
-			? this.syncLastTextTargetFromActiveEditor()
-			: undefined;
+		let target = this.syncLastTextTargetFromActiveEditor();
 		let codeContext = "";
 		const reviewSources: ReviewSource[] = [];
 		let contextTruncated = false;
@@ -1107,17 +1095,28 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
-				if (
-					isSensitiveContextPath(relPath) ||
-					isIgnoredByGitIgnore(relPath, gitIgnoreRules) ||
-					stat.size > CHAT_LIMITS.maxTextChars
-				) {
-					this.includeActiveEditorContext = false;
+				const reason = isSensitiveContextPath(relPath)
+					? "sensitive"
+					: isIgnoredByGitIgnore(relPath, gitIgnoreRules)
+						? "ignored"
+						: stat.size > CHAT_LIMITS.maxTextChars
+							? "size"
+							: undefined;
+				if (reason) {
+					this.activeEditorContextBlocked = true;
+					this.blockedActiveEditorUris.set(target.document.uri.toString(), reason);
 					target = undefined;
+					this.pushEditorContext();
+				} else {
+					this.activeEditorContextBlocked = false;
+					this.blockedActiveEditorUris.delete(target.document.uri.toString());
 					this.pushEditorContext();
 				}
 			} catch {
-				this.includeActiveEditorContext = false;
+				this.activeEditorContextBlocked = true;
+				if (target) {
+					this.blockedActiveEditorUris.set(target.document.uri.toString(), "error");
+				}
 				target = undefined;
 				this.pushEditorContext();
 			}
@@ -1446,7 +1445,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	private getInitialAgentContextPaths(): string[] {
 		const paths = new Set<string>();
-		if (this.includeActiveEditorContext) {
+		if (!this.activeEditorContextBlocked) {
 			const target = this.lastTextTarget ?? this.syncLastTextTargetFromActiveEditor();
 			if (target) {
 				paths.add(vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/"));
@@ -1814,6 +1813,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.post({
 			type: "hydrate",
 			activeModel: this.activeModelCode,
+			reasoningEffort: getReasoningEffort(this.context),
 			maxTokens: getMaxTokens(),
 			maxContextTokens: getMaxContextTokens(),
 			maxAgentIterations: getMaxAgentIterations(),
@@ -1859,13 +1859,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			return;
 		}
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
+		const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
+		const selected = !this.activeEditorContextBlocked;
 		const sel = target.selection;
 		if (sel.isEmpty) {
 			this.post({
 				type: "contextUpdate",
 				label: fileName,
 				fileName,
-				selected: this.includeActiveEditorContext,
+				relPath,
+				selected,
 			});
 			return;
 		}
@@ -1876,7 +1879,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			type: "contextUpdate",
 			label: `${fileName}:${range}`,
 			fileName,
-			selected: this.includeActiveEditorContext,
+			relPath,
+			selected,
 		});
 	}
 
@@ -1896,8 +1900,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				selection: editor.selection,
 				documentVersion: editor.document.version,
 			};
+		} else if (!editor) {
+			return undefined;
 		}
-		return this.getLastTextTarget();
+		const fallback = this.getLastTextTarget();
+		this.activeEditorContextBlocked = fallback
+			? this.blockedActiveEditorUris.has(fallback.document.uri.toString())
+			: false;
+		return fallback;
 	}
 
 	dispose(): void {
