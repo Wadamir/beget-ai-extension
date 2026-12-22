@@ -21,6 +21,7 @@ import {
 	normalizeBudgetIncreaseArgs,
 	shouldRetryFinalWithoutTools,
 	shouldOfferLimitEscalation,
+	toToolFailure,
 } from "./agentRunnerPure";
 
 export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
@@ -31,6 +32,7 @@ export type AgentEvent =
 	| { type: "tool_call"; id: string; name: string; args: string }
 	| { type: "tool_result"; id: string; ok: boolean; content: string }
 	| { type: "permission_denied"; name: string }
+	| { type: "dirty"; name: string; statusKind: "blocked" | "pending" }
 	| { type: "pendingEditsUpdated" };
 
 export interface AgentRunResult {
@@ -62,6 +64,7 @@ export interface AgentRunOptions {
 		call: ChatToolCall,
 		args: Record<string, unknown>,
 	) => Promise<AgentApprovalDecision>;
+	requestPathApproval: (relPath: string, reason: string, diff: string) => Promise<boolean>;
 	onBudgetIncrease?: (
 		additionalIterations: number,
 		additionalTokens: number,
@@ -475,15 +478,20 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						if (call.function.name !== "request_budget_increase") {
 							context.callsRemaining -= 1;
 						}
-						toolResult = await tool.execute(args, context, {
-							diffPreview: options.diffPreview,
-							pendingEdits: options.pendingEdits,
-							onPendingEditsUpdated: () => {
-								options.onEvent({
-									type: "pendingEditsUpdated",
-								});
-							},
-						});
+						try {
+							toolResult = await tool.execute(args, context, {
+								diffPreview: options.diffPreview,
+								pendingEdits: options.pendingEdits,
+								onPendingEditsUpdated: () => {
+									options.onEvent({
+										type: "pendingEditsUpdated",
+									});
+								},
+								requestPathApproval: options.requestPathApproval,
+							});
+						} catch (error) {
+							toolResult = toToolFailure(error);
+						}
 						if (call.function.name === "request_budget_increase") {
 							manualBudgetIncreaseUsed = true;
 							const { additionalIterations, additionalResponseTokens } = normalizeBudgetIncreaseArgs(args);
@@ -494,19 +502,42 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					if (call.function.name !== "request_budget_increase") {
 						context.callsRemaining -= 1;
 					}
-					toolResult = await tool.execute(args, context, {
-						diffPreview: options.diffPreview,
-						pendingEdits: options.pendingEdits,
-						onPendingEditsUpdated: () => {
-							options.onEvent({
-								type: "pendingEditsUpdated",
-							});
-						},
-					});
+					try {
+						toolResult = await tool.execute(args, context, {
+							diffPreview: options.diffPreview,
+							pendingEdits: options.pendingEdits,
+							onPendingEditsUpdated: () => {
+								options.onEvent({
+									type: "pendingEditsUpdated",
+								});
+							},
+							requestPathApproval: options.requestPathApproval,
+						});
+					} catch (error) {
+						toolResult = toToolFailure(error);
+					}
 				}
 
 				if (toolResult.charsConsumed) {
 					context.charsRemaining = Math.max(0, context.charsRemaining - toolResult.charsConsumed);
+				}
+				if (
+					call.function.name === "propose_edit" &&
+					!toolResult.ok &&
+					toolResult.reason === "permission_denied"
+				) {
+					options.onEvent({ type: "permission_denied", name: call.function.name });
+				}
+				if (
+					call.function.name === "propose_edit" &&
+					!toolResult.ok &&
+					(toolResult.reason === "dirty" || toolResult.reason === "dirty_pending")
+				) {
+					options.onEvent({
+						type: "dirty",
+						name: call.function.name,
+						statusKind: toolResult.reason === "dirty_pending" ? "pending" : "blocked",
+					});
 				}
 				if (call.function.name === "propose_edit" && toolResult.ok) {
 					readCache.clear();
@@ -516,7 +547,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 							: undefined;
 					if (relPath) {
 						const resolved = await resolveSafeUri(relPath, context);
-						if (resolved) {
+						if (resolved.ok) {
 							context.initialContextPaths.delete(resolved.relPath);
 						}
 					}

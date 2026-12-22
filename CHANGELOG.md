@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Protected `.git`, `.hg`, and `.svn` metadata from Agent reads and writes.
+- Added path-scoped confirmation for protected configuration and executable files.
+- Masked credentials in Git remote URLs returned to the AI provider.
+
 ## 2.0.0
 
 - Added an autonomous **Agent** mode with workspace tools, approval controls, iteration budgets, and read-character limits.

@@ -52,9 +52,11 @@ import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
+	maskGitCredentials,
 	parseGitIgnoreRules,
 } from "../../utils/contextSecurity";
-import { EXCLUDED_WORKSPACE_GLOB, hasExcludedWorkspaceFolder } from "../../utils/workspaceFiles";
+import { classifyPath } from "../../utils/pathPolicy";
+import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import { ChatMode, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 import { PendingEditsStore } from "../../agent/pendingEdits";
 
@@ -1116,7 +1118,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
-				const reason = isSensitiveContextPath(relPath)
+				const reason = classifyPath(relPath, "read") === "deny"
+					? "sensitive"
+					: isSensitiveContextPath(relPath)
 					? "sensitive"
 					: isIgnoredByGitIgnore(relPath, gitIgnoreRules)
 						? "ignored"
@@ -1183,7 +1187,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					truncated,
 					kind: isSelection ? "selection" : "file",
 				});
-				codeContext += `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${code}\n\`\`\``;
+				const maskedCode = maskGitCredentials(code);
+				codeContext += `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${maskedCode}\n\`\`\``;
 			}
 		} else {
 			this.lastTarget = undefined;
@@ -1245,7 +1250,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					);
 					for (const uri of found) {
 						const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
-						if (relPath.startsWith(`${attachment.relPath}/`) && !hasExcludedWorkspaceFolder(relPath)) {
+						if (
+							relPath.startsWith(`${attachment.relPath}/`) &&
+							classifyPath(relPath, "read") !== "deny"
+						) {
 							uris.push(uri);
 						}
 					}
@@ -1257,7 +1265,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						continue;
 					}
 					processedFiles.add(relPath);
-					if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
+					if (
+						classifyPath(relPath, "read") === "deny" ||
+						isSensitiveContextPath(relPath) ||
+						isIgnoredByGitIgnore(relPath, gitIgnoreRules)
+					) {
 						continue;
 					}
 					const extension = path.posix.extname(relPath).toLowerCase();
@@ -1284,7 +1296,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						}
 						const attachmentTruncated = truncatedContent !== originalContent;
 						attachmentTokens += estimateTextTokens(content);
-						codeContext += `\n\nAttachment: ${relPath}\n${content}`;
+						codeContext += `\n\nAttachment: ${relPath}\n${maskGitCredentials(content)}`;
 						const attachmentLineCount = content
 							.split(/\r\n|\r|\n/)
 							.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length;
@@ -1520,6 +1532,28 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		});
 	}
 
+	private async requestPathApproval(
+		relPath: string,
+		reason: string,
+		diff: string,
+	): Promise<boolean> {
+		const approvalKey = `propose_edit:${relPath}`;
+		const decision = await new Promise<AgentApprovalDecision>((resolve) => {
+			this.pendingToolApprovals.set(approvalKey, {
+				toolName: "propose_edit",
+				resolve,
+			});
+			this.post({
+				type: "toolPermissionRequest",
+				requestId: approvalKey,
+				name: "propose_edit",
+				path: relPath,
+				arguments: JSON.stringify({ reason, diff }),
+			});
+		});
+		return decision === "allow";
+	}
+
 	private async runAgentMessage(args: {
 		service: BegetAiService;
 		requestSessionId: string;
@@ -1578,6 +1612,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			),
 			log: (message) => this.output.logInfo(`[agent] ${message}`),
 			requestApproval: (call, toolArgs) => this.requestToolApproval(call, toolArgs),
+			requestPathApproval: (relPath, reason, diff) =>
+				this.requestPathApproval(relPath, reason, diff),
 			onEvent: (event) => {
 				if (this.sessions.activeSession?.id !== args.requestSessionId) {
 					return;
@@ -1613,6 +1649,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.post({
 						type: "agentStatus",
 						text: `Tool denied: ${event.name}`,
+					});
+				} else if (event.type === "dirty") {
+					this.post({
+						type: "agentStatus",
+						text:
+							event.statusKind === "pending"
+								? "Edit saved; confirm Keep or Revert in the panel."
+								: "File changed or could not be saved. Please save or close the file and retry.",
 					});
 				} else if (event.type === "pendingEditsUpdated") {
 					this.postPendingEditsUpdated();

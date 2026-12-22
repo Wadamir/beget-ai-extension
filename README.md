@@ -134,6 +134,7 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
 | `begetAi.agent.maxIterations` | `15`                      | Maximum model/tool iterations in Agent mode |
 | `begetAi.agent.maxReadChars` | `200000`                   | Maximum total characters read by Agent tools |
+| `begetAi.agent.confirmEdits` | `protected` | Edit confirmation mode: `never`, `protected`, or `always` |
 | `begetAi.systemPrompt`   | Senior engineer prompt        | Base system instruction for chat requests |
 | `begetAi.debugNetwork`   | `false`                        | Log raw Beget AI network chunks |
 | `begetAi.maxChatSessions` | `50`                          | Maximum saved chat sessions (1-500) |

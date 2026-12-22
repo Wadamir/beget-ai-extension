@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "2.0.16",
+	"version": "2.1.0",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -187,6 +187,13 @@
 					"maximum": 1000000,
 					"default": 200000,
 					"description": "Maximum total characters read by Agent mode tools"
+				},
+				"begetAi.agent.confirmEdits": {
+					"type": "string",
+					"enum": ["never", "protected", "always"],
+					"default": "protected",
+					"scope": "window",
+					"description": "Control explicit confirmation for agent file edits"
 				},
 				"begetAi.debugNetwork": {
 					"type": "boolean",

@@ -6,10 +6,12 @@ import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
+	maskGitCredentials,
 } from "../utils/contextSecurity";
+import { classifyPath, PathAccessMode } from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
-import { normalizeBudgetIncreaseArgs } from "./agentRunnerPure";
+import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
 
 export interface AgentToolSpec {
 	name: string;
@@ -32,12 +34,14 @@ export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
 	pendingEdits: PendingEditsStore;
 	onPendingEditsUpdated: () => void;
+	requestPathApproval: (relPath: string, reason: string, diff: string) => Promise<boolean>;
 }
 
 export interface AgentToolResult {
 	ok: boolean;
 	content: string;
 	charsConsumed?: number;
+	reason?: "outside" | "sensitive" | "denied" | "not_found" | "dirty" | "dirty_pending" | "permission_denied";
 }
 
 export interface AgentTool {
@@ -67,10 +71,27 @@ function normalizeRelativePath(value: unknown): string | undefined {
 export async function resolveSafeUri(
 	value: unknown,
 	context: AgentToolContext,
-): Promise<{ uri: vscode.Uri; relPath: string } | undefined> {
+	mode: PathAccessMode = "read",
+): Promise<
+	| { ok: true; uri: vscode.Uri; relPath: string }
+	| {
+			ok: false;
+			reason: "outside" | "sensitive" | "denied" | "not_found" | "needsConfirm";
+			uri?: vscode.Uri;
+			relPath?: string;
+	  }
+> {
 	const relPath = normalizeRelativePath(value);
 	if (!relPath) {
-		return undefined;
+		return { ok: false, reason: "outside" };
+	}
+	const initialClassification = classifyPath(relPath, mode);
+	if (initialClassification === "deny") {
+		return { ok: false, reason: "denied" };
+	}
+	if (initialClassification === "confirm" && mode === "write") {
+		const unresolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...relPath.split("/"));
+		return { ok: false, reason: "needsConfirm", uri: unresolvedUri, relPath };
 	}
 	let resolvedRelPath = relPath;
 	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
@@ -87,7 +108,11 @@ export async function resolveSafeUri(
 		}
 	}
 	if (!exists) {
-		return undefined;
+		return { ok: false, reason: "not_found" };
+	}
+	const resolvedClassification = classifyPath(resolvedRelPath, mode);
+	if (resolvedClassification === "deny") {
+		return { ok: false, reason: "denied" };
 	}
 	if (resolvedUri.scheme === "file") {
 		try {
@@ -98,19 +123,36 @@ export async function resolveSafeUri(
 				relativePath.startsWith(`..${path.sep}`) ||
 				path.isAbsolute(relativePath)
 			) {
-				return undefined;
+				return { ok: false, reason: "outside" };
+			}
+			const realRel = relativePath.split(path.sep).join("/");
+			const realClassification = classifyPath(realRel, mode);
+			if (realClassification === "deny") {
+				return { ok: false, reason: "denied" };
+			}
+			if (realClassification === "confirm") {
+				return {
+					ok: false,
+					reason: "needsConfirm",
+					uri: resolvedUri,
+					relPath: resolvedRelPath,
+				};
 			}
 		} catch {
-			return undefined;
+			return { ok: false, reason: "outside" };
 		}
 	}
 	if (
 		isSensitiveContextPath(resolvedRelPath) ||
 		isIgnoredByGitIgnore(resolvedRelPath, context.gitIgnoreRules)
 	) {
-		return undefined;
+		return { ok: false, reason: "sensitive" };
+	}
+	if (resolvedClassification === "confirm") {
+		return { ok: false, reason: "needsConfirm", uri: resolvedUri, relPath: resolvedRelPath };
 	}
 	return {
+		ok: true,
 		uri: resolvedUri,
 		relPath: resolvedRelPath,
 	};
@@ -118,6 +160,21 @@ export async function resolveSafeUri(
 
 function truncate(text: string, limit: number): string {
 	return text.length > limit ? `${text.slice(0, limit)}\n…[truncated]` : text;
+}
+
+function accessDeniedResult(
+	reason: "outside" | "sensitive" | "denied" | "not_found",
+	charsConsumed?: number,
+): AgentToolResult {
+	const content =
+		reason === "outside"
+			? "Access denied: the path is outside the workspace."
+			: reason === "sensitive"
+				? "Access denied: this is a sensitive or ignored path."
+				: reason === "not_found"
+					? "File not found: the path does not exist inside the workspace."
+					: "Access denied: this path is protected.";
+	return { ok: false, content, charsConsumed, reason };
 }
 
 function truncateToolText(text: string, limit: number): { content: string; charsConsumed: number } {
@@ -161,11 +218,10 @@ const readFile: AgentTool = {
 	requiresApproval: false,
 	execute: async (args, context) => {
 		const resolved = await resolveSafeUri(args.path, context);
-		if (!resolved) {
-			return {
-				ok: false,
-				content: "Access denied: path is outside the workspace, ignored, or sensitive.",
-			};
+		if (!resolved.ok) {
+			return resolved.reason === "needsConfirm"
+				? { ok: false, content: "Access denied: this path requires confirmation." }
+				: accessDeniedResult(resolved.reason);
 		}
 		const hasRequestedRange = typeof args.startLine === "number" || typeof args.endLine === "number";
 		if (!hasRequestedRange && context.initialContextPaths.has(resolved.relPath)) {
@@ -194,7 +250,7 @@ const readFile: AgentTool = {
 			new vscode.Position(from - 1, 0),
 			document.lineAt(to - 1).range.end,
 		);
-		const text = document.getText(range);
+		const text = maskGitCredentials(document.getText(range));
 		if (context.charsRemaining <= 0) {
 			return { ok: false, content: "The agent read-character budget has been exhausted." };
 		}
@@ -239,6 +295,9 @@ const listFiles: AgentTool = {
 			}
 			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			if (dir && relPath !== dir && !relPath.startsWith(`${dir}/`)) {
+				continue;
+			}
+			if (classifyPath(relPath, "read") === "deny") {
 				continue;
 			}
 			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
@@ -303,6 +362,9 @@ const searchText: AgentTool = {
 				break;
 			}
 			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
+			if (classifyPath(relPath, "read") === "deny") {
+				continue;
+			}
 			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
 				continue;
 			}
@@ -313,7 +375,7 @@ const searchText: AgentTool = {
 			for (let line = 0; line < document.lineCount && hits.length < maxResults; line += 1) {
 				const text = document.lineAt(line).text;
 				if (pattern.test(text)) {
-					hits.push(`${relPath}:${line + 1}: ${text.slice(0, 200)}`);
+					hits.push(`${relPath}:${line + 1}: ${maskGitCredentials(text).slice(0, 200)}`);
 				}
 			}
 			if (hits.length >= maxResults) {
@@ -342,14 +404,14 @@ const getDiagnostics: AgentTool = {
 		const expectedPath =
 			typeof args.path === "string" ? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "") : undefined;
 		const safeExpected = expectedPath ? await resolveSafeUri(expectedPath, context) : undefined;
-		if (expectedPath && !safeExpected) {
-			return {
-				ok: false,
-				content: "The requested path was rejected or not found.",
-				charsConsumed: "The requested path was rejected or not found.".length,
-			};
+		if (expectedPath && (!safeExpected || !safeExpected.ok)) {
+			if (safeExpected && safeExpected.reason !== "needsConfirm") {
+				const result = accessDeniedResult(safeExpected.reason);
+				return { ...result, charsConsumed: result.content.length };
+			}
+			return { ok: false, content: "The requested path was rejected or not found." };
 		}
-		const all = safeExpected
+		const all = safeExpected?.ok
 			? [[safeExpected.uri, vscode.languages.getDiagnostics(safeExpected.uri)] as const]
 			: vscode.languages.getDiagnostics();
 		const lines: string[] = [];
@@ -363,13 +425,13 @@ const getDiagnostics: AgentTool = {
 			}
 			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			const safeUri = await resolveSafeUri(relPath, context);
-			if (!safeUri || (safeExpected && safeUri.relPath !== safeExpected.relPath)) {
+			if (!safeUri.ok || (safeExpected?.ok && safeUri.relPath !== safeExpected.relPath)) {
 				continue;
 			}
 			for (const diagnostic of diagnostics) {
 				const severity = vscode.DiagnosticSeverity[diagnostic.severity];
 				lines.push(
-					`${safeUri.relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${diagnostic.message}`,
+					`${safeUri.relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${maskGitCredentials(diagnostic.message)}`,
 				);
 			}
 		}
@@ -419,6 +481,42 @@ const requestBudgetIncrease: AgentTool = {
 	},
 };
 
+function buildPreviewDiff(relPath: string, originalText: string, proposedText: string): string {
+	if (originalText === proposedText) {
+		return `--- a/${relPath}\n+++ b/${relPath}\n`;
+	}
+	const originalLines = originalText.split(/\r\n|\r|\n/);
+	const proposedLines = proposedText.split(/\r\n|\r|\n/);
+	const oldCount = originalLines.length;
+	const newCount = proposedLines.length;
+	let prefix = 0;
+	while (
+		prefix < originalLines.length &&
+		prefix < proposedLines.length &&
+		originalLines[prefix] === proposedLines[prefix]
+	) {
+		prefix += 1;
+	}
+	let oldSuffix = originalLines.length;
+	let newSuffix = proposedLines.length;
+	while (
+		oldSuffix > prefix &&
+		newSuffix > prefix &&
+		originalLines[oldSuffix - 1] === proposedLines[newSuffix - 1]
+	) {
+		oldSuffix -= 1;
+		newSuffix -= 1;
+	}
+	const lines = [
+		`--- a/${relPath}`,
+		`+++ b/${relPath}`,
+		`@@ -${prefix + 1},${oldCount - prefix - (originalLines.length - oldSuffix)} +${prefix + 1},${newCount - prefix - (proposedLines.length - newSuffix)} @@`,
+		...originalLines.slice(prefix, oldSuffix).map((line) => `-${line}`),
+		...proposedLines.slice(prefix, newSuffix).map((line) => `+${line}`),
+	];
+	return lines.join("\n");
+}
+
 const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
@@ -449,17 +547,45 @@ const proposeEdit: AgentTool = {
 	},
 	requiresApproval: false,
 	execute: async (args, context, extra) => {
-		const resolved = await resolveSafeUri(args.path, context);
-		if (!resolved) {
-			return {
-				ok: false,
-				content: "Access denied: path is outside the workspace, ignored, or sensitive.",
-			};
+		const resolved = await resolveSafeUri(args.path, context, "write");
+		const needsConfirm = resolved.ok ? false : resolved.reason === "needsConfirm";
+		if (!resolved.ok) {
+			if (resolved.reason !== "needsConfirm") {
+				if (resolved.reason === "not_found") {
+					return {
+						ok: false,
+						content:
+							"Cannot edit: the file does not exist inside the workspace (this tool cannot create new files).",
+						reason: "not_found",
+					};
+				}
+				return accessDeniedResult(resolved.reason);
+			}
 		}
 		if (typeof args.content !== "string") {
 			return { ok: false, content: "The complete replacement content is required." };
 		}
-		const document = await openTextDocument(resolved.uri);
+		if (!resolved.ok && (!resolved.uri || !resolved.relPath)) {
+			return { ok: false, content: "The edit requires confirmation." };
+		}
+		const resolvedUri = resolved.ok ? resolved.uri : resolved.uri!;
+		const resolvedRelPath = resolved.ok ? resolved.relPath : resolved.relPath!;
+		const confirmMode = vscode.workspace
+			.getConfiguration("begetAi")
+			.get<"never" | "protected" | "always">("agent.confirmEdits", "protected");
+		const shouldConfirm =
+			confirmMode === "always" || (confirmMode === "protected" && needsConfirm);
+		const openDocumentBeforeApproval = vscode.workspace.textDocuments.find(
+			(document) => document.uri.toString() === resolvedUri.toString(),
+		);
+		if (openDocumentBeforeApproval?.isDirty) {
+			return {
+				ok: false,
+				content: "File has unsaved changes in the editor. Please save it before applying edits.",
+				reason: "dirty",
+			};
+		}
+		const document = await openTextDocument(resolvedUri);
 		if (!document) {
 			return { ok: false, content: "File not found." };
 		}
@@ -469,10 +595,10 @@ const proposeEdit: AgentTool = {
 		if (hasStartLine !== hasEndLine) {
 			return { ok: false, content: "startLine and endLine must be provided together." };
 		}
-		const existing = extra.pendingEdits.get(resolved.relPath);
+		const existing = extra.pendingEdits.get(resolvedRelPath);
 		let proposedText = existing?.proposedContent ?? fullText;
 		if (hasStartLine && hasEndLine) {
-			const baseDocument = await openTextDocument(resolved.uri);
+			const baseDocument = await openTextDocument(resolvedUri);
 			const baseLineCount = (existing?.proposedContent ?? baseDocument?.getText() ?? fullText).split(
 				/\r\n|\r|\n/,
 			).length;
@@ -485,22 +611,134 @@ const proposeEdit: AgentTool = {
 		} else {
 			proposedText = args.content;
 		}
-		const edit = await extra.pendingEdits.applyWithTracking(
-			resolved.uri,
-			resolved.relPath,
-			proposedText,
-		);
+		if (shouldConfirm) {
+			const diff = buildPreviewDiff(resolvedRelPath, fullText, proposedText);
+			const approved = await extra.requestPathApproval(
+				resolvedRelPath,
+				needsConfirm ? "protected" : "any",
+				diff,
+			);
+			if (!approved) {
+				return {
+					ok: false,
+					content: "The user denied this edit.",
+					reason: "permission_denied",
+				};
+			}
+			const currentDocument = vscode.workspace.textDocuments.find(
+				(document) => document.uri.toString() === resolvedUri.toString(),
+			);
+			if (
+				currentDocument &&
+				(currentDocument.isDirty || currentDocument.getText() !== fullText)
+			) {
+				return {
+					ok: false,
+					reason: "dirty",
+					content:
+						"File changed while waiting for approval. Please save or retry.",
+				};
+			}
+			if (fullText === proposedText) {
+				return {
+					ok: true,
+					content: `No changes were needed for ${resolvedRelPath}.`,
+				};
+			}
+			try {
+				await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(proposedText, "utf8"));
+			} catch {
+				return toToolFailure(new Error("Could not save the approved edit."));
+			}
+			const openDocumentAfterWrite = await openTextDocument(resolvedUri);
+			if (openDocumentAfterWrite && openDocumentAfterWrite.getText() !== proposedText) {
+				const workspaceEdit = new vscode.WorkspaceEdit();
+				const fullRange = new vscode.Range(
+					openDocumentAfterWrite.positionAt(0),
+					openDocumentAfterWrite.positionAt(openDocumentAfterWrite.getText().length),
+				);
+				workspaceEdit.replace(resolvedUri, fullRange, proposedText);
+				const synced = await vscode.workspace.applyEdit(workspaceEdit);
+				if (!synced) {
+					try {
+						await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(fullText, "utf8"));
+					} catch (error) {
+						return toToolFailure(error);
+					}
+					const reloadedDocument = await openTextDocument(resolvedUri);
+					const bufferMatchesOriginal = reloadedDocument
+						? reloadedDocument.getText() === fullText
+						: true;
+					return bufferMatchesOriginal
+						? {
+								ok: false,
+								reason: "dirty",
+								content:
+									"Disk changes were reverted and the open editor buffer already matches the original content.",
+							}
+						: {
+								ok: false,
+								reason: "dirty",
+								content:
+									"Disk changes were reverted, but the open editor buffer could not be synchronized. Save or close the tab before retrying.",
+							};
+				}
+				const saved = await openDocumentAfterWrite.save();
+				if (!saved) {
+					extra.pendingEdits.setEdit(
+						resolvedRelPath,
+						resolvedUri,
+						fullText,
+						proposedText,
+					);
+					extra.onPendingEditsUpdated();
+					return {
+						ok: false,
+						reason: "dirty_pending",
+						content:
+							"Saved to disk, but the editor buffer could not be saved automatically; use Keep or Revert in the panel.",
+					};
+				}
+			}
+			const edit = extra.pendingEdits.setEdit(
+				resolvedRelPath,
+				resolvedUri,
+				fullText,
+				proposedText,
+			);
+			extra.onPendingEditsUpdated();
+			return {
+				ok: true,
+				content: `Saved ${resolvedRelPath} after approval (+${edit.addedLines} -${edit.removedLines}).`,
+			};
+		}
+		if (document.isDirty) {
+			return {
+				ok: false,
+				reason: "dirty",
+				content: "File has unsaved changes in the editor. Please save it before applying edits.",
+			};
+		}
+		let edit;
+		try {
+			edit = await extra.pendingEdits.applyWithTracking(
+				resolvedUri,
+				resolvedRelPath,
+				proposedText,
+			);
+		} catch (error) {
+			return toToolFailure(error);
+		}
 		extra.onPendingEditsUpdated();
-		await vscode.window.showTextDocument(resolved.uri, { preview: false });
 		if (!edit) {
 			return {
 				ok: true,
-				content: `No changes were needed for ${resolved.relPath}.`,
+				content: `No changes were needed for ${resolvedRelPath}.`,
 			};
 		}
 		return {
 			ok: true,
-			content: `Applied ${resolved.relPath} immediately (+${edit.addedLines} -${edit.removedLines}).`,
+			content: `Applied ${resolvedRelPath} immediately (+${edit.addedLines} -${edit.removedLines}).`,
 		};
 	},
 };

@@ -24,7 +24,9 @@ import {
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
 	parseGitIgnoreRules,
+	maskGitCredentials,
 } from "../utils/contextSecurity";
+import { classifyPath } from "../utils/pathPolicy";
 import { countLineChanges } from "../agent/pendingEditsPure";
 import {
 	appendAnswerChunk,
@@ -37,6 +39,7 @@ import {
 	normalizeBudgetIncreaseArgs,
 	shouldRetryFinalWithoutTools,
 	shouldOfferLimitEscalation,
+	toToolFailure,
 } from "../services/agentRunnerPure";
 
 test("markTruncatedAnswer adds a consistent localized marker", () => {
@@ -289,10 +292,156 @@ test("formatReviewAnalysisInstruction requires the agent to state analyzed files
 
 test("context security rejects secret filenames", () => {
 	assert.equal(isSensitiveContextPath(".env"), true);
+	assert.equal(isSensitiveContextPath(".env.local"), true);
+	assert.equal(isSensitiveContextPath("secrets.json"), true);
 	assert.equal(isSensitiveContextPath("config/.env.production"), true);
 	assert.equal(isSensitiveContextPath("keys/id_rsa"), true);
 	assert.equal(isSensitiveContextPath("certs/server.pem"), true);
 	assert.equal(isSensitiveContextPath("src/index.ts"), false);
+});
+
+test("path policy denies git metadata for reads and writes", () => {
+	assert.equal(classifyPath(".git/config", "read"), "deny");
+	assert.equal(classifyPath(".git", "read"), "deny");
+	assert.equal(classifyPath("project/.git/config", "write"), "deny");
+	assert.equal(classifyPath(".hg/data", "read"), "deny");
+	assert.equal(classifyPath(".svn/entries", "read"), "deny");
+});
+
+test("path policy requires confirmation for protected writes", () => {
+	assert.equal(classifyPath(".vscode/tasks.json", "write"), "confirm");
+	assert.equal(classifyPath(".github/workflows/ci.yml", "write"), "confirm");
+	assert.equal(classifyPath("package.json", "write"), "confirm");
+	assert.equal(classifyPath("package-lock.json", "write"), "confirm");
+	assert.equal(classifyPath("scripts/deploy.sh", "write"), "confirm");
+	assert.equal(classifyPath("Dockerfile.prod", "write"), "confirm");
+});
+
+test("path policy keeps protected reads and normal writes separate", () => {
+	assert.equal(classifyPath(".vscode/settings.json", "read"), "allow");
+	assert.equal(classifyPath("README.md", "write"), "allow");
+	assert.equal(classifyPath("src/index.ts", "read"), "allow");
+});
+
+test("path policy normalizes case and Windows path tricks", () => {
+	assert.equal(classifyPath(".GIT/config", "read"), "deny");
+	assert.equal(classifyPath(".Vscode/tasks.json", "write"), "confirm");
+	assert.equal(classifyPath(".git./config", "read"), "deny");
+	assert.equal(classifyPath(".git /config", "read"), "deny");
+	assert.equal(classifyPath("folder\\\\.GITHUB\\\\workflow.yml", "write"), "confirm");
+});
+
+test("context credential mask replaces git remote passwords and tokens", () => {
+	assert.equal(
+		maskGitCredentials("url=https://user:secret-token@example.com/org/repo.git"),
+		"url=https://***@example.com/org/repo.git",
+	);
+	assert.equal(
+		maskGitCredentials("url=https://ghp_1234567890abcdef@example.com/org/repo.git"),
+		"url=https://***@example.com/org/repo.git",
+	);
+	assert.equal(
+		maskGitCredentials("url=https://oauth2:ghp_1234567890abcdef@example.com/org/repo.git"),
+		"url=https://***@example.com/org/repo.git",
+	);
+	assert.equal(
+		maskGitCredentials("url=https://git@example.com/org/repo.git"),
+		"url=https://git@example.com/org/repo.git",
+	);
+	assert.equal(
+		maskGitCredentials("url=https://user@example.com/org/repo.git"),
+		"url=https://user@example.com/org/repo.git",
+	);
+	assert.equal(
+		maskGitCredentials("url=https://example.com/org/repo.git"),
+		"url=https://example.com/org/repo.git",
+	);
+});
+
+test("path policy recalculates protected targets for symlink-relative paths", () => {
+	assert.equal(classifyPath(".git/config", "read"), "deny");
+	assert.equal(classifyPath(".vscode/tasks.json", "write"), "confirm");
+	assert.equal(classifyPath("package.json", "write"), "confirm");
+	assert.equal(classifyPath("docs/config", "read"), "allow");
+});
+
+test("approved edits use direct filesystem save instead of a dirty buffer", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /workspace\.fs\.writeFile\(resolvedUri/);
+	assert.doesNotMatch(source.slice(source.indexOf("if (shouldConfirm)")), /showTextDocument/);
+});
+
+test("approved edits reject open dirty documents before direct write", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /workspace\.textDocuments\.find/);
+	assert.match(source, /openDocumentBeforeApproval\?\.isDirty/);
+	assert.match(source, /Please save it before applying edits/);
+	assert.match(source, /currentDocument\.isDirty/);
+	assert.match(source, /currentDocument\.getText\(\) !== fullText/);
+	assert.match(source, /File changed while waiting for approval/);
+	assert.match(source, /Disk changes were reverted/);
+	assert.match(source, /Disk changes were reverted, but the open editor buffer/);
+	assert.match(source, /Saved to disk, but the editor buffer could not be saved automatically/);
+});
+
+test("dirty pending edits show Keep or Revert instead of retry guidance", () => {
+	const toolsSource = readFileSync("src/services/agentTools.ts", "utf8");
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	const chatSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(
+		toolsSource,
+		/reason: "dirty_pending"[\s\S]*?Saved to disk, but the editor buffer could not be saved automatically/,
+	);
+	assert.match(
+		toolsSource,
+		/reason: "dirty",[\r\n\s]+content:[\r\n\s]+"File changed while waiting for approval/,
+	);
+	assert.match(runnerSource, /statusKind: toolResult\.reason === "dirty_pending" \? "pending" : "blocked"/);
+	assert.match(chatSource, /Edit saved; confirm Keep or Revert in the panel/);
+});
+
+test("agent runner converts tool exceptions into tool failures", () => {
+	const source = readFileSync("src/services/agentRunner.ts", "utf8");
+	const executeIndex = source.indexOf("toolResult = await tool.execute(");
+	assert.ok(executeIndex > -1);
+	const tryIndex = source.lastIndexOf("try {", executeIndex);
+	const catchIndex = source.indexOf("} catch (error)", executeIndex);
+	const failureIndex = source.indexOf("toolResult = toToolFailure(error)", executeIndex);
+	assert.ok(tryIndex > -1);
+	assert.ok(catchIndex > executeIndex);
+	assert.ok(failureIndex > catchIndex);
+	assert.deepEqual(toToolFailure(new Error("https://ghp_1234567890abcdef@example.com failed")), {
+		ok: false,
+		content: "https://***@example.com failed",
+	});
+	assert.deepEqual(
+		toToolFailure(Object.assign(new Error("Failed to save"), { reason: "dirty" })),
+		{ ok: false, content: "Failed to save", reason: "dirty" },
+	);
+	assert.equal(toToolFailure(new Error("x".repeat(1_200))).content.length, 1_000);
+});
+
+test("path access failures have reason-specific public messages", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /the path is outside the workspace/);
+	assert.match(source, /this is a sensitive or ignored path/);
+	assert.match(source, /this path is protected/);
+	assert.match(source, /the path does not exist inside the workspace/);
+});
+
+test("revert saves directly after a successful workspace edit", () => {
+	const source = readFileSync("src/agent/pendingEdits.ts", "utf8");
+	assert.match(source, /if \(!applied\)/);
+	assert.match(source, /return await document\.save\(\)/);
+	assert.match(source, /document\.isDirty/);
+});
+
+test("applyWithTracking rejects dirty buffers and saves successful edits", () => {
+	const source = readFileSync("src/agent/pendingEdits.ts", "utf8");
+	assert.match(source, /if \(document\.isDirty\)/);
+	assert.match(source, /reason: "dirty"/);
+	assert.match(source, /const saved = await document\.save\(\)/);
+	assert.match(source, /if \(!saved\)/);
 });
 
 test("countLineChanges trims unchanged boundaries and counts LCS changes", () => {

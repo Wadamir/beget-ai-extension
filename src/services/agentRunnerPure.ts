@@ -1,3 +1,5 @@
+import { maskGitCredentials } from "../utils/contextSecurity";
+
 export interface AgentLimitToolCall {
 	id: string;
 	function: {
@@ -10,6 +12,25 @@ export interface AgentLimitMessage {
 	content: string | null;
 	tool_calls?: AgentLimitToolCall[];
 	tool_call_id?: string;
+}
+
+export function toToolFailure(error: unknown): {
+	ok: false;
+	content: string;
+	reason?: "dirty" | "dirty_pending";
+} {
+	const text = error instanceof Error ? error.message : String(error);
+	const rawReason = (error as { reason?: unknown })?.reason;
+	const reason =
+		rawReason === "dirty" || rawReason === "dirty_pending"
+			? (rawReason as "dirty" | "dirty_pending")
+			: undefined;
+	const masked = maskGitCredentials(text);
+	return {
+		ok: false,
+		content: masked.slice(0, 1_000),
+		...(reason ? { reason } : {}),
+	};
 }
 
 export function appendAnswerChunk(prefix: string, chunk: string): string {

@@ -49,6 +49,12 @@ export class AgentEditTracker {
 		newContent: string,
 	): Promise<PendingFileEdit | undefined> {
 		const document = await vscode.workspace.openTextDocument(uri);
+		if (document.isDirty) {
+			throw Object.assign(
+				new Error("File has unsaved changes in the editor. Please save it before applying edits."),
+				{ reason: "dirty" as const },
+			);
+		}
 		const currentText = document.getText();
 		const existing = this.edits.get(relPath);
 		if (currentText === newContent) {
@@ -70,6 +76,30 @@ export class AgentEditTracker {
 					this.discard(relPath);
 				}
 				throw new Error(`Could not apply edit to ${relPath}.`);
+			}
+			const saved = await document.save();
+			if (!saved) {
+				const rollbackEdit = new vscode.WorkspaceEdit();
+				rollbackEdit.replace(
+					uri,
+					new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
+					currentText,
+				);
+				const rolledBack = await vscode.workspace.applyEdit(rollbackEdit);
+				if (rolledBack) {
+					const rollbackSaved = await document.save();
+					if (rollbackSaved) {
+						if (existing) {
+							this.edits.set(relPath, existing);
+						} else {
+							this.edits.delete(relPath);
+						}
+					}
+				}
+				throw Object.assign(
+					new Error(`Could not save edit to ${relPath}.`),
+					{ reason: "dirty" as const },
+				);
 			}
 		}
 		return edit;
@@ -118,7 +148,12 @@ export class AgentEditTracker {
 	private async revertEdit(edit: PendingFileEdit): Promise<boolean> {
 		try {
 			const document = await vscode.workspace.openTextDocument(edit.uri);
-			if (document.getText() !== edit.proposedContent) {
+			let matchesProposedContent = document.getText() === edit.proposedContent;
+			if (!document.isDirty) {
+				const diskBytes = await vscode.workspace.fs.readFile(edit.uri);
+				matchesProposedContent = Buffer.from(diskBytes).toString("utf8") === edit.proposedContent;
+			}
+			if (!matchesProposedContent) {
 				return false;
 			}
 			const workspaceEdit = new vscode.WorkspaceEdit();
@@ -127,7 +162,14 @@ export class AgentEditTracker {
 				new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
 				edit.originalContent,
 			);
-			return await vscode.workspace.applyEdit(workspaceEdit);
+			const applied = await vscode.workspace.applyEdit(workspaceEdit);
+			if (!applied) {
+				return false;
+			}
+			if (!document.isDirty) {
+				return true;
+			}
+			return await document.save();
 		} catch {
 			return false;
 		}

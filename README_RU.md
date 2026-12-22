@@ -141,6 +141,7 @@ npm run package
 | `begetAi.chatWidth` | `1200` | Максимальная ширина панели чата |
 | `begetAi.agent.maxIterations` | `15` | Максимальное число итераций модель/инструменты в Agent Mode |
 | `begetAi.agent.maxReadChars` | `200000` | Максимальный суммарный объем чтения инструментами Agent в символах |
+| `begetAi.agent.confirmEdits` | `protected` | Режим подтверждения правок: `never`, `protected` или `always` |
 | `begetAi.systemPrompt` | Базовая инженерная инструкция | Системная инструкция для запросов чата |
 | `begetAi.debugNetwork` | `false` | Логировать необработанные сетевые фрагменты Beget AI |
 | `begetAi.maxChatSessions` | `50` | Максимальное число сохраненных сеансов (1-500) |
