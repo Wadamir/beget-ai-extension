@@ -515,7 +515,9 @@
                 actions.appendChild(button);
             };
             addButton(t("allowOnce", "Allow"), "allow");
-            addButton(t("allowAll", "Allow all in this chat"), "allow_all");
+            if (message.name !== "request_budget_increase") {
+                addButton(t("allowAll", "Allow all in this chat"), "allow_all");
+            }
             addButton(t("deny", "Deny"), "deny");
             card.append(title, detail);
             if (message.name === "propose_edit" || message.name === "read_file") {

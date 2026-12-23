@@ -92,6 +92,10 @@ export class ToolApprovalBroker {
 		this.pendingApprovals.delete(requestId);
 
 		if (decision === "allow_all") {
+			if (pending.approvalKey.startsWith("request_budget_increase:")) {
+				pending.resolve("allow");
+				return;
+			}
 			let approved = this.sessionApprovals.get(pending.sessionId);
 			if (!approved) {
 				approved = new Set<string>();

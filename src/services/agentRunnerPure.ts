@@ -175,6 +175,9 @@ export function canRequestAgentBudgetIncrease({
 	if (!Number.isFinite(iterationLimit) || iterationLimit <= 1) {
 		return false;
 	}
+	if (iterationLimit >= MAX_ITERATIONS_CAP) {
+		return false;
+	}
 	if (!Number.isFinite(currentIteration) || currentIteration <= 0) {
 		return false;
 	}
@@ -234,7 +237,7 @@ export function applyBudgetIncrease(
 	limits: AgentBudgetLimits,
 	additionalIterations: number,
 	additionalTokens: number,
-): AgentBudgetLimits {
+): { limits: AgentBudgetLimits; grew: boolean } {
 	const iterations =
 		Number.isFinite(additionalIterations) && additionalIterations > 0
 			? Math.floor(additionalIterations)
@@ -260,7 +263,10 @@ export function applyBudgetIncrease(
 				  limits.responseTokenLimit > 0
 				? Math.min(MAX_RESPONSE_TOKENS_CAP, Math.floor(limits.responseTokenLimit))
 				: undefined;
-	return { iterationLimit, responseTokenLimit };
+	return {
+		limits: { iterationLimit, responseTokenLimit },
+		grew: iterationLimit > currentIterations,
+	};
 }
 
 export interface BudgetIncreaseToolCall {

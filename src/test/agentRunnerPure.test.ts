@@ -1,9 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	applyBudgetIncrease,
+	canRequestAgentBudgetIncrease,
 	formatAgentToolCallForLog,
 	formatAgentToolResultForLog,
+	MAX_ITERATIONS_CAP,
 } from "../services/agentRunnerPure";
+
+test("budget increase respects the iteration cap", () => {
+	const at63 = applyBudgetIncrease({ iterationLimit: 63 }, 5, 2_000);
+	assert.equal(at63.grew, true);
+	assert.equal(at63.limits.iterationLimit, 64);
+
+	const at64 = applyBudgetIncrease({ iterationLimit: 64 }, 5, 2_000);
+	assert.equal(at64.grew, false);
+	assert.equal(at64.limits.iterationLimit, 64);
+
+	assert.equal(
+		canRequestAgentBudgetIncrease({
+			currentIteration: 64,
+			iterationLimit: MAX_ITERATIONS_CAP,
+			manualBudgetIncreaseUsed: false,
+			budgetIncreaseDenied: false,
+			manualIncreaseBlocked: false,
+		}),
+		false,
+	);
+});
 
 test("formatAgentToolCallForLog formats read file line ranges", () => {
 	assert.equal(

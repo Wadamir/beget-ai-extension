@@ -1184,6 +1184,10 @@ test("canRequestAgentBudgetIncrease enforces the 70% threshold once", () => {
 		canRequestAgentBudgetIncrease({ ...base, iterationLimit: 1, currentIteration: 1 }),
 		false,
 	);
+	assert.equal(
+		canRequestAgentBudgetIncrease({ ...base, iterationLimit: 64, currentIteration: 64 }),
+		false,
+	);
 });
 
 test("shouldRetryFinalWithoutTools only retries supported tool incompatibilities", () => {
@@ -1256,15 +1260,21 @@ test("normalizeBudgetIncreaseArgs clamps and defaults budget values", () => {
 test("applyBudgetIncrease keeps both limits capped", () => {
 	assert.deepEqual(
 		applyBudgetIncrease({ iterationLimit: 10, responseTokenLimit: 4_000 }, 5, 2_000),
-		{ iterationLimit: 15, responseTokenLimit: 6_000 },
+		{
+			limits: { iterationLimit: 15, responseTokenLimit: 6_000 },
+			grew: true,
+		},
 	);
 	assert.deepEqual(applyBudgetIncrease({ iterationLimit: 60 }, 10, 150_000), {
-		iterationLimit: 64,
-		responseTokenLimit: 150_000,
+		limits: { iterationLimit: 64, responseTokenLimit: 150_000 },
+		grew: true,
 	});
 	assert.deepEqual(
 		applyBudgetIncrease({ iterationLimit: 60, responseTokenLimit: 190_000 }, 1, 50_000),
-		{ iterationLimit: 61, responseTokenLimit: 200_000 },
+		{
+			limits: { iterationLimit: 61, responseTokenLimit: 200_000 },
+			grew: true,
+		},
 	);
 	assert.deepEqual(
 		applyBudgetIncrease(
@@ -1272,8 +1282,15 @@ test("applyBudgetIncrease keeps both limits capped", () => {
 			Number.NaN,
 			Number.NaN,
 		),
-		{ iterationLimit: 0, responseTokenLimit: undefined },
+		{
+			limits: { iterationLimit: 0, responseTokenLimit: undefined },
+			grew: false,
+		},
 	);
+	assert.deepEqual(applyBudgetIncrease({ iterationLimit: 64 }, 5, 2_000), {
+		limits: { iterationLimit: 64, responseTokenLimit: 2_000 },
+		grew: false,
+	});
 });
 
 test("createBudgetIncreaseToolCall normalizes the synthetic budget request", () => {

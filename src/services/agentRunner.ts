@@ -101,6 +101,7 @@ const DEFAULT_TOOL_CALL_BUDGET = 32;
 const ESTIMATED_ESCALATION_ITERATIONS = 5;
 const ESTIMATED_ESCALATION_TOKENS = 4_000;
 const ESTIMATED_TOKEN_RETRY_ITERATIONS = 1;
+const TOOL_CALLS_PER_ITERATION = 2;
 
 const CONTINUE_PROMPT = "Continue exactly where you stopped without repeating.";
 const FINAL_SUMMARY_PROMPT =
@@ -149,7 +150,7 @@ function assistantToolCallMessage(content: string, toolCalls: ChatToolCall[]): C
 // Both limits stay inside the shared caps from the very first model call.
 function clampIterationLimit(value: number): number {
 	if (!Number.isFinite(value)) {
-		return MAX_ITERATIONS_CAP;
+		return 15;
 	}
 	return Math.min(MAX_ITERATIONS_CAP, Math.max(1, Math.floor(value)));
 }
@@ -305,15 +306,22 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	const extendBudget = async (
 		additionalIterations: number,
 		additionalTokens: number,
-	): Promise<void> => {
-		const limits = applyBudgetIncrease(
+	): Promise<boolean> => {
+		const previousIterationLimit = iterationLimit;
+		const result = applyBudgetIncrease(
 			{ iterationLimit, responseTokenLimit },
 			additionalIterations,
 			additionalTokens,
 		);
+		const { limits } = result;
 		iterationLimit = limits.iterationLimit;
 		responseTokenLimit = limits.responseTokenLimit;
+		const addedIterations = iterationLimit - previousIterationLimit;
+		if (addedIterations > 0) {
+			context.callsRemaining += addedIterations * TOOL_CALLS_PER_ITERATION;
+		}
 		await options.onBudgetIncrease?.(additionalIterations, additionalTokens);
+		return result.grew;
 	};
 
 	// Asks the user for extra budget; every retry path shares one synthetic tool call.
@@ -359,6 +367,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		if (!shouldOfferLimitEscalation({ limitEscalationUsed, budgetIncreaseDenied })) {
 			return false;
 		}
+		if (iterationLimit >= MAX_ITERATIONS_CAP) {
+			return false;
+		}
 		const decision = await requestBudgetApproval(
 			"budget",
 			ITERATION_LIMIT_REASON,
@@ -371,8 +382,10 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 		limitEscalationUsed = true;
 		manualIncreaseBlocked = true;
-		await extendBudget(ESTIMATED_ESCALATION_ITERATIONS, ESTIMATED_ESCALATION_TOKENS);
-		return true;
+		return await extendBudget(
+			ESTIMATED_ESCALATION_ITERATIONS,
+			ESTIMATED_ESCALATION_TOKENS,
+		);
 	};
 
 	const extra: AgentToolExtra = {
@@ -639,6 +652,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 		// Spends one iteration slot; the last slot tries to buy more budget first.
 		iteration += 1;
+		if (context.callsRemaining <= 0 && !(await tryEscalateIterations())) {
+			break;
+		}
 		if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
 			break;
 		}

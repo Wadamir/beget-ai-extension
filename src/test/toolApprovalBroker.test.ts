@@ -118,6 +118,30 @@ test("ToolApprovalBroker separates write and read path approvals in reverse", as
 	assert.equal(await readDecision, false);
 });
 
+test("ToolApprovalBroker treats budget allow_all as one-time allow", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const first = broker.requestToolApproval(
+		makeCall("request_budget_increase", "{}"),
+		{},
+		"session-a",
+	);
+	const firstRequestId = posted[0]?.type === "toolPermissionRequest" ? posted[0].requestId : "";
+	broker.resolveResponse(firstRequestId, "allow_all");
+	assert.equal(await first, "allow");
+
+	const second = broker.requestToolApproval(
+		makeCall("request_budget_increase", "{}"),
+		{},
+		"session-a",
+	);
+	assert.equal(posted.length, 2);
+	const secondRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(secondRequestId, "deny");
+	assert.equal(await second, "deny");
+});
+
 test("ToolApprovalBroker resolves deny", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));
