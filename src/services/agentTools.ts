@@ -8,6 +8,7 @@
  * - Enforces run-level limits such as the per-run read cache and the remaining character/call budget, and reports failures via a typed `reason` field.
  * - Exposes the tool collection through `AGENT_TOOLS`, `getAgentToolSpecs` (optionally read-only) and `findAgentTool`.
  */
+// Files are validated and opened by canonical real path, but reported by workspace-relative logical path.
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
@@ -18,7 +19,7 @@ import {
 	isSensitiveContextPath,
 	maskGitCredentials,
 } from "../utils/contextSecurity";
-import { classifyPath, PathAccessMode } from "../utils/pathPolicy";
+import { classifyPath, PathAccessMode, validateRealTarget } from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
@@ -59,6 +60,12 @@ export interface AgentToolExtra {
 	) => Promise<boolean>;
 }
 
+interface ResolveSafeUriOptions {
+	skipExistenceCheck?: boolean;
+}
+
+export type ResolveSafeUriResult = Awaited<ReturnType<typeof resolveSafeUri>>;
+
 export interface AgentToolResult {
 	ok: boolean;
 	content: string;
@@ -93,6 +100,7 @@ export async function resolveSafeUri(
 	value: unknown,
 	context: AgentToolContext,
 	mode: PathAccessMode = "read",
+	options: ResolveSafeUriOptions = {},
 ): Promise<
 	| { ok: true; uri: vscode.Uri; relPath: string }
 	| {
@@ -112,16 +120,18 @@ export async function resolveSafeUri(
 	}
 	let resolvedRelPath = relPath;
 	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
-	let exists = await pathExists(resolvedUri);
-	const workspaceName = path.posix.basename(context.workspaceFolder.uri.path);
-	if (!exists && resolvedRelPath.startsWith(`${workspaceName}/`)) {
-		const stripped = resolvedRelPath.slice(workspaceName.length + 1);
-		const strippedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...stripped.split("/"));
-		const strippedExists = await pathExists(strippedUri);
-		if (strippedExists) {
-			resolvedRelPath = stripped;
-			resolvedUri = strippedUri;
-			exists = true;
+	let exists = options.skipExistenceCheck ? true : await pathExists(resolvedUri);
+	if (!options.skipExistenceCheck) {
+		const workspaceName = path.posix.basename(context.workspaceFolder.uri.path);
+		if (!exists && resolvedRelPath.startsWith(`${workspaceName}/`)) {
+			const stripped = resolvedRelPath.slice(workspaceName.length + 1);
+			const strippedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...stripped.split("/"));
+			const strippedExists = await pathExists(strippedUri);
+			if (strippedExists) {
+				resolvedRelPath = stripped;
+				resolvedUri = strippedUri;
+				exists = true;
+			}
 		}
 	}
 	if (!exists) {
@@ -131,50 +141,62 @@ export async function resolveSafeUri(
 	if (resolvedClassification === "deny") {
 		return { ok: false, reason: "denied" };
 	}
-	let realPathNeedsConfirm = false;
-	if (resolvedUri.scheme === "file") {
-		try {
-			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
-			const relativePath = path.relative(context.rootRealPath, targetRealPath);
-			if (
-				relativePath === ".." ||
-				relativePath.startsWith(`..${path.sep}`) ||
-				path.isAbsolute(relativePath)
-			) {
-				return { ok: false, reason: "outside" };
-			}
-			const realRel = relativePath.split(path.sep).join("/");
-			if (isSensitiveContextPath(realRel) || isIgnoredByGitIgnore(realRel, context.gitIgnoreRules)) {
-				return { ok: false, reason: "sensitive" };
-			}
-			const realClassification = classifyPath(realRel, mode);
-			if (realClassification === "deny") {
-				return { ok: false, reason: "denied" };
-			}
-			if (realClassification === "confirm") {
-				realPathNeedsConfirm = true;
-			}
-		} catch {
-			return { ok: false, reason: "outside" };
-		}
-	}
 	if (
 		isSensitiveContextPath(resolvedRelPath) ||
 		isIgnoredByGitIgnore(resolvedRelPath, context.gitIgnoreRules)
 	) {
 		return { ok: false, reason: "sensitive" };
 	}
-	if (
-		initialClassification === "confirm" ||
-		resolvedClassification === "confirm" ||
-		realPathNeedsConfirm
-	) {
-		return { ok: false, reason: "needsConfirm", uri: resolvedUri, relPath: resolvedRelPath };
+	let realUri = resolvedUri;
+	let canonicalRelPath = resolvedRelPath;
+	if (resolvedUri.scheme === "file") {
+		try {
+			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
+			const validation = validateRealTarget({
+				rootRealPath: context.rootRealPath,
+				targetRealPath,
+				logicalRelPath: resolvedRelPath,
+				mode,
+				gitIgnoreRules: context.gitIgnoreRules,
+			});
+			if (validation.classification === "outside") {
+				return { ok: false, reason: "outside" };
+			}
+			if (validation.classification === "sensitive") {
+				return { ok: false, reason: "sensitive" };
+			}
+			if (validation.classification === "denied") {
+				return { ok: false, reason: "denied" };
+			}
+			if (validation.classification === "confirm") {
+				canonicalRelPath = validation.realRelPath;
+				realUri = vscode.Uri.file(targetRealPath);
+				return {
+					ok: false,
+					reason: "needsConfirm",
+					uri: realUri,
+					relPath: canonicalRelPath,
+				};
+			}
+			if (validation.classification === "allow") {
+				canonicalRelPath = validation.realRelPath;
+			}
+			realUri = vscode.Uri.file(targetRealPath);
+		} catch (error) {
+			const code =
+				error && typeof error === "object" && "code" in error
+					? String((error as { code?: unknown }).code)
+					: "";
+			return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "denied" };
+		}
+	}
+	if (initialClassification === "confirm" || resolvedClassification === "confirm") {
+		return { ok: false, reason: "needsConfirm", uri: realUri, relPath: canonicalRelPath };
 	}
 	return {
 		ok: true,
-		uri: resolvedUri,
-		relPath: resolvedRelPath,
+		uri: realUri,
+		relPath: canonicalRelPath,
 	};
 }
 
@@ -350,7 +372,6 @@ const listFiles: AgentTool = {
 			typeof args.dir === "string" ? args.dir.replace(/\\/g, "/").replace(/\/$/, "") : undefined;
 		const files: string[] = [];
 		const seenFiles = new Set<string>();
-		const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>();
 		for (const uri of uris) {
 			if (context.signal.aborted) {
 				break;
@@ -359,21 +380,19 @@ const listFiles: AgentTool = {
 				continue;
 			}
 			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
-			let safeUri = resolvedCache.get(relPath);
-			if (!safeUri) {
-				safeUri = await resolveSafeUri(relPath, context, "read");
-				resolvedCache.set(relPath, safeUri);
-			}
+			const safeUri: ResolveSafeUriResult = await resolveSafeUri(relPath, context, "read", {
+				skipExistenceCheck: true,
+			});
 			if (!safeUri.ok) {
 				continue;
 			}
 			if (dir && safeUri.relPath !== dir && !safeUri.relPath.startsWith(`${dir}/`)) {
 				continue;
 			}
-			if (seenFiles.has(safeUri.relPath)) {
+			if (seenFiles.has(safeUri.uri.fsPath)) {
 				continue;
 			}
-			seenFiles.add(safeUri.relPath);
+			seenFiles.add(safeUri.uri.fsPath);
 			files.push(safeUri.relPath);
 			if (files.length >= limit) {
 				break;
@@ -432,9 +451,12 @@ const searchText: AgentTool = {
 			500,
 		);
 		const hits: string[] = [];
-		const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>();
+		const seenMatchKeys = new Set<string>();
 		let charsConsumed = 0;
 		let charsRemaining = context.charsRemaining;
+		let bytesScanned = 0;
+		const maxFileBytes = 1_048_576;
+		const maxScanBytes = 5 * 1_048_576;
 		for (const uri of uris) {
 			if (context.signal.aborted) {
 				break;
@@ -446,21 +468,29 @@ const searchText: AgentTool = {
 				break;
 			}
 			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
-			let safeUri = resolvedCache.get(relPath);
-			if (!safeUri) {
-				safeUri = await resolveSafeUri(relPath, context, "read");
-				resolvedCache.set(relPath, safeUri);
-			}
+			const safeUri: ResolveSafeUriResult = await resolveSafeUri(relPath, context, "read", {
+				skipExistenceCheck: true,
+			});
 			if (!safeUri.ok) {
 				continue;
 			}
-			if (context.charsRemaining <= 0) {
+			let fileSize: number;
+			try {
+				fileSize = (await fs.promises.stat(safeUri.uri.fsPath)).size;
+			} catch {
+				continue;
+			}
+			if (fileSize > maxFileBytes) {
+				continue;
+			}
+			if (bytesScanned + fileSize > maxScanBytes) {
 				break;
 			}
 			const document = await openTextDocument(safeUri.uri);
 			if (!document) {
 				continue;
 			}
+			bytesScanned += fileSize;
 			for (let line = 0; line < document.lineCount && hits.length < maxResults; line += 1) {
 				if (charsRemaining <= 0) {
 					break;
@@ -472,6 +502,11 @@ const searchText: AgentTool = {
 					if (hitLength > charsRemaining) {
 						break;
 					}
+					const matchKey = `${safeUri.uri.fsPath}:${line + 1}`;
+					if (seenMatchKeys.has(matchKey)) {
+						continue;
+					}
+					seenMatchKeys.add(matchKey);
 					hits.push(hit);
 					charsConsumed += hitLength;
 					charsRemaining -= hitLength;

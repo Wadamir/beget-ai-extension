@@ -43,7 +43,12 @@ import {
 	ruTranslations,
 	splitDurationSeconds,
 } from "../config/localizationPure";
-import { classifyPath } from "../utils/pathPolicy";
+import {
+	classifyPath,
+	isInsideRealRoot,
+	toRealRelativePath,
+	validateRealTarget,
+} from "../utils/pathPolicy";
 import { countLineChanges, SessionPendingEditsStore } from "../agent/pendingEditsPure";
 import { formatNotFoundPathHint } from "../utils/chatContextPure";
 import {
@@ -472,13 +477,89 @@ test("path policy recalculates protected targets for symlink-relative paths", ()
 	assert.equal(classifyPath(".vscode/tasks.json", "write"), "confirm");
 	assert.equal(classifyPath("package.json", "write"), "confirm");
 	assert.equal(classifyPath("docs/config", "read"), "allow");
-	const source = readFileSync("src/services/agentTools.ts", "utf8");
-	assert.match(source, /isSensitiveContextPath\(realRel\)/);
-	assert.match(source, /isIgnoredByGitIgnore\(realRel,/);
 });
 
-test("list and search tools bind file discovery to the active workspace root", () => {
+test("real-root path helpers reject outside and similar-prefix paths", () => {
+	assert.equal(isInsideRealRoot("/repo", "/repo/src/file.ts"), true);
+	assert.equal(isInsideRealRoot("/repo", "/repo-other/file.ts"), false);
+	assert.equal(toRealRelativePath("/repo", "/repo/src\\file.ts"), "src/file.ts");
+	assert.equal(toRealRelativePath("/repo", "/repo-other/file.ts"), null);
+	assert.equal(toRealRelativePath("/repo", "/repo/src/../file.ts"), "file.ts");
+	assert.equal(toRealRelativePath("/repo", "/repo/../../outside/file.ts"), null);
+	assert.equal(isInsideRealRoot("C:\\repo", "C:\\repo\\src\\file.ts", "win32"), true);
+	assert.equal(isInsideRealRoot("C:\\repo", "C:\\repo-other\\file.ts", "win32"), false);
+	assert.equal(toRealRelativePath("C:\\repo", "C:\\repo\\src\\file.ts", "win32"), "src/file.ts");
+	assert.equal(isInsideRealRoot("/Users/Repo", "/users/repo/src/file.ts", "darwin"), true);
+	assert.equal(
+		toRealRelativePath("/Users/Repo", "/users/repo/src/file.ts", "darwin"),
+		"src/file.ts",
+	);
+});
+
+test("validateRealTarget classifies external, sensitive, confirm, and normal targets", () => {
+	assert.equal(
+		validateRealTarget({
+			rootRealPath: "/repo",
+			targetRealPath: "/outside/file.ts",
+			logicalRelPath: "file.ts",
+			mode: "read",
+			gitIgnoreRules: [],
+			platform: "linux",
+		}).classification,
+		"outside",
+	);
+	assert.equal(
+		validateRealTarget({
+			rootRealPath: "/repo",
+			targetRealPath: "/repo/.env",
+			logicalRelPath: "notes.txt",
+			mode: "read",
+			gitIgnoreRules: [],
+			platform: "linux",
+		}).classification,
+		"sensitive",
+	);
+	assert.equal(
+		validateRealTarget({
+			rootRealPath: "/repo",
+			targetRealPath: "/repo/.vscode/settings.json",
+			logicalRelPath: "config.json",
+			mode: "read",
+			gitIgnoreRules: [],
+			platform: "linux",
+		}).classification,
+		"confirm",
+	);
+	assert.equal(
+		validateRealTarget({
+			rootRealPath: "/repo",
+			targetRealPath: "/repo/src/file.ts",
+			logicalRelPath: "src/file.ts",
+			mode: "read",
+			gitIgnoreRules: [],
+			platform: "linux",
+		}).classification,
+		"allow",
+	);
+	assert.equal(
+		validateRealTarget({
+			rootRealPath: "/repo",
+			targetRealPath: "/repo/node_modules/pkg/index.js",
+			logicalRelPath: "vendor/lib.js",
+			mode: "read",
+			gitIgnoreRules: [],
+			platform: "darwin",
+		}).classification,
+		"denied",
+	);
+});
+
+test("list and search tools bind file discovery and skip existence checks", () => {
 	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	const sensitiveIdx = source.indexOf("isSensitiveContextPath(resolvedRelPath)");
+	const schemeIdx = source.indexOf('resolvedUri.scheme === "file"');
+	assert.ok(sensitiveIdx >= 0 && schemeIdx >= 0);
+	assert.ok(sensitiveIdx < schemeIdx);
 	const listStart = source.indexOf('name: "list_files"');
 	const searchStart = source.indexOf('name: "search_text"');
 	assert.ok(listStart >= 0);
@@ -487,19 +568,24 @@ test("list and search tools bind file discovery to the active workspace root", (
 	const searchBlock = source.slice(searchStart, source.indexOf("const getDiagnostics", searchStart));
 	assert.match(listBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
 	assert.match(searchBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
-	assert.match(
-		listBlock,
-		/resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>/,
-	);
-	assert.match(
-		searchBlock,
-		/resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>/,
-	);
+	assert.match(listBlock, /skipExistenceCheck: true/);
+	assert.match(searchBlock, /skipExistenceCheck: true/);
 	assert.match(searchBlock, /if \(charsRemaining <= 0\)/);
 	assert.match(searchBlock, /safeUri\.relPath/);
 	assert.match(searchBlock, /charsConsumed \+= hitLength/);
-	assert.doesNotMatch(listBlock, /files\.push\(relPath\)/);
-	assert.doesNotMatch(searchBlock, /openTextDocument\(uri\)/);
+	assert.match(searchBlock, /fileSize > maxFileBytes/);
+	assert.match(searchBlock, /bytesScanned \+ fileSize > maxScanBytes/);
+	assert.match(searchBlock, /seenMatchKeys/);
+	assert.match(searchBlock, /safeUri\.uri\.fsPath/);
+	assert.match(listBlock, /seenFiles\.has\(safeUri\.uri\.fsPath\)/);
+	assert.match(listBlock, /seenFiles\.add\(safeUri\.uri\.fsPath\)/);
+	const sourcePathValidation = source.slice(
+		source.indexOf("export async function resolveSafeUri"),
+		searchStart,
+	);
+	assert.match(sourcePathValidation, /vscode\.Uri\.file\(targetRealPath\)/);
+	assert.match(sourcePathValidation, /ENOENT/);
+	assert.match(sourcePathValidation, /ENOTDIR/);
 });
 
 test("filesystem safety fixtures reject sensitive and external symlinks", () => {
@@ -520,6 +606,28 @@ test("filesystem safety fixtures reject sensitive and external symlinks", () => 
 		assert.equal(externalRealPath, realpathSync(external));
 		assert.equal(sensitiveRealPath.startsWith(`${realpathSync(root)}/`), true);
 		assert.equal(externalRealPath.startsWith(`${realpathSync(root)}/`), false);
+		assert.equal(isInsideRealRoot(realpathSync(root), sensitiveRealPath), true);
+		assert.equal(isInsideRealRoot(realpathSync(root), externalRealPath), false);
+		assert.equal(
+			validateRealTarget({
+				rootRealPath: realpathSync(root),
+				targetRealPath: sensitiveRealPath,
+				logicalRelPath: "notes.txt",
+				mode: "read",
+				gitIgnoreRules: [],
+			}).classification,
+			"sensitive",
+		);
+		assert.equal(
+			validateRealTarget({
+				rootRealPath: realpathSync(root),
+				targetRealPath: externalRealPath,
+				logicalRelPath: "external-link",
+				mode: "read",
+				gitIgnoreRules: [],
+			}).classification,
+			"outside",
+		);
 	} finally {
 		rmSync(base, { recursive: true, force: true });
 	}

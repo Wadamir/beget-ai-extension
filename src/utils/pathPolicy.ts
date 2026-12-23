@@ -1,6 +1,113 @@
+import * as path from "path";
+import { GitIgnoreRule, isIgnoredByGitIgnore, isSensitiveContextPath } from "./contextSecurity";
+
 export type PathAccessMode = "read" | "write";
 
 export type PathClassification = "allow" | "confirm" | "deny";
+
+function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): string {
+	if (platform === "win32") {
+		const normalized = inputPath.replace(/[\\/]+/g, "\\");
+		const resolved = path.win32.resolve(normalized);
+		return resolved.toLowerCase();
+	}
+	const normalized = inputPath.replace(/\\/g, "/");
+	const resolved = path.posix.resolve(normalized);
+	return platform === "darwin" ? resolved.toLowerCase() : resolved;
+}
+
+export function isInsideRealRoot(
+	rootRealPath: string,
+	targetRealPath: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	const root = normalizeComparablePath(rootRealPath, platform);
+	const target = normalizeComparablePath(targetRealPath, platform);
+	if (target === root) {
+		return true;
+	}
+	const separator = platform === "win32" ? "\\" : "/";
+	const rootPrefix = root === separator ? root : `${root.replace(/[\\/]+$/, "")}${separator}`;
+	return target.startsWith(rootPrefix);
+}
+
+export function toRealRelativePath(
+	rootRealPath: string,
+	targetRealPath: string,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	if (!isInsideRealRoot(rootRealPath, targetRealPath, platform)) {
+		return null;
+	}
+	const root = normalizeComparablePath(rootRealPath, platform);
+	const target = normalizeComparablePath(targetRealPath, platform);
+	if (platform === "win32") {
+		if (target === root) {
+			return "";
+		}
+		return path.win32.relative(root, target).replace(/\\/g, "/");
+	}
+	return path.posix.relative(root, target).replace(/\/+/g, "/");
+}
+
+export interface ValidateRealTargetOptions {
+	rootRealPath: string;
+	targetRealPath: string;
+	logicalRelPath: string;
+	mode: PathAccessMode;
+	gitIgnoreRules: GitIgnoreRule[];
+	platform?: NodeJS.Platform;
+}
+
+export type RealTargetValidation =
+	| { classification: "allow"; realRelPath: string }
+	| { classification: "confirm"; realRelPath: string }
+	| { classification: "outside" | "sensitive" | "denied" };
+
+export function validateRealTarget({
+	rootRealPath,
+	targetRealPath,
+	logicalRelPath,
+	mode,
+	gitIgnoreRules,
+	platform = process.platform,
+}: ValidateRealTargetOptions): RealTargetValidation {
+	if (logicalRelPath && classifyPath(logicalRelPath, mode) === "deny") {
+		return { classification: "denied" };
+	}
+	if (
+		logicalRelPath &&
+		(isSensitiveContextPath(logicalRelPath) || isIgnoredByGitIgnore(logicalRelPath, gitIgnoreRules))
+	) {
+		return { classification: "sensitive" };
+	}
+	if (!isInsideRealRoot(rootRealPath, targetRealPath, platform)) {
+		return { classification: "outside" };
+	}
+	const realRelPath = toRealRelativePath(rootRealPath, targetRealPath, platform);
+	if (realRelPath === null) {
+		return { classification: "outside" };
+	}
+	const normalizedRealRel =
+		platform === "win32"
+			? path.win32.normalize(realRelPath).replace(/\\/g, "/")
+			: path.posix.normalize(realRelPath);
+	if (
+		isSensitiveContextPath(normalizedRealRel) ||
+		isIgnoredByGitIgnore(normalizedRealRel, gitIgnoreRules)
+	) {
+		return { classification: "sensitive" };
+	}
+	const realClassification = classifyPath(normalizedRealRel, mode);
+	if (realClassification === "deny") {
+		return { classification: "denied" };
+	}
+	const logicalClassification = logicalRelPath ? classifyPath(logicalRelPath, mode) : "allow";
+	if (realClassification === "confirm" || logicalClassification === "confirm") {
+		return { classification: "confirm", realRelPath: normalizedRealRel };
+	}
+	return { classification: "allow", realRelPath: normalizedRealRel };
+}
 
 export function normalizePolicyPath(relPath: string): string {
 	let normalized = relPath
