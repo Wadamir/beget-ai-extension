@@ -533,7 +533,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 
 		for (const call of result.toolCalls) {
-			const iterPrefix = `[agent] iter ${iteration + 1}/${iterationLimit}`;
+			const iterPrefix = `iter ${iteration + 1}/${iterationLimit}`;
 			if (options.signal.aborted) {
 				throw new DOMException("Aborted", "AbortError");
 			}

@@ -330,7 +330,8 @@ const listFiles: AgentTool = {
 const searchText: AgentTool = {
 	spec: {
 		name: "search_text",
-		description: "Search text or regular expressions across workspace files.",
+		description:
+			"Search text across workspace files (literal substring match, not regex). Set isRegex=true to use a regular expression.",
 		parameters: {
 			type: "object",
 			properties: {
