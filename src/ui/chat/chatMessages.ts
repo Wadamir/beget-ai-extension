@@ -1,5 +1,10 @@
 import type { ReasoningEffort } from "../../config/settings";
 import type { ChatMode } from "../../chat/chatTypes";
+import type { ChatMessage } from "../../chat/sessionStore";
+import type { ChatMessageMetadata } from "../../chat/chatTypes";
+import type { ModelDefinition } from "../../config/settings";
+import type { WebviewTranslationKey } from "../../config/localization";
+import type { EditorContextUpdate } from "../../utils/chatContextPure";
 
 export type { ChatMode } from "../../chat/chatTypes";
 
@@ -43,6 +48,86 @@ export type ChatWebviewMessage =
 	| { type: "discardPendingEdit"; relPath: string }
 	| { type: "previewPendingEdit"; relPath: string }
 	| { type: "toolPermissionResponse"; requestId: string; decision: "allow" | "allow_all" | "deny" };
+
+export type ChatSessionSummary = {
+	id: string;
+	title: string;
+	updatedAt: number;
+	pinned: boolean;
+};
+
+export type ChatToWebviewMessage =
+	| {
+			type: "hydrate";
+			activeModel: string;
+			reasoningEffort: ReasoningEffort;
+			maxTokens: number;
+			maxContextTokens: number;
+			maxAgentIterations: number;
+			sessionMaxAgentIterations: number;
+			sessionMaxAgentIterationsOverride?: number;
+			sessions: ChatSessionSummary[];
+			activeSessionId: string;
+			messages: ChatMessage[];
+			activeChatMode: ChatMode;
+			models?: ModelDefinition[];
+			locale?: "ru" | "en";
+			i18n?: Record<WebviewTranslationKey, string>;
+	  }
+	| { type: "loading"; loading: boolean }
+	| {
+			type: "message";
+			role: "user" | "assistant";
+			text: string;
+			loading?: boolean;
+			metadata?: ChatMessageMetadata;
+	  }
+	| { type: "assistantChunk"; text: string; reasoning?: string; loading?: boolean }
+	| { type: "agentStatus"; text: string }
+	| { type: "agentTool"; phase: "call"; id: string; name: string; args: string }
+	| { type: "agentTool"; phase: "result"; id: string; ok: boolean; content: string }
+	| {
+			type: "toolPermissionRequest";
+			requestId: string;
+			name: string;
+			path?: string;
+			arguments: string;
+	  }
+	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
+	| {
+			type: "limitsUpdated";
+			maxTokens: number;
+			maxContextTokens: number;
+			maxAgentIterations: number;
+			sessionMaxAgentIterations: number;
+			sessionMaxAgentIterationsOverride?: number;
+	  }
+	| {
+			type: "configurationUpdated";
+			fontSize: number;
+			fontFamily: string;
+			width: number;
+			locale: "ru" | "en";
+			i18n: Record<WebviewTranslationKey, string>;
+			reasoningEffort: ReasoningEffort;
+	  }
+	| {
+			type: "pendingEditsUpdated";
+			files: Array<{ relPath: string; addedLines: number; removedLines: number }>;
+			filesCount: number;
+			addedLines: number;
+			removedLines: number;
+	  }
+	| { type: "sessionsUpdated"; sessions: ChatSessionSummary[]; activeSessionId?: string }
+	| {
+			type: "attachmentsUpdated";
+			items: Array<{ id: string; kind: "file" | "folder"; label: string; relPath: string }>;
+	  }
+	| ({ type: "contextUpdate" } & EditorContextUpdate)
+	| { type: "modelSelected"; code: string }
+	| { type: "chatModeSelected"; mode: ChatMode }
+	| { type: "reasoningEffortSelected"; effort: ReasoningEffort }
+	| { type: "error"; text: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;

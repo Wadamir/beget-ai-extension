@@ -21,6 +21,13 @@ export interface ContextBlockOptions {
 	readonly ignored?: boolean;
 }
 
+export interface EditorContextUpdate {
+	label: string;
+	selected: boolean;
+	fileName?: string;
+	relPath?: string;
+}
+
 export const BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
 	".png",
 	".jpg",
@@ -83,6 +90,65 @@ export function formatActiveFileBlock(relPath: string, notLoaded = true): string
 	return notLoaded
 		? `\n\nActive editor: ${relPath} (not loaded; call read_file if needed)`
 		: `\n\nActive editor: ${relPath}`;
+}
+
+export function normalizeRelativePath(relPath: string): string {
+	return relPath.replace(/\\/g, "/");
+}
+
+export function normalizeWorkspaceSubpath(value: unknown): string | undefined {
+	if (typeof value !== "string") {
+		return undefined;
+	}
+	const normalized = normalizeRelativePath(value)
+		.trim()
+		.replace(/\/+/g, "/")
+		.replace(/^(?:\.\/)+/, "")
+		.trim();
+	if (
+		!normalized ||
+		normalized.startsWith("/") ||
+		/^[a-zA-Z]:\//.test(normalized) ||
+		normalized.split("/").includes("..")
+	) {
+		return undefined;
+	}
+	return normalized;
+}
+
+export function resolveEditorContextTarget<T>(
+	activeScheme: string | undefined,
+	activeTarget: T | undefined,
+	lastTarget: T | undefined,
+): { target: T | undefined; lastTarget: T | undefined } {
+	if (activeScheme === "file" && activeTarget) {
+		return { target: activeTarget, lastTarget: activeTarget };
+	}
+	if (!activeScheme) {
+		return { target: lastTarget, lastTarget };
+	}
+	return { target: undefined, lastTarget: undefined };
+}
+
+export function formatEditorContext(
+	relPath: string,
+	selectionStartLine?: number,
+	selectionEndLine?: number,
+): Omit<EditorContextUpdate, "selected"> {
+	const normalizedPath = normalizeRelativePath(relPath);
+	const fileName = normalizedPath.split("/").pop() ?? "";
+	if (selectionStartLine === undefined || selectionEndLine === undefined) {
+		return { label: fileName, fileName, relPath: normalizedPath };
+	}
+	const range =
+		selectionStartLine === selectionEndLine
+			? String(selectionStartLine)
+			: `${selectionStartLine}-${selectionEndLine}`;
+	return {
+		label: `${fileName}:${range}`,
+		fileName,
+		relPath: normalizedPath,
+	};
 }
 
 export function buildRequestMessages(

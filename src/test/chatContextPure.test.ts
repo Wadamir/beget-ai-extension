@@ -7,7 +7,11 @@ import {
 	countNonTrailingLines,
 	formatActiveFileBlock,
 	formatAttachmentBlock,
+	formatEditorContext,
 	isBinaryExtension,
+	normalizeRelativePath,
+	normalizeWorkspaceSubpath,
+	resolveEditorContextTarget,
 } from "../utils/chatContextPure";
 import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
 import {
@@ -50,6 +54,54 @@ test("context formatters preserve attachment and active-file blocks", () => {
 		formatActiveFileBlock("src/a.ts"),
 		"\n\nActive editor: src/a.ts (not loaded; call read_file if needed)",
 	);
+});
+
+test("editor context formatting normalizes paths and selection ranges", () => {
+	assert.equal(normalizeRelativePath("src\\ui/chatView.ts"), "src/ui/chatView.ts");
+	assert.deepEqual(formatEditorContext("src\\ui\\chatView.ts"), {
+		label: "chatView.ts",
+		fileName: "chatView.ts",
+		relPath: "src/ui/chatView.ts",
+	});
+	assert.deepEqual(formatEditorContext("src/ui/chatView.ts", 12, 12), {
+		label: "chatView.ts:12",
+		fileName: "chatView.ts",
+		relPath: "src/ui/chatView.ts",
+	});
+	assert.deepEqual(formatEditorContext("src/ui/chatView.ts", 12, 15), {
+		label: "chatView.ts:12-15",
+		fileName: "chatView.ts",
+		relPath: "src/ui/chatView.ts",
+	});
+});
+
+test("resolveSendTarget state preserves panel target and clears non-file targets", () => {
+	const fileTarget = { document: "file.ts" };
+	const lastTarget = { document: "last.ts" };
+	assert.deepEqual(resolveEditorContextTarget("file", fileTarget, lastTarget), {
+		target: fileTarget,
+		lastTarget: fileTarget,
+	});
+	assert.deepEqual(resolveEditorContextTarget(undefined, undefined, lastTarget), {
+		target: lastTarget,
+		lastTarget,
+	});
+	assert.deepEqual(resolveEditorContextTarget("output", undefined, lastTarget), {
+		target: undefined,
+		lastTarget: undefined,
+	});
+});
+
+test("normalizeWorkspaceSubpath removes relative prefixes and duplicate separators", () => {
+	assert.equal(normalizeWorkspaceSubpath(".\\src\\\\ui///chatView.ts"), "src/ui/chatView.ts");
+	assert.equal(normalizeWorkspaceSubpath("  ./src/a.ts  "), "src/a.ts");
+	assert.equal(normalizeWorkspaceSubpath("././a.ts"), "a.ts");
+	assert.equal(normalizeWorkspaceSubpath("/src/a.ts"), undefined);
+	assert.equal(normalizeWorkspaceSubpath("C:\\src\\a.ts"), undefined);
+	assert.equal(normalizeWorkspaceSubpath("C:/src/a.ts"), undefined);
+	assert.equal(normalizeWorkspaceSubpath("\\\\server\\share\\a.ts"), undefined);
+	assert.equal(normalizeWorkspaceSubpath("../src/a.ts"), undefined);
+	assert.equal(normalizeWorkspaceSubpath("src/../a.ts"), undefined);
 });
 
 test("buildRequestMessages filters history and merges adjacent user messages", () => {

@@ -4,6 +4,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import type * as vscode from "vscode";
 import {
 	buildSmartSessionTitle,
 	calculateRequestCostRoubles,
@@ -59,6 +60,52 @@ import {
 	toToolFailure,
 } from "../services/agentRunnerPure";
 import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
+import { ChatWebviewBridge } from "../ui/chat/chatWebviewBridge";
+
+test("ChatWebviewBridge safely handles unattached and detached views", async () => {
+	let errors = 0;
+	const posted: unknown[] = [];
+	const bridge = new ChatWebviewBridge(() => {
+		errors++;
+	});
+
+	bridge.post({ type: "loading", loading: true });
+	assert.equal(errors, 0);
+	assert.equal(bridge.hasView(), false);
+
+	const activeView = {
+		webview: {
+			postMessage: (message: unknown) => {
+				posted.push(message);
+				return Promise.resolve(true);
+			},
+		},
+	} as unknown as vscode.WebviewView;
+	const otherView = {
+		webview: {
+			postMessage: () => Promise.resolve(true),
+		},
+	} as unknown as vscode.WebviewView;
+
+	bridge.attach(activeView);
+	bridge.detach(otherView);
+	assert.equal(bridge.hasView(), true);
+	bridge.post({ type: "loading", loading: false });
+	assert.deepEqual(posted, [{ type: "loading", loading: false }]);
+
+	bridge.detach(activeView);
+	assert.equal(bridge.hasView(), false);
+	bridge.post({ type: "loading", loading: true });
+	assert.equal(posted.length, 1);
+	assert.equal(errors, 0);
+
+	bridge.attach({
+		webview: { postMessage: () => Promise.reject(new Error("boom")) },
+	} as unknown as vscode.WebviewView);
+	bridge.post({ type: "loading", loading: true });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(errors, 1);
+});
 
 test("markTruncatedAnswer adds a consistent localized marker", () => {
 	assert.equal(
@@ -664,7 +711,7 @@ test("chat HTML attributes and configuration states carry reasoning effort direc
 	assert.match(builderSource, /escapeAttribute\(chat\.reasoningEffort\)/);
 	assert.match(
 		viewSource,
-		/type:\s*"hydrate"[\s\S]*reasoningEffort:\s*getReasoningEffort\(this\.context\)/,
+		/bridge\.postHydratedState[\s\S]*reasoningEffort:\s*getReasoningEffort\(this\.context\)/,
 	);
 	assert.match(
 		viewSource,

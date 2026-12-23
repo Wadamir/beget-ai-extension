@@ -12,6 +12,7 @@ import { classifyPath, PathAccessMode } from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
+import { normalizeWorkspaceSubpath } from "../utils/chatContextPure";
 
 export interface AgentToolSpec {
 	name: string;
@@ -63,20 +64,6 @@ export interface AgentTool {
 	) => Promise<AgentToolResult>;
 }
 
-function normalizeRelativePath(value: unknown): string | undefined {
-	if (typeof value !== "string") {
-		return undefined;
-	}
-	const normalized = value
-		.replace(/\\/g, "/")
-		.replace(/^\.\/+/, "")
-		.replace(/\/+/g, "/");
-	if (!normalized || path.posix.isAbsolute(normalized) || normalized.split("/").includes("..")) {
-		return undefined;
-	}
-	return normalized;
-}
-
 export async function resolveSafeUri(
 	value: unknown,
 	context: AgentToolContext,
@@ -90,7 +77,7 @@ export async function resolveSafeUri(
 			relPath?: string;
 	  }
 > {
-	const relPath = normalizeRelativePath(value);
+	const relPath = normalizeWorkspaceSubpath(value);
 	if (!relPath) {
 		return { ok: false, reason: "outside" };
 	}

@@ -1,0 +1,121 @@
+import type { ChatToolCall } from "../../services/begetAi";
+import type { AgentApprovalDecision } from "../../services/agentRunner";
+import type { ChatToWebviewMessage } from "./chatMessages";
+import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
+
+export type ToolPermissionDecision = "allow" | "allow_all" | "deny";
+
+export type ApprovalPostRequest = (message: ChatToWebviewMessage) => void;
+
+export interface PendingToolApproval {
+	sessionId: string;
+	approvalKey: string;
+	resolve: (decision: AgentApprovalDecision) => void;
+}
+
+export class ToolApprovalBroker {
+	private readonly pendingApprovals = new Map<string, PendingToolApproval>();
+	private readonly sessionApprovals = new Map<string, Set<string>>();
+	private nextRequestSeq = 1;
+
+	constructor(private readonly postRequest: ApprovalPostRequest = () => undefined) {}
+
+	private isSessionApproved(sessionId: string, approvalKey: string): boolean {
+		const approved = this.sessionApprovals.get(sessionId);
+		return approved?.has(approvalKey) === true;
+	}
+
+	async requestToolApproval(
+		call: ChatToolCall,
+		args: Record<string, unknown>,
+		sessionId: string,
+	): Promise<AgentApprovalDecision> {
+		const relPath = normalizeWorkspaceSubpath(args.path) ?? "";
+		const toolName = call.function.name;
+		const approvalKey = `${toolName}:${relPath}`;
+		if (this.isSessionApproved(sessionId, approvalKey)) {
+			return "allow";
+		}
+
+		const requestId = `req_${this.nextRequestSeq++}`;
+		return await new Promise<AgentApprovalDecision>((resolve) => {
+			this.pendingApprovals.set(requestId, {
+				sessionId,
+				approvalKey,
+				resolve,
+			});
+			this.postRequest({
+				type: "toolPermissionRequest",
+				requestId,
+				name: toolName,
+				path: relPath,
+				arguments: call.function.arguments,
+			});
+		});
+	}
+
+	async requestPathApproval(
+		relPath: string,
+		reason: string,
+		diff: string,
+		sessionId: string,
+	): Promise<boolean> {
+		const toolName = "propose_edit";
+		const approvalKey = `${toolName}:${relPath}`;
+		if (this.isSessionApproved(sessionId, approvalKey)) {
+			return true;
+		}
+
+		const requestId = `req_${this.nextRequestSeq++}`;
+		const decision = await new Promise<AgentApprovalDecision>((resolve) => {
+			this.pendingApprovals.set(requestId, {
+				sessionId,
+				approvalKey,
+				resolve,
+			});
+			this.postRequest({
+				type: "toolPermissionRequest",
+				requestId,
+				name: toolName,
+				path: relPath,
+				arguments: JSON.stringify({ reason, diff }),
+			});
+		});
+		return decision === "allow";
+	}
+
+	resolveResponse(requestId: string, decision: ToolPermissionDecision): void {
+		const pending = this.pendingApprovals.get(requestId);
+		if (!pending) {
+			return;
+		}
+		this.pendingApprovals.delete(requestId);
+
+		if (decision === "allow_all") {
+			let approved = this.sessionApprovals.get(pending.sessionId);
+			if (!approved) {
+				approved = new Set<string>();
+				this.sessionApprovals.set(pending.sessionId, approved);
+			}
+			approved.add(pending.approvalKey);
+			pending.resolve("allow");
+			return;
+		}
+		pending.resolve(decision);
+	}
+
+	denyAllPending(): void {
+		for (const pending of this.pendingApprovals.values()) {
+			pending.resolve("deny");
+		}
+		this.pendingApprovals.clear();
+	}
+
+	clearSessionApprovals(sessionId?: string): void {
+		if (sessionId === undefined) {
+			this.sessionApprovals.clear();
+			return;
+		}
+		this.sessionApprovals.delete(sessionId);
+	}
+}
