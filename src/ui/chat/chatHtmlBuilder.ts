@@ -16,6 +16,15 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 	const cssUri = webview.asWebviewUri(
 		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chat.css"),
 	);
+	const coreJsUri = webview.asWebviewUri(
+		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chatCore.js"),
+	);
+	const sessionsJsUri = webview.asWebviewUri(
+		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chatSessions.js"),
+	);
+	const rendererJsUri = webview.asWebviewUri(
+		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chatRenderer.js"),
+	);
 	const jsUri = webview.asWebviewUri(
 		vscode.Uri.joinPath(context.extensionUri, "media", "chat", "chat.js"),
 	);
@@ -29,6 +38,9 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{CSP_STYLE}}", `${webview.cspSource} 'nonce-${nonce}' 'unsafe-inline'`)
 		.replaceAll("{{CSP_SCRIPT}}", `'nonce-${nonce}'`)
 		.replaceAll("{{CSS_URI}}", cssUri.toString())
+		.replaceAll("{{CORE_JS_URI}}", coreJsUri.toString())
+		.replaceAll("{{SESSIONS_JS_URI}}", sessionsJsUri.toString())
+		.replaceAll("{{RENDERER_JS_URI}}", rendererJsUri.toString())
 		.replaceAll("{{JS_URI}}", jsUri.toString())
 		.replaceAll("{{NONCE}}", nonce)
 		.replaceAll("{{FONT_SIZE}}", String(chat.fontSize))

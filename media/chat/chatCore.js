@@ -1,0 +1,170 @@
+(function () {
+    const vscode = acquireVsCodeApi();
+    const body = document.body;
+    if (!body) {
+        console.error("Beget AI chat: document.body is not available.");
+        return;
+    }
+    const SCROLL_NEAR_BOTTOM_PX = 32;
+    const SEARCH_DEBOUNCE_MS = 150;
+    const COPY_FEEDBACK_MS = 1500;
+    const MAX_VISIBLE_LINES = 11;
+    const ALLOWED_REASONING_EFFORTS = ["auto", "low", "medium", "high"];
+    const MIN_FONT_SIZE = 10;
+    const MAX_FONT_SIZE = 24;
+    const DEFAULT_FONT_SIZE = 13;
+    const MESSAGE_TYPES = Object.freeze({
+        ready: "ready",
+        send: "send",
+        cancel: "cancel",
+        insert: "insert",
+        applyDiff: "applyDiff",
+        switchModel: "switchModel",
+        setChatMode: "setChatMode",
+        switchReasoningEffort: "switchReasoningEffort",
+        switchSession: "switchSession",
+        newSession: "newSession",
+        deleteSession: "deleteSession",
+        pinSession: "pinSession",
+        archiveSession: "archiveSession",
+        renameSession: "renameSession",
+        searchSessions: "searchSessions",
+        exportSession: "exportSession",
+        manageModels: "manageModels",
+        setMaxResponseLength: "setMaxResponseLength",
+        setMaxContextLength: "setMaxContextLength",
+        setMaxAgentIterations: "setMaxAgentIterations",
+        openAttachmentMenu: "openAttachmentMenu",
+        pickAttachment: "pickAttachment",
+        removeAttachment: "removeAttachment",
+        applyAllEdits: "applyAllEdits",
+        discardAllEdits: "discardAllEdits",
+        applyPendingEdit: "applyPendingEdit",
+        discardPendingEdit: "discardPendingEdit",
+        previewPendingEdit: "previewPendingEdit",
+        toolPermissionResponse: "toolPermissionResponse",
+    });
+    function normalizeFontSize(value) {
+        const numericValue = Number.parseFloat(value);
+        return Number.isFinite(numericValue) && numericValue > 0
+            ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, numericValue))
+            : DEFAULT_FONT_SIZE;
+    }
+    function normalizeFontFamily(value) {
+        if (typeof value !== "string") return "var(--vscode-font-family)";
+        const normalized = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+        return normalized || "var(--vscode-font-family)";
+    }
+    let fontSize = normalizeFontSize(body.dataset.fontSize);
+    const fontFamily = normalizeFontFamily(body.dataset.fontFamily);
+    body.style.setProperty("--beget-chat-font-size", `${fontSize}px`);
+    body.style.setProperty("--beget-chat-font-family", fontFamily);
+    const chatWidth = Number.parseInt(body.dataset.chatWidth || "1200", 10);
+    body.style.setProperty(
+        "--beget-chat-width",
+        `${Number.isFinite(chatWidth) ? Math.min(1200, Math.max(280, chatWidth)) : 1200}px`,
+    );
+
+    function parseJsonDataset(value, fallback) {
+        try {
+            return JSON.parse(value || "");
+        } catch {
+            return fallback;
+        }
+    }
+
+    const parsedModels = parseJsonDataset(body.dataset.models, []);
+    let models = Array.isArray(parsedModels)
+        ? parsedModels.filter((model) => model && typeof model === "object")
+        : [];
+    let activeModel = body.dataset.activeModel || "";
+    const savedState = vscode.getState() || {};
+    const datasetReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(body.dataset.reasoningEffort)
+        ? body.dataset.reasoningEffort
+        : "auto";
+    let activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(savedState.reasoningEffort)
+        ? savedState.reasoningEffort
+        : datasetReasoningEffort;
+    function saveReasoningEffortState(effort) {
+        vscode.setState({ ...(vscode.getState() || {}), reasoningEffort: effort });
+    }
+    let activeMode = "ask";
+    let locale = body.dataset.locale || "en";
+    let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
+    let maxContextTokens = Number.parseInt(body.dataset.maxContextTokens || "40000", 10);
+    let maxAgentIterations = Number.parseInt(body.dataset.maxAgentIterations || "15", 10);
+    let sessionMaxAgentIterations = maxAgentIterations;
+    let sessionMaxAgentIterationsOverride = null;
+    if (!Number.isFinite(maxTokens) || maxTokens < 1) maxTokens = 2000;
+    if (!Number.isFinite(maxContextTokens) || maxContextTokens < 100) maxContextTokens = 40000;
+    if (!Number.isFinite(maxAgentIterations) || maxAgentIterations < 1) maxAgentIterations = 15;
+    maxAgentIterations = Math.min(32, maxAgentIterations);
+    if (!Number.isFinite(sessionMaxAgentIterations) || sessionMaxAgentIterations < 1)
+        sessionMaxAgentIterations = maxAgentIterations;
+    sessionMaxAgentIterations = Math.min(32, sessionMaxAgentIterations);
+    const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
+    let i18n =
+        parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
+
+    function t(key, fallback) {
+        const value = i18n[key];
+        return typeof value === "string" && value ? value : fallback || key;
+    }
+
+    function formatLimitValue(value) {
+        if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}m`;
+        if (value >= 1000) return `${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k`;
+        return String(value);
+    }
+
+    function setAriaLabel(element, key, fallback) {
+        const label = t(key, fallback);
+        element.title = label;
+        element.setAttribute("aria-label", label);
+    }
+
+    function formatRoubles(value) {
+        const numericValue = Number(value);
+        const safeValue = Number.isFinite(numericValue) ? numericValue : 0;
+        const numberLocale = resolveLocale();
+        if (!roublesFormatter || roublesFormatterLocale !== numberLocale) {
+            roublesFormatterLocale = numberLocale;
+            try {
+                roublesFormatter = new Intl.NumberFormat(numberLocale, {
+                    useGrouping: true,
+                    minimumFractionDigits: 0,
+                    maximumFractionDigits: 4,
+                });
+            } catch {
+                roublesFormatterLocale = "en-US";
+                roublesFormatter = new Intl.NumberFormat("en-US", {
+                    useGrouping: true,
+                    minimumFractionDigits: 0,
+                    maximumFractionDigits: 4,
+                });
+            }
+        }
+        return roublesFormatter.format(safeValue);
+    }
+
+    /** @param {ChatWebviewMessage} message */
+    function postMessage(message) {
+        if (!Object.values(MESSAGE_TYPES).includes(message.type)) {
+            console.error("Beget AI chat: unsupported message type", message.type);
+            return;
+        }
+        try {
+            vscode.postMessage(message);
+        } catch (error) {
+            console.error("Beget AI chat: failed to post message", message.type, error);
+        }
+    }
+
+    window.BegetChat = {
+        vscode,
+        MESSAGE_TYPES,
+        state: { models, activeModel, locale, i18n, maxTokens, maxContextTokens, maxAgentIterations },
+        t,
+        postMessage,
+    };
+})();
