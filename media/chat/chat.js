@@ -129,6 +129,25 @@
         return;
     }
 
+    const rendererApi = core.initRenderer({
+        core,
+        elements: {
+            messages,
+            pendingEditsPanel,
+            pendingEditsToggle,
+            pendingEditsChevron,
+            pendingEditsTitle,
+            pendingEditsList,
+            applyAllEditsBtn,
+            discardAllEditsBtn,
+            composerActionBar,
+        },
+        callbacks: {
+            scrollToBottomIfNear,
+            scrollChatToBottom,
+        },
+    });
+
     function updateLimitLabels() {
         const responseLabel = t("maximumResponseLength", "Answer");
         const contextLabel = t("maximumContextLength", "Context");
@@ -433,25 +452,6 @@
             renameSessionBtn,
             sessionSearch,
             exportSessionBtn,
-        },
-    });
-
-    const rendererApi = core.initRenderer({
-        core,
-        elements: {
-            messages,
-            pendingEditsPanel,
-            pendingEditsToggle,
-            pendingEditsChevron,
-            pendingEditsTitle,
-            pendingEditsList,
-            applyAllEditsBtn,
-            discardAllEditsBtn,
-            composerActionBar,
-        },
-        callbacks: {
-            scrollToBottomIfNear,
-            scrollChatToBottom,
         },
     });
 

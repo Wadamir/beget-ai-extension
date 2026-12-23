@@ -177,6 +177,13 @@
         return roublesFormatter.format(safeValue);
     }
 
+    /**
+     * Payload posted to the extension host via `postMessage`.
+     * Allowed `type` values come from MESSAGE_TYPES and are mirrored
+     * in src/ui/chat/chatMessages.ts.
+     * @typedef {{ type: string, [key: string]: unknown }} ChatWebviewMessage
+     */
+
     /** @param {ChatWebviewMessage} message */
     function postMessage(message) {
         if (!Object.values(MESSAGE_TYPES).includes(message.type)) {
@@ -191,7 +198,6 @@
     }
 
     window.BegetChat = {
-        vscode,
         constants: {
             SCROLL_NEAR_BOTTOM_PX,
             SEARCH_DEBOUNCE_MS,
