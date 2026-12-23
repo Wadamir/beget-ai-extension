@@ -122,6 +122,9 @@
     };
 
     function t(key, fallback) {
+        if (Object.keys(state.i18n).length > 0 && !(key in state.i18n)) {
+            console.warn("Beget AI chat: missing i18n key:", key);
+        }
         const value = state.i18n[key];
         return typeof value === "string" && value ? value : fallback || key;
     }

@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import { normalizeAgentIterations } from "../utils/chatPure";
+import { getWebviewTranslations, isLocalizedDefaultChatTitle } from "../config/localization";
 
 export interface ChatMessageMetadata {
 	timestamp?: string;
@@ -317,11 +318,7 @@ export class SessionStore implements vscode.Disposable {
 				console.error("[Beget AI] Failed to persist chat sessions:", message);
 				if (!this.persistErrorNotified) {
 					this.persistErrorNotified = true;
-					void vscode.window.showWarningMessage(
-						vscode.l10n.t(
-							"Chat history could not be saved. Storage may be full or temporarily unavailable.",
-						),
-					);
+					void vscode.window.showWarningMessage(getWebviewTranslations().sessionPersistWarning);
 				}
 			}
 		};
@@ -364,7 +361,7 @@ export class SessionStore implements vscode.Disposable {
 				titleIsDefault:
 					typeof session.titleIsDefault === "boolean"
 						? session.titleIsDefault
-						: session.title === "New chat" || session.title === "Новый чат",
+						: isLocalizedDefaultChatTitle(session.title),
 				pinned: typeof session.pinned === "boolean" ? session.pinned : false,
 				archived: typeof session.archived === "boolean" ? session.archived : false,
 				maxAgentIterations:

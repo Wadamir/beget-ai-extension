@@ -1,0 +1,266 @@
+export type WebviewLocale = "ru" | "en";
+
+export const ruTranslations = {
+	loading: "Думаю...",
+	loadingAnswer: "Думаю над ответом",
+	thinkingTitle: "Мышление",
+	answering: "Отвечаю",
+	slashCommands: "Команды",
+	message: "Сообщение",
+	messagePlaceholder: "Поручите что угодно",
+	manageModels: "Управление моделями",
+	model: "Модель Beget AI",
+	reasoningEffort: "Уровень рассуждений",
+	reasoningAuto: "Авто",
+	reasoningLow: "Низкий",
+	reasoningMedium: "Средний",
+	reasoningHigh: "Высокий",
+	maximumResponseLength: "Ответ",
+	maximumContextLength: "Контекст",
+	tokensLimit: "Токены",
+	iterationsLimit: "Итерации",
+	defaultMaxAgentIterations: "Std",
+	sessionMaxAgentIterations: "Sess",
+	send: "Отправить",
+	stop: "Остановить ответ",
+	copy: "Скопировать ответ",
+	copied: "Скопировано",
+	copyCode: "Скопировать код",
+	modeAsk: "Ask",
+	modeAgent: "Agent",
+	modeAgentReadOnly: "Agent read-only",
+	applyDiff: "Применить (Diff)",
+	insert: "Вставить",
+	insertTitle: "Вставить фрагмент в курсор",
+	insertAria: "Вставить фрагмент кода",
+	tokens: "ток.",
+	rememberDesc: "Запомнить постоянное правило",
+	rulesDesc: "Показать сохраненные правила",
+	explainDesc: "Подробно объяснить выделенный код или файл",
+	fixDesc: "Найти и исправить ошибки в коде",
+	testsDesc: "Написать unit-тесты для текущего кода",
+	reviewDesc: "Провести прагматичное ревью кода",
+	clearDesc: "Закрыть контекст и начать диалог заново",
+	newChat: "Новый чат",
+	deleteSession: "Удалить текущий чат",
+	renameChat: "Переименовать чат",
+	sessionTitle: "Список чатов",
+	search: "Поиск",
+	exportChat: "Экспортировать чат",
+	sessions: "Сеансы",
+	addContext: "Добавить контекст",
+	removeAttachment: "Удалить вложение",
+	activeContextDisabled: "Активный файл заблокирован для контекста чата",
+	editedFilesSummary: "Изменено файлов",
+	saveEditedFile: "Сохранить этот файл",
+	revertEditedFile: "Отменить правку этого файла",
+	permissionTitle: "Разрешение",
+	budgetIncreaseDetail: "Увеличить на",
+	budgetIncreaseIterations: "итераций",
+	budgetIncreaseTokens: "токенов",
+	budgetIncreaseFallback: "Увеличить лимиты для завершения работы агента",
+	and: "и",
+	noSessions: "Нет чатов",
+	unpinSession: "Открепить",
+	pinSession: "Закрепить",
+	archiveSession: "Архивировать",
+	allowOnce: "Разрешить один раз",
+	allowAll: "Разрешить все в этом чате",
+	deny: "Запретить",
+	agentCalling: "Вызов",
+	agentFinished: "Завершено",
+	agentFailed: "Ошибка",
+	tokensLimitTitle: "токенов",
+	inheritedFrom: "унаследовано от",
+	noModels: "Нет доступных моделей",
+	deleteSessionRow: "Удалить чат",
+	refreshSessions: "Обновить сеансы",
+	filterSessions: "Фильтр сеансов",
+	contextAndResponseLimits: "Ограничения контекста и ответа",
+	maximumAgentIterations: "Максимальное количество итераций агента",
+	applyAllEdits: "Сохранить все",
+	discardAllEdits: "Отменить все",
+	searchAttachments: "Поиск вложений",
+	attachmentFiles: "Файлы...",
+	attachmentFilesAndFolders: "Файлы и папки...",
+	largeInsert: "Текст слишком большой для вставки.",
+	largeDiff: "Предложенный код слишком большой для применения.",
+	sessionPersistWarning:
+		"История чата не сохранена. Возможно переполнено или временно недоступно хранилище.",
+	seconds: "с",
+	minutes: "мин",
+	hours: "ч",
+	timeMinutesAgo: "{count} мин назад",
+	timeHoursAgo: "{count} ч назад",
+	timeDaysAgo: "{count} дн назад",
+} as const;
+
+export type WebviewTranslationKey = keyof typeof ruTranslations;
+
+export const enTranslations: Record<WebviewTranslationKey, string> = {
+	loading: "Thinking...",
+	loadingAnswer: "Thinking about the answer",
+	thinkingTitle: "Thinking process",
+	answering: "Responding",
+	slashCommands: "Slash commands",
+	message: "Message",
+	messagePlaceholder: "Ask me anything",
+	manageModels: "Manage models",
+	model: "Beget AI model",
+	reasoningEffort: "Reasoning effort",
+	reasoningAuto: "Auto",
+	reasoningLow: "Low",
+	reasoningMedium: "Medium",
+	reasoningHigh: "High",
+	maximumResponseLength: "Out",
+	maximumContextLength: "Ctx",
+	tokensLimit: "Tokens",
+	iterationsLimit: "Iterations",
+	defaultMaxAgentIterations: "Std",
+	sessionMaxAgentIterations: "Sess",
+	send: "Send",
+	stop: "Stop response",
+	copy: "Copy answer",
+	copied: "Copied",
+	copyCode: "Copy code",
+	modeAsk: "Ask",
+	modeAgent: "Agent",
+	modeAgentReadOnly: "Agent read-only",
+	applyDiff: "Apply (Diff)",
+	insert: "Insert",
+	insertTitle: "Insert snippet at the cursor",
+	insertAria: "Insert code snippet",
+	tokens: "tokens",
+	rememberDesc: "Remember a persistent rule",
+	rulesDesc: "Show saved rules",
+	explainDesc: "Explain the selected code or file",
+	fixDesc: "Find and fix errors in the code",
+	testsDesc: "Write unit tests for the current code",
+	reviewDesc: "Perform a pragmatic code review",
+	clearDesc: "Close context and start a new conversation",
+	newChat: "New chat",
+	deleteSession: "Delete current chat",
+	renameChat: "Rename chat",
+	sessionTitle: "Chat sessions",
+	search: "Search",
+	exportChat: "Export chat",
+	sessions: "Sessions",
+	addContext: "Add context",
+	removeAttachment: "Remove attachment",
+	activeContextDisabled: "Active file is blocked from chat context",
+	editedFilesSummary: "Changed files",
+	saveEditedFile: "Save this file",
+	revertEditedFile: "Revert this file",
+	permissionTitle: "Permission",
+	budgetIncreaseDetail: "Increase by",
+	budgetIncreaseIterations: "iterations",
+	budgetIncreaseTokens: "tokens",
+	budgetIncreaseFallback: "Increase limits to complete the agent task",
+	and: "and",
+	noSessions: "No chat sessions",
+	unpinSession: "Unpin",
+	pinSession: "Pin",
+	archiveSession: "Archive",
+	allowOnce: "Allow",
+	allowAll: "Allow all in this chat",
+	deny: "Deny",
+	agentCalling: "Calling",
+	agentFinished: "Finished",
+	agentFailed: "Failed",
+	tokensLimitTitle: "tokens",
+	inheritedFrom: "inherited from",
+	noModels: "No models available",
+	deleteSessionRow: "Delete chat",
+	refreshSessions: "Refresh sessions",
+	filterSessions: "Filter sessions",
+	contextAndResponseLimits: "Context and response limits",
+	maximumAgentIterations: "Maximum Agent iterations",
+	applyAllEdits: "Save all",
+	discardAllEdits: "Revert all",
+	searchAttachments: "Search attachments",
+	attachmentFiles: "Files...",
+	attachmentFilesAndFolders: "Files and folders...",
+	largeInsert: "The text is too large to insert.",
+	largeDiff: "The proposed code is too large to apply.",
+	sessionPersistWarning:
+		"Chat history could not be saved. Storage may be full or temporarily unavailable.",
+	seconds: "s",
+	minutes: "min",
+	hours: "h",
+	timeMinutesAgo: "{count}m ago",
+	timeHoursAgo: "{count}h ago",
+	timeDaysAgo: "{count}d ago",
+};
+
+export interface DurationParts {
+	totalSeconds: number;
+	hours: number;
+	minutes: number;
+	seconds: number;
+}
+
+// Keep in sync with formatDuration in media/chat/chatRenderer.js
+export function splitDurationSeconds(milliseconds: number): DurationParts {
+	const numericValue = Number(milliseconds);
+	const safeMilliseconds = Number.isFinite(numericValue) ? numericValue : 0;
+	const totalSeconds = Math.max(0, Math.round(safeMilliseconds / 1000));
+	const hours = Math.floor(totalSeconds / 3600);
+	const remainingAfterHours = totalSeconds % 3600;
+	const minutes = Math.floor(remainingAfterHours / 60);
+	const seconds = remainingAfterHours % 60;
+
+	return { totalSeconds, hours, minutes, seconds };
+}
+
+export function joinDurationParts(
+	parts: DurationParts,
+	labels: { hours: string; minutes: string; seconds: string },
+): string {
+	const result: string[] = [];
+	if (parts.hours > 0) result.push(`${parts.hours} ${labels.hours}`);
+	if (parts.minutes > 0) result.push(`${parts.minutes} ${labels.minutes}`);
+	if (parts.seconds > 0 || result.length === 0) {
+		result.push(`${parts.seconds} ${labels.seconds}`);
+	}
+	return result.join(" ");
+}
+
+export const REVIEW_LOCALIZATION: Record<
+	WebviewLocale,
+	{
+		noCodeFound: string;
+		completeHeading: string;
+		truncatedHeading: string;
+		lineLabel: string;
+		characterLabel: string;
+		tokenLabel: string;
+		kindLabels: Record<"selection" | "file" | "attachment", string>;
+		truncatedLabel: string;
+		analysisInstruction: (summary: string) => string;
+	}
+> = {
+	ru: {
+		noCodeFound: "Оценённый контекст: код не найден.",
+		completeHeading: "Оценённый контекст (полный):",
+		truncatedHeading: "Оценённый контекст (частично усечён):",
+		lineLabel: "строк",
+		characterLabel: "символов",
+		tokenLabel: "токенов",
+		kindLabels: { selection: "выделение", file: "файл целиком", attachment: "вложение" },
+		truncatedLabel: "усечено",
+		analysisInstruction: (summary) =>
+			`Начни ответ с одной строки, в которой точно перечислены все проанализированные файлы в формате: "Проанализировано: chat.html (100 строк, 1230 символов), chat.css (200 строк, 3450 символов)". Если контекст был усечён, явно напиши об этом в той же первой строке. Не перечисляй файлы, которые отсутствуют в фактическом контексте ниже.\n\n${summary}`,
+	},
+	en: {
+		noCodeFound: "Evaluated context: no code found.",
+		completeHeading: "Evaluated context (complete):",
+		truncatedHeading: "Evaluated context (partially truncated):",
+		lineLabel: "lines",
+		characterLabel: "characters",
+		tokenLabel: "tokens",
+		kindLabels: { selection: "selection", file: "full file", attachment: "attachment" },
+		truncatedLabel: "truncated",
+		analysisInstruction: (summary) =>
+			`Start your response with one line that accurately lists every analyzed file using this format: "Analyzed: chat.html (100 lines, 1230 characters), chat.css (200 lines, 3450 characters)". If the context was truncated, state that explicitly in the same first line. Do not list files that are absent from the actual context below.\n\n${summary}`,
+	},
+};

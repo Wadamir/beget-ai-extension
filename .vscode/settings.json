@@ -6,5 +6,6 @@
 		"editor.insertSpaces": false,
 		"editor.tabSize": 1
 	},
+	"cSpell.language": "en,ru",
 	"begetAi.agent.maxIterations": 15
 }

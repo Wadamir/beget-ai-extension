@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import {
 	buildSmartSessionTitle,
 	calculateRequestCostRoubles,
@@ -26,6 +27,12 @@ import {
 	parseGitIgnoreRules,
 	maskGitCredentials,
 } from "../utils/contextSecurity";
+import {
+	enTranslations,
+	joinDurationParts,
+	ruTranslations,
+	splitDurationSeconds,
+} from "../config/localizationPure";
 import { classifyPath } from "../utils/pathPolicy";
 import { countLineChanges } from "../agent/pendingEditsPure";
 import {
@@ -86,6 +93,25 @@ test("l10n bundles contain every vscode l10n key", () => {
 		const missing = [...keys].filter((key) => !(key in bundle)).sort();
 		assert.deepEqual(missing, [], `${bundlePath} is missing l10n keys`);
 	}
+});
+
+test("component code does not contain Cyrillic outside localization", () => {
+	const collectFiles = (directory: string): string[] =>
+		readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+			const path = join(directory, entry.name);
+			if (entry.isDirectory()) {
+				return entry.name === "test" ? [] : collectFiles(path);
+			}
+			return /\.(ts|js)$/.test(entry.name) ? [path] : [];
+		});
+
+	const offenders = [...collectFiles("src"), ...collectFiles("media")].filter(
+		(file) =>
+			file !== join("src", "config", "localization.ts") &&
+			file !== join("src", "config", "localizationPure.ts") &&
+			/[А-Яа-яЁё]/u.test(readFileSync(file, "utf8")),
+	);
+	assert.deepEqual(offenders, []);
 });
 
 test("answer chunk and section joins preserve continuation boundaries", () => {
@@ -738,6 +764,79 @@ test("extractCodeFromAnswer extracts the first fenced code block", () => {
 test("normalizeApiBaseUrl removes trailing slashes", () => {
 	assert.equal(normalizeApiBaseUrl("https://api.example.com/v1"), "https://api.example.com/v1");
 	assert.equal(normalizeApiBaseUrl("https://api.example.com/v1///"), "https://api.example.com/v1");
+});
+
+test("splitDurationSeconds normalizes rounded minute and hour boundaries", () => {
+	assert.deepEqual(splitDurationSeconds(59600), {
+		totalSeconds: 60,
+		hours: 0,
+		minutes: 1,
+		seconds: 0,
+	});
+	assert.deepEqual(splitDurationSeconds(3599600), {
+		totalSeconds: 3600,
+		hours: 1,
+		minutes: 0,
+		seconds: 0,
+	});
+	assert.deepEqual(splitDurationSeconds(-1000), {
+		totalSeconds: 0,
+		hours: 0,
+		minutes: 0,
+		seconds: 0,
+	});
+});
+
+test("duration formatting stays in parity between TypeScript and Webview", () => {
+	const rendererPath = join(__dirname, "..", "..", "media", "chat", "chatRenderer.js");
+	const rendererSource = readFileSync(rendererPath, "utf8");
+	const context = vm.createContext({
+		window: { BegetChat: { constants: {} } },
+	});
+	vm.runInContext(rendererSource, context);
+	const begetChat = (
+		context as unknown as {
+			window: {
+				BegetChat: {
+					initRenderer: (deps: unknown) => { formatDuration: (milliseconds: number) => string };
+				};
+			};
+		}
+	).window.BegetChat;
+	const formatDuration = begetChat.initRenderer({
+		elements: {
+			pendingEditsToggle: { addEventListener: () => undefined, setAttribute: () => undefined },
+			pendingEditsList: {
+				classList: { toggle: () => false, add: () => undefined },
+				replaceChildren: () => undefined,
+			},
+			pendingEditsChevron: { textContent: "" },
+			applyAllEditsBtn: { addEventListener: () => undefined },
+			discardAllEditsBtn: { addEventListener: () => undefined },
+		},
+		core: {
+			MESSAGE_TYPES: {},
+			resolveLocale: () => "en",
+			postMessage: () => undefined,
+			t: (_key: string, fallback: string) => fallback,
+			constants: { COPY_FEEDBACK_MS: 1500 },
+		},
+		callbacks: {
+			scrollToBottomIfNear: () => undefined,
+			scrollChatToBottom: () => undefined,
+		},
+	}).formatDuration;
+
+	const labels = { hours: "h", minutes: "min", seconds: "s" };
+	for (const milliseconds of [0, 59600, 3665000, -1000, Number.NaN]) {
+		const expected = joinDurationParts(splitDurationSeconds(milliseconds), labels);
+		assert.equal(formatDuration(milliseconds), expected);
+	}
+
+	for (const key of ["hours", "minutes", "seconds"] as const) {
+		assert.ok(ruTranslations[key]?.trim());
+		assert.ok(enTranslations[key]?.trim());
+	}
 });
 
 test("estimateTextTokens and truncateTextByTokens use token budgets", () => {

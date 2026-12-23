@@ -47,15 +47,15 @@
             const day = 24 * hour;
             if (elapsed < hour) {
                 const minutes = Math.max(1, Math.floor(elapsed / minute));
-                return state.locale === "ru" ? `${minutes} мин назад` : `${minutes}m ago`;
+                return t("timeMinutesAgo", "{count}m ago").replace("{count}", String(minutes));
             }
             if (elapsed < day) {
                 const hours = Math.floor(elapsed / hour);
-                return state.locale === "ru" ? `${hours} ч назад` : `${hours}h ago`;
+                return t("timeHoursAgo", "{count}h ago").replace("{count}", String(hours));
             }
             if (elapsed < 7 * day) {
                 const days = Math.floor(elapsed / day);
-                return state.locale === "ru" ? `${days} дн назад` : `${days}d ago`;
+                return t("timeDaysAgo", "{count}d ago").replace("{count}", String(days));
             }
             return new Date(value).toLocaleDateString(state.locale === "ru" ? "ru-RU" : undefined, {
                 month: "short",

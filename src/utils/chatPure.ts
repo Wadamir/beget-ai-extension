@@ -1,3 +1,5 @@
+import { REVIEW_LOCALIZATION } from "../config/localizationPure";
+
 export interface SlashCommand {
 	readonly command: string;
 	readonly argument: string;
@@ -53,33 +55,17 @@ export function formatReviewSourceSummary(
 	locale: "ru" | "en",
 	contextTruncated = false,
 ): string {
+	const strings = REVIEW_LOCALIZATION[locale];
 	if (sources.length === 0) {
-		return locale === "ru"
-			? "Оценённый контекст: код не найден."
-			: "Evaluated context: no code found.";
+		return strings.noCodeFound;
 	}
 	const anyTruncated = contextTruncated || sources.some((source) => source.truncated);
-	const heading =
-		locale === "ru"
-			? anyTruncated
-				? "Оценённый контекст (частично усечён):"
-				: "Оценённый контекст (полный):"
-			: anyTruncated
-				? "Evaluated context (partially truncated):"
-				: "Evaluated context (complete):";
-	const lineLabel = locale === "ru" ? "строк" : "lines";
-	const characterLabel = locale === "ru" ? "символов" : "characters";
-	const tokenLabel = locale === "ru" ? "токенов" : "tokens";
-	const kindLabels =
-		locale === "ru"
-			? { selection: "выделение", file: "файл целиком", attachment: "вложение" }
-			: { selection: "selection", file: "full file", attachment: "attachment" };
-	const truncatedLabel = locale === "ru" ? "усечено" : "truncated";
+	const heading = anyTruncated ? strings.truncatedHeading : strings.completeHeading;
 	const items = sources.map((source) => {
 		const status = source.truncated
-			? `${source.lineCount}/${source.originalLineCount} ${lineLabel}, ${truncatedLabel}`
-			: `${source.lineCount} ${lineLabel}`;
-		return `- ${source.filePath} — ${kindLabels[source.kind]}, ${status}, ${source.characterCount} ${characterLabel}, ~${source.estimatedTokens} ${tokenLabel}`;
+			? `${source.lineCount}/${source.originalLineCount} ${strings.lineLabel}, ${strings.truncatedLabel}`
+			: `${source.lineCount} ${strings.lineLabel}`;
+		return `- ${source.filePath} — ${strings.kindLabels[source.kind]}, ${status}, ${source.characterCount} ${strings.characterLabel}, ~${source.estimatedTokens} ${strings.tokenLabel}`;
 	});
 	return [heading, ...items].join("\n");
 }
@@ -90,10 +76,7 @@ export function formatReviewAnalysisInstruction(
 	contextTruncated = false,
 ): string {
 	const summary = formatReviewSourceSummary(sources, locale, contextTruncated);
-	if (locale === "ru") {
-		return `Начни ответ с одной строки, в которой точно перечислены все проанализированные файлы в формате: "Проанализировано: chat.html (100 строк, 1230 символов), chat.css (200 строк, 3450 символов)". Если контекст был усечён, явно напиши об этом в той же первой строке. Не перечисляй файлы, которые отсутствуют в фактическом контексте ниже.\n\n${summary}`;
-	}
-	return `Start your response with one line that accurately lists every analyzed file using this format: "Analyzed: chat.html (100 lines, 1230 characters), chat.css (200 lines, 3450 characters)". If the context was truncated, state that explicitly in the same first line. Do not list files that are absent from the actual context below.\n\n${summary}`;
+	return REVIEW_LOCALIZATION[locale].analysisInstruction(summary);
 }
 
 export function estimateTextTokens(text: string): number {

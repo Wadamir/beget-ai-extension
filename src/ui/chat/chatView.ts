@@ -35,6 +35,7 @@ import {
 	getWebviewLocale,
 	getWebviewTranslations,
 	SlashPromptCommand,
+	WebviewTranslationKey,
 } from "../../config/localization";
 import {
 	calculateRequestCostRoubles,
@@ -95,7 +96,7 @@ export function getChatConfiguration(
 	maxContextTokens: number;
 	maxAgentIterations: number;
 	locale: "ru" | "en";
-	i18n: Record<string, string>;
+	i18n: Record<WebviewTranslationKey, string>;
 } {
 	const settings = vscode.workspace.getConfiguration(BEGET_AI_CONFIG_SECTION);
 	const configuredFontFamily = settings.get<string>("chatFontFamily", "").trim();
@@ -1719,7 +1720,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	private async insertText(text: string): Promise<void> {
 		if (text.length > CHAT_LIMITS.maxTextChars) {
-			void vscode.window.showWarningMessage(vscode.l10n.t("The text is too large to insert."));
+			void vscode.window.showWarningMessage(getWebviewTranslations().largeInsert);
 			return;
 		}
 		const target = this.getLastTextTarget();
@@ -1828,7 +1829,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 	private async applyDiff(code: string, filePath?: string): Promise<void> {
 		if (code.length > CHAT_LIMITS.maxTextChars) {
-			void vscode.window.showWarningMessage(vscode.l10n.t("The proposed code is too large to apply."));
+			void vscode.window.showWarningMessage(getWebviewTranslations().largeDiff);
 			return;
 		}
 		const target = await this.resolveApplyDiffTarget(filePath);

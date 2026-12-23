@@ -3,7 +3,7 @@
 
     function initRenderer(deps) {
         const { elements, core: c, callbacks } = deps;
-        const { MESSAGE_TYPES, resolveLocale, postMessage } = c;
+        const { MESSAGE_TYPES, resolveLocale, postMessage, t } = c;
         const { COPY_FEEDBACK_MS } = c.constants;
         const {
             messages,
@@ -109,16 +109,19 @@
             return timeFormatter.format(date);
         }
 
+        // Keep in sync with splitDurationSeconds in src/config/localizationPure.ts
         function formatDuration(milliseconds) {
             const numericValue = Number(milliseconds);
             const safeMilliseconds = Number.isFinite(numericValue) ? numericValue : 0;
             const totalSeconds = Math.max(0, Math.round(safeMilliseconds / 1000));
-            if (totalSeconds < 60) return `${totalSeconds} ${t("seconds", "s")}`;
-            const minutes = Math.floor(totalSeconds / 60);
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
             const seconds = totalSeconds % 60;
-            return seconds
-                ? `${minutes} ${t("minutes", "min")} ${seconds} ${t("seconds", "s")}`
-                : `${minutes} ${t("minutes", "min")}`;
+            const parts = [];
+            if (hours > 0) parts.push(`${hours} ${t("hours", "h")}`);
+            if (minutes > 0) parts.push(`${minutes} ${t("minutes", "min")}`);
+            if (seconds > 0 || parts.length === 0) parts.push(`${seconds} ${t("seconds", "s")}`);
+            return parts.join(" ");
         }
 
         function createMeta(value) {
