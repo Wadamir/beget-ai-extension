@@ -79,10 +79,7 @@ test("runAgent exits through one tool-free final request when calls reach zero",
 	let approvalCalls = 0;
 	const logs: string[] = [];
 	const service = {
-		chatWithTools: async (
-			_messages: unknown[],
-			options: { toolChoice?: "auto" | "none" },
-		) => {
+		chatWithTools: async (_messages: unknown[], options: { toolChoice?: "auto" | "none" }) => {
 			chatCalls += 1;
 			if (options.toolChoice === "none") {
 				return { content: "Final answer", toolCalls: [], finishReason: "stop" };
@@ -131,9 +128,7 @@ test("runAgent exits through one tool-free final request when calls reach zero",
 		assert.equal(chatCalls, 2);
 		assert.equal(approvalCalls, 1);
 		assert.equal(
-			logs.some((message) =>
-				message.startsWith("[agent] tool-call budget exhausted (remaining="),
-			),
+			logs.some((message) => message.startsWith("[agent] tool-call budget exhausted (remaining=")),
 			true,
 		);
 	} finally {
@@ -148,10 +143,7 @@ test("runAgent at the 64 iteration cap exits after 32 tool calls without approva
 	let approvalCalls = 0;
 	const logs: string[] = [];
 	const service = {
-		chatWithTools: async (
-			_messages: unknown[],
-			options: { toolChoice?: "auto" | "none" },
-		) => {
+		chatWithTools: async (_messages: unknown[], options: { toolChoice?: "auto" | "none" }) => {
 			chatCalls += 1;
 			if (options.toolChoice === "none") {
 				return { content: "Final at cap", toolCalls: [], finishReason: "stop" };
@@ -200,10 +192,11 @@ test("runAgent at the 64 iteration cap exits after 32 tool calls without approva
 		assert.equal(chatCalls, 2);
 		assert.equal(approvalCalls, 0);
 		assert.equal(
-			logs.some((message) =>
-				message.includes("tool-call budget exhausted") &&
-				message.includes("remaining=0") &&
-				message.includes("iter=1/64"),
+			logs.some(
+				(message) =>
+					message.includes("tool-call budget exhausted") &&
+					message.includes("remaining=0") &&
+					message.includes("iter=1/64"),
 			),
 			true,
 		);
