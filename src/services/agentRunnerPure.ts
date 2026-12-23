@@ -80,6 +80,26 @@ export function canRequestAgentBudgetIncrease({
 	return currentIteration >= threshold;
 }
 
+/** Internal per-iteration metadata line; the model must never reply to it. */
+export function agentIterationNotice(iteration: number, limit: number): string {
+	return `[agent iteration ${iteration}/${limit} — internal metadata, do not reply to this line]`;
+}
+
+/** Model-facing explanation for why a manual budget increase is not available. */
+export function budgetGuardMessage(state: BudgetIncreaseContext): string {
+	if (state.budgetIncreaseDenied) {
+		return "Budget increase was already denied by the user. Do not call this tool again; finish with the information you have.";
+	}
+	if (state.manualIncreaseBlocked) {
+		return "Budget has already been extended automatically in this run. Do not call this tool again.";
+	}
+	if (state.manualBudgetIncreaseUsed) {
+		return "Budget increase has already been used in this run. Do not call this tool again.";
+	}
+	const threshold = budgetIncreaseThreshold(state.iterationLimit);
+	return `Budget increase is available only from iteration ${threshold} of ${state.iterationLimit} (now ${state.currentIteration}/${state.iterationLimit}). Do not call this tool again until then.`;
+}
+
 export function normalizeBudgetIncreaseArgs(args: Record<string, unknown>): {
 	additionalIterations: number;
 	additionalResponseTokens: number;
@@ -95,6 +115,80 @@ export function normalizeBudgetIncreaseArgs(args: Record<string, unknown>): {
 			typeof tokens === "number" && Number.isFinite(tokens)
 				? Math.min(100_000, Math.max(500, Math.floor(tokens)))
 				: 2_000,
+	};
+}
+
+// Caps for a single agent run; shared by the runner and the pure budget helpers.
+export const MAX_ITERATIONS_CAP = 64;
+export const MAX_RESPONSE_TOKENS_CAP = 200_000;
+
+export interface AgentBudgetLimits {
+	iterationLimit: number;
+	responseTokenLimit?: number;
+}
+
+// Applies an approved budget increase while keeping both limits capped.
+export function applyBudgetIncrease(
+	limits: AgentBudgetLimits,
+	additionalIterations: number,
+	additionalTokens: number,
+): AgentBudgetLimits {
+	const iterations =
+		Number.isFinite(additionalIterations) && additionalIterations > 0
+			? Math.floor(additionalIterations)
+			: 0;
+	const tokens =
+		Number.isFinite(additionalTokens) && additionalTokens > 0 ? Math.floor(additionalTokens) : 0;
+	const currentIterations =
+		Number.isFinite(limits.iterationLimit) && limits.iterationLimit > 0
+			? Math.floor(limits.iterationLimit)
+			: 0;
+	const iterationLimit = Math.min(MAX_ITERATIONS_CAP, currentIterations + iterations);
+	const currentResponseTokens =
+		typeof limits.responseTokenLimit === "number" &&
+		Number.isFinite(limits.responseTokenLimit) &&
+		limits.responseTokenLimit > 0
+			? Math.floor(limits.responseTokenLimit)
+			: 0;
+	const responseTokenLimit =
+		tokens > 0
+			? Math.min(MAX_RESPONSE_TOKENS_CAP, currentResponseTokens + tokens)
+			: limits.responseTokenLimit &&
+				  Number.isFinite(limits.responseTokenLimit) &&
+				  limits.responseTokenLimit > 0
+				? Math.min(MAX_RESPONSE_TOKENS_CAP, Math.floor(limits.responseTokenLimit))
+				: undefined;
+	return { iterationLimit, responseTokenLimit };
+}
+
+export interface BudgetIncreaseToolCall {
+	id: string;
+	type: "function";
+	function: { name: string; arguments: string };
+}
+
+// Builds the synthetic budget tool call so every approval request looks the same.
+export function createBudgetIncreaseToolCall(request: {
+	id: string;
+	additionalIterations: number;
+	additionalResponseTokens: number;
+	reason: string;
+}): BudgetIncreaseToolCall {
+	const normalized = normalizeBudgetIncreaseArgs({
+		additionalIterations: request.additionalIterations,
+		additionalResponseTokens: request.additionalResponseTokens,
+	});
+	return {
+		id: request.id,
+		type: "function",
+		function: {
+			name: "request_budget_increase",
+			arguments: JSON.stringify({
+				additionalIterations: normalized.additionalIterations,
+				additionalResponseTokens: normalized.additionalResponseTokens,
+				reason: request.reason,
+			}),
+		},
 	};
 }
 
@@ -145,6 +239,7 @@ export function normalizeRecentAgentHistory<
 
 /** Returns true only when the final user message is truncated. */
 export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300_000): boolean {
+	const safeMaxChars = Number.isFinite(maxChars) && maxChars >= 0 ? Math.floor(maxChars) : 300_000;
 	const messageChars = (message: AgentLimitMessage): number => {
 		const contentChars = typeof message.content === "string" ? Array.from(message.content).length : 0;
 		const argumentChars =
@@ -153,12 +248,12 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		return contentChars + argumentChars;
 	};
 	let total = messages.reduce((totalChars, message) => totalChars + messageChars(message), 0);
-	if (total <= maxChars) {
+	if (total <= safeMaxChars) {
 		return false;
 	}
 
 	for (const message of messages) {
-		if (total <= maxChars) {
+		if (total <= safeMaxChars) {
 			break;
 		}
 		if (message.role !== "tool" || typeof message.content !== "string") {
@@ -172,7 +267,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		total -= oldLength - Array.from(message.content).length;
 	}
 
-	while (total > maxChars) {
+	while (total > safeMaxChars) {
 		const assistantIndex = messages.findIndex(
 			(message) => message.role === "assistant" && (message.tool_calls?.length ?? 0) > 0,
 		);
@@ -193,7 +288,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		total = messages.reduce((totalChars, message) => totalChars + messageChars(message), 0);
 	}
 
-	if (total <= maxChars) {
+	if (total <= safeMaxChars) {
 		return false;
 	}
 
@@ -208,7 +303,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		return false;
 	}
 
-	while (total > maxChars && initialUserIndex > 1) {
+	while (total > safeMaxChars && initialUserIndex > 1) {
 		const firstMessage = messages[1];
 		if (firstMessage?.role === "assistant" && (firstMessage.tool_calls?.length ?? 0) > 0) {
 			const toolCallIds = new Set(firstMessage.tool_calls?.map((call) => call.id) ?? []);
@@ -237,7 +332,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 		total = messages.reduce((totalChars, message) => totalChars + messageChars(message), 0);
 	}
 
-	if (total <= maxChars) {
+	if (total <= safeMaxChars) {
 		return false;
 	}
 
@@ -248,7 +343,7 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 	}
 
 	const initialUserLength = Array.from(initialUser.content).length;
-	const remainingChars = maxChars - (total - initialUserLength);
+	const remainingChars = safeMaxChars - (total - initialUserLength);
 	if (remainingChars <= 0) {
 		initialUser.content = "[…context truncated]";
 		return true;
@@ -256,4 +351,122 @@ export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300
 	const truncated = Array.from(initialUser.content).slice(0, remainingChars);
 	initialUser.content = truncated.join("");
 	return true;
+}
+
+// --- Tool invocation helpers (pure) -----------------------------------------
+
+/** Minimal token-usage shape so these helpers stay independent from the API layer. */
+export interface TokenUsageLike {
+	promptTokens: number;
+	completionTokens: number;
+	totalTokens: number;
+	cachedTokens?: number;
+}
+
+// Sums model usage; a missing target starts from zero so every caller reports totals.
+export function addUsage<T extends TokenUsageLike>(
+	target: T | undefined,
+	usage: T | undefined,
+): T | undefined {
+	if (!usage) {
+		return target;
+	}
+	const base: TokenUsageLike = target ?? {
+		promptTokens: 0,
+		completionTokens: 0,
+		totalTokens: 0,
+		cachedTokens: 0,
+	};
+	const summed: TokenUsageLike = {
+		promptTokens: base.promptTokens + usage.promptTokens,
+		completionTokens: base.completionTokens + usage.completionTokens,
+		totalTokens: base.totalTokens + usage.totalTokens,
+		cachedTokens: (base.cachedTokens ?? 0) + (usage.cachedTokens ?? 0),
+	};
+	const merged = { ...(target ?? {}), ...summed } as TokenUsageLike;
+	return merged as T;
+}
+
+/** Stable cache key: argument order must not create duplicate entries. */
+export function normalizeCacheKey(name: string, args: Record<string, unknown>): string {
+	const normalize = (value: unknown): unknown => {
+		if (Array.isArray(value)) {
+			return value.map(normalize);
+		}
+		if (value && typeof value === "object") {
+			return Object.keys(value as Record<string, unknown>)
+				.sort()
+				.reduce<Record<string, unknown>>((result, key) => {
+					result[key] = normalize((value as Record<string, unknown>)[key]);
+					return result;
+				}, {});
+		}
+		if (typeof value === "number" && !Number.isFinite(value)) {
+			return String(value);
+		}
+		return value;
+	};
+	return `${name}:${JSON.stringify(normalize(args))}`;
+}
+
+// Truncation retries ask for a proportional slice of the current response budget.
+export const TOKEN_RETRY_MIN_TOKENS = 2_000;
+export const TOKEN_RETRY_MAX_TOKENS = 100_000;
+const TOKEN_RETRY_RATIO = 0.5;
+
+export function estimateTokenIncrease(responseTokenLimit: number | undefined): number {
+	const base =
+		typeof responseTokenLimit === "number" &&
+		Number.isFinite(responseTokenLimit) &&
+		responseTokenLimit > 0
+			? responseTokenLimit
+			: TOKEN_RETRY_MIN_TOKENS;
+	return Math.min(
+		TOKEN_RETRY_MAX_TOKENS,
+		Math.max(TOKEN_RETRY_MIN_TOKENS, Math.ceil(base * TOKEN_RETRY_RATIO)),
+	);
+}
+
+export const BUDGET_INCREASE_TOOL_NAME = "request_budget_increase";
+export const WRITE_TOOL_NAME = "propose_edit";
+
+const CACHEABLE_TOOL_NAMES = new Set(["read_file", "list_files", "search_text"]);
+
+/** Read-only tools are safe to replay from the per-run cache. */
+export function isCacheableTool(name: string): boolean {
+	return CACHEABLE_TOOL_NAMES.has(name);
+}
+
+/** The synthetic budget tool must not consume the tool-call quota. */
+export function countsAgainstCallLimit(name: string): boolean {
+	return name !== BUDGET_INCREASE_TOOL_NAME;
+}
+
+export interface ToolAllowanceState {
+	readOnly: boolean;
+	callsRemaining: number;
+}
+
+// Guard order matters: quota, then tool existence, then the read-only policy.
+export function assertToolAllowed<T extends { requiresApproval: boolean }>(
+	tool: T | undefined,
+	call: { function: { name: string } },
+	state: ToolAllowanceState,
+): T {
+	const name = call.function.name;
+	if (state.callsRemaining <= 0 && countsAgainstCallLimit(name)) {
+		throw new Error("The agent tool-call limit has been exhausted.");
+	}
+	if (!tool) {
+		throw new Error(`Unknown tool: ${name}`);
+	}
+	if (state.readOnly && name === WRITE_TOOL_NAME) {
+		throw new Error("Write tools are disabled in read-only Agent mode.");
+	}
+	return tool;
+}
+
+/** Shared denial result so both approval paths answer the model the same way. */
+export function deniedToolResult(): { ok: false; content: string } {
+	return { ok: false, content: "The user denied this tool request." };
 }

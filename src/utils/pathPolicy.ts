@@ -3,7 +3,10 @@ export type PathAccessMode = "read" | "write";
 export type PathClassification = "allow" | "confirm" | "deny";
 
 export function normalizePolicyPath(relPath: string): string {
-	let normalized = relPath.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+/g, "/");
+	let normalized = relPath
+		.replace(/\\/g, "/")
+		.replace(/^\.\/+/, "")
+		.replace(/\/+/g, "/");
 	normalized = normalized.replace(/^\/+|\/+$/g, "");
 	return normalized
 		.split("/")

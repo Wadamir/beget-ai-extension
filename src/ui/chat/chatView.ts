@@ -1118,15 +1118,16 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
-				const reason = classifyPath(relPath, "read") === "deny"
-					? "sensitive"
-					: isSensitiveContextPath(relPath)
-					? "sensitive"
-					: isIgnoredByGitIgnore(relPath, gitIgnoreRules)
-						? "ignored"
-						: stat.size > CHAT_LIMITS.maxTextChars
-							? "size"
-							: undefined;
+				const reason =
+					classifyPath(relPath, "read") === "deny"
+						? "sensitive"
+						: isSensitiveContextPath(relPath)
+							? "sensitive"
+							: isIgnoredByGitIgnore(relPath, gitIgnoreRules)
+								? "ignored"
+								: stat.size > CHAT_LIMITS.maxTextChars
+									? "size"
+									: undefined;
 				if (reason) {
 					this.activeEditorContextBlocked = true;
 					this.blockedActiveEditorUris.set(target.document.uri.toString(), reason);
@@ -1612,8 +1613,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			),
 			log: (message) => this.output.logInfo(`[agent] ${message}`),
 			requestApproval: (call, toolArgs) => this.requestToolApproval(call, toolArgs),
-			requestPathApproval: (relPath, reason, diff) =>
-				this.requestPathApproval(relPath, reason, diff),
+			requestPathApproval: (relPath, reason, diff) => this.requestPathApproval(relPath, reason, diff),
 			onEvent: (event) => {
 				if (this.sessions.activeSession?.id !== args.requestSessionId) {
 					return;

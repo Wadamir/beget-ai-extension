@@ -57,15 +57,15 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 
 The chat composer supports these commands:
 
-| Command                 | Description                                       |
-| ----------------------- | ------------------------------------------------- |
-| `/remember <rule>`      | Save a persistent workspace rule                  |
-| `/rules`                | Show saved workspace rules                        |
-| `/explain [question]`   | Explain the selected code or file                 |
-| `/fix [requirements]`   | Find and fix issues in the selected code or file  |
-| `/tests [requirements]` | Generate unit tests for the selected code or file |
-| `/review [requirements]` | Review the selected code or file pragmatically |
-| `/clear`                | Archive the conversation as a session and start a new one |
+| Command                  | Description                                               |
+| ------------------------ | --------------------------------------------------------- |
+| `/remember <rule>`       | Save a persistent workspace rule                          |
+| `/rules`                 | Show saved workspace rules                                |
+| `/explain [question]`    | Explain the selected code or file                         |
+| `/fix [requirements]`    | Find and fix issues in the selected code or file          |
+| `/tests [requirements]`  | Generate unit tests for the selected code or file         |
+| `/review [requirements]` | Review the selected code or file pragmatically            |
+| `/clear`                 | Archive the conversation as a session and start a new one |
 
 Rules created with `/remember` are stored in VS Code workspace state and included in the system prompt. They can affect later responses while the workspace remains available. `/clear` does not delete saved rules; it creates a new chat session and leaves the previous session available in the session selector.
 
@@ -102,10 +102,10 @@ The user interface follows the VS Code interface locale. The extension currently
 
 ```bash
 npm install
-npm run compile
+npm run bundle:dev
 ```
 
-Open the project folder in VS Code and press `F5` to launch an Extension Development Host. The launch configuration builds the extension automatically.
+Open the project folder in VS Code and press `F5` to launch an Extension Development Host. The `Run Beget AI Extension` launch configuration rebuilds the bundle in `dist/extension.js` automatically.
 
 ### Installable VSIX package
 
@@ -119,28 +119,28 @@ In VS Code, open **Extensions**, select **Install from VSIX...**, and choose the
 
 Open **Settings → Extensions → Beget AI** or add values to VS Code `settings.json`.
 
-| Setting                  | Default                        | Description                       |
-| ------------------------ | ------------------------------ | --------------------------------- |
-| `begetAi.apiUrl`         | `https://api-llm.beget.com/v1` | OpenAI-compatible API base URL    |
-| `begetAi.model`          | `deepseek-v4.1-flash-1017`     | API model identifier              |
-| `begetAi.models`         | DeepSeek V4.1 Flash 1017       | Models shown in the chat selector |
-| `begetAi.maxTokens`      | `2000`                         | Maximum response tokens           |
-| `begetAi.maxContextChars`| `20000`                        | Deprecated legacy context limit in characters |
-| `begetAi.maxContextTokens`| `40000`                      | Maximum context length in estimated tokens |
-| `begetAi.reasoningEffort`| `auto`                         | Reasoning effort: `auto`, `low`, `medium`, or `high` |
-| `begetAi.timeoutSeconds` | `300`                          | Request timeout in seconds        |
-| `begetAi.chatFontSize`   | `13`                           | Chat font size                    |
-| `begetAi.chatFontFamily` | VS Code font                   | Optional chat font family         |
-| `begetAi.chatWidth`      | `1200`                         | Maximum chat content width        |
-| `begetAi.agent.maxIterations` | `15`                      | Maximum model/tool iterations in Agent mode |
-| `begetAi.agent.maxReadChars` | `200000`                   | Maximum total characters read by Agent tools |
-| `begetAi.agent.confirmEdits` | `protected` | Edit confirmation mode: `never`, `protected`, or `always` |
-| `begetAi.systemPrompt`   | Senior engineer prompt        | Base system instruction for chat requests |
-| `begetAi.debugNetwork`   | `false`                        | Log raw Beget AI network chunks |
-| `begetAi.maxChatSessions` | `50`                          | Maximum saved chat sessions (1-500) |
-| `begetAi.maxMessagesPerSession` | `300`                 | Maximum retained messages per session |
-| `begetAi.maxMessageChars` | `20000`                      | Maximum retained characters per message |
-| `begetAi.maxChatHistoryChars` | `3000000`               | Maximum serialized workspace chat history |
+| Setting                         | Default                        | Description                                               |
+| ------------------------------- | ------------------------------ | --------------------------------------------------------- |
+| `begetAi.apiUrl`                | `https://api-llm.beget.com/v1` | OpenAI-compatible API base URL                            |
+| `begetAi.model`                 | `deepseek-v4.1-flash-1017`     | API model identifier                                      |
+| `begetAi.models`                | DeepSeek V4.1 Flash 1017       | Models shown in the chat selector                         |
+| `begetAi.maxTokens`             | `2000`                         | Maximum response tokens                                   |
+| `begetAi.maxContextChars`       | `20000`                        | Deprecated legacy context limit in characters             |
+| `begetAi.maxContextTokens`      | `40000`                        | Maximum context length in estimated tokens                |
+| `begetAi.reasoningEffort`       | `auto`                         | Reasoning effort: `auto`, `low`, `medium`, or `high`      |
+| `begetAi.timeoutSeconds`        | `300`                          | Request timeout in seconds                                |
+| `begetAi.chatFontSize`          | `13`                           | Chat font size                                            |
+| `begetAi.chatFontFamily`        | VS Code font                   | Optional chat font family                                 |
+| `begetAi.chatWidth`             | `1200`                         | Maximum chat content width                                |
+| `begetAi.agent.maxIterations`   | `15`                           | Maximum model/tool iterations in Agent mode               |
+| `begetAi.agent.maxReadChars`    | `200000`                       | Maximum total characters read by Agent tools              |
+| `begetAi.agent.confirmEdits`    | `protected`                    | Edit confirmation mode: `never`, `protected`, or `always` |
+| `begetAi.systemPrompt`          | Senior engineer prompt         | Base system instruction for chat requests                 |
+| `begetAi.debugNetwork`          | `false`                        | Log raw Beget AI network chunks                           |
+| `begetAi.maxChatSessions`       | `50`                           | Maximum saved chat sessions (1-500)                       |
+| `begetAi.maxMessagesPerSession` | `300`                          | Maximum retained messages per session                     |
+| `begetAi.maxMessageChars`       | `20000`                        | Maximum retained characters per message                   |
+| `begetAi.maxChatHistoryChars`   | `3000000`                      | Maximum serialized workspace chat history                 |
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 
@@ -281,14 +281,25 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
 ## Development
 
 ```bash
-npm run watch
-npm run format
-npm run format:check
-npm run compile
-npm run package
+npm install
+npm run watch        # incremental TypeScript build
+npm run compile      # one-off build to out/
+npm run lint         # ESLint over src/**/*.ts
+npm run typecheck    # tsc --noEmit, fails on type errors
+npm run test         # compile + node --test out/test/*.test.js
+npm run check        # lint + typecheck + test (release gate)
+npm run bundle:dev   # unminified bundle with source maps for F5 debugging
+npm run bundle       # minified esbuild bundle to dist/extension.js
+npm run format       # Prettier write
+npm run format:check # Prettier check (CI friendly)
+npm run package      # vsce package -> VSIX in the project root
 ```
 
-The compiled extension is written to `out/`. The VSIX package is generated in the project root by `npm run package`.
+`npm run check` and `npm run bundle` run automatically via `prepublishOnly` and `vscode:prepublish`, so lint, type and test failures block `npm publish` and `vsce package/publish`.
+
+Development builds are emitted to `out/`, but the extension entry point (`main`) is the bundled `dist/extension.js`. Use `npm run bundle:dev` for F5 debugging (unminified, with source maps) and `npm run bundle` for a release bundle; `npm run package` writes the VSIX to the project root.
+
+Development builds are emitted to `out/`. The published extension entry point is the bundled `dist/extension.js` produced by `npm run bundle`; the VSIX package is generated in the project root by `npm run package`.
 
 ## Troubleshooting
 

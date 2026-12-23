@@ -30,10 +30,7 @@ export function isSensitiveContextPath(relativePath: string): boolean {
 }
 
 export function maskGitCredentials(text: string): string {
-	return text.replace(
-		/\/\/(?:[A-Za-z0-9._-]{16,}|[^/@\s]+:[^@\s]+)@/g,
-		"//***@",
-	);
+	return text.replace(/\/\/(?:[A-Za-z0-9._-]{16,}|[^/@\s]+:[^@\s]+)@/g, "//***@");
 }
 
 export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRule[] {

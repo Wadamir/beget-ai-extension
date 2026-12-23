@@ -58,15 +58,15 @@
 
 Команды вводятся в поле чата:
 
-| Команда | Описание |
-|---|---|
-| `/remember <правило>` | Сохранить постоянное правило workspace |
-| `/rules` | Показать сохраненные правила |
-| `/explain [вопрос]` | Объяснить выделенный код или файл |
-| `/fix [требования]` | Найти и исправить ошибки в выделенном коде или файле |
-| `/tests [требования]` | Написать unit-тесты для выделенного кода или файла |
+| Команда                | Описание                                               |
+| ---------------------- | ------------------------------------------------------ |
+| `/remember <правило>`  | Сохранить постоянное правило workspace                 |
+| `/rules`               | Показать сохраненные правила                           |
+| `/explain [вопрос]`    | Объяснить выделенный код или файл                      |
+| `/fix [требования]`    | Найти и исправить ошибки в выделенном коде или файле   |
+| `/tests [требования]`  | Написать unit-тесты для выделенного кода или файла     |
 | `/review [требования]` | Провести прагматичное ревью выделенного кода или файла |
-| `/clear` | Сохранить диалог как сеанс и начать новый |
+| `/clear`               | Сохранить диалог как сеанс и начать новый              |
 
 Правила из `/remember` сохраняются в workspace-состоянии VS Code и включаются в системный промпт последующих запросов. `/clear` не удаляет сохраненные правила: он создает новый сеанс чата, а предыдущий остается доступным в выпадающем списке.
 
@@ -109,10 +109,10 @@
 
 ```bash
 npm install
-npm run compile
+npm run bundle:dev
 ```
 
-Откройте папку проекта в VS Code и нажмите `F5`. Откроется Extension Development Host с собранным расширением.
+Откройте папку проекта в VS Code и нажмите `F5`. Конфигурация запуска `Run Beget AI Extension` сама пересобирает бандл в `dist/extension.js`.
 
 ### Установка VSIX-пакета
 
@@ -126,28 +126,28 @@ npm run package
 
 Откройте **Settings → Extensions → Beget AI** или добавьте параметры в `settings.json`.
 
-| Параметр | Значение по умолчанию | Описание |
-|---|---|---|
-| `begetAi.apiUrl` | `https://api-llm.beget.com/v1` | Базовый OpenAI-compatible URL |
-| `begetAi.model` | `deepseek-v4.1-flash-1017` | Точный идентификатор модели в API |
-| `begetAi.models` | DeepSeek V4.1 Flash 1017 | Модели в выпадающем списке чата |
-| `begetAi.maxTokens` | `2000` | Максимальное количество токенов ответа |
-| `begetAi.maxContextChars` | `20000` | Устаревший лимит контекста в символах |
-| `begetAi.maxContextTokens` | `40000` | Максимальный контекст в оценочных токенах |
-| `begetAi.reasoningEffort` | `auto` | Уровень рассуждений: `auto`, `low`, `medium` или `high` |
-| `begetAi.timeoutSeconds` | `300` | Таймаут запроса в секундах |
-| `begetAi.chatFontSize` | `13` | Размер шрифта чата |
-| `begetAi.chatFontFamily` | Шрифт VS Code | Дополнительное семейство шрифта чата |
-| `begetAi.chatWidth` | `1200` | Максимальная ширина панели чата |
-| `begetAi.agent.maxIterations` | `15` | Максимальное число итераций модель/инструменты в Agent Mode |
-| `begetAi.agent.maxReadChars` | `200000` | Максимальный суммарный объем чтения инструментами Agent в символах |
-| `begetAi.agent.confirmEdits` | `protected` | Режим подтверждения правок: `never`, `protected` или `always` |
-| `begetAi.systemPrompt` | Базовая инженерная инструкция | Системная инструкция для запросов чата |
-| `begetAi.debugNetwork` | `false` | Логировать необработанные сетевые фрагменты Beget AI |
-| `begetAi.maxChatSessions` | `50` | Максимальное число сохраненных сеансов (1-500) |
-| `begetAi.maxMessagesPerSession` | `300` | Максимальное число сообщений в каждом сеансе |
-| `begetAi.maxMessageChars` | `20000` | Максимальное число символов в одном сохраненном сообщении |
-| `begetAi.maxChatHistoryChars` | `3000000` | Максимальный размер истории чата в workspace-состоянии |
+| Параметр                        | Значение по умолчанию          | Описание                                                           |
+| ------------------------------- | ------------------------------ | ------------------------------------------------------------------ |
+| `begetAi.apiUrl`                | `https://api-llm.beget.com/v1` | Базовый OpenAI-compatible URL                                      |
+| `begetAi.model`                 | `deepseek-v4.1-flash-1017`     | Точный идентификатор модели в API                                  |
+| `begetAi.models`                | DeepSeek V4.1 Flash 1017       | Модели в выпадающем списке чата                                    |
+| `begetAi.maxTokens`             | `2000`                         | Максимальное количество токенов ответа                             |
+| `begetAi.maxContextChars`       | `20000`                        | Устаревший лимит контекста в символах                              |
+| `begetAi.maxContextTokens`      | `40000`                        | Максимальный контекст в оценочных токенах                          |
+| `begetAi.reasoningEffort`       | `auto`                         | Уровень рассуждений: `auto`, `low`, `medium` или `high`            |
+| `begetAi.timeoutSeconds`        | `300`                          | Таймаут запроса в секундах                                         |
+| `begetAi.chatFontSize`          | `13`                           | Размер шрифта чата                                                 |
+| `begetAi.chatFontFamily`        | Шрифт VS Code                  | Дополнительное семейство шрифта чата                               |
+| `begetAi.chatWidth`             | `1200`                         | Максимальная ширина панели чата                                    |
+| `begetAi.agent.maxIterations`   | `15`                           | Максимальное число итераций модель/инструменты в Agent Mode        |
+| `begetAi.agent.maxReadChars`    | `200000`                       | Максимальный суммарный объем чтения инструментами Agent в символах |
+| `begetAi.agent.confirmEdits`    | `protected`                    | Режим подтверждения правок: `never`, `protected` или `always`      |
+| `begetAi.systemPrompt`          | Базовая инженерная инструкция  | Системная инструкция для запросов чата                             |
+| `begetAi.debugNetwork`          | `false`                        | Логировать необработанные сетевые фрагменты Beget AI               |
+| `begetAi.maxChatSessions`       | `50`                           | Максимальное число сохраненных сеансов (1-500)                     |
+| `begetAi.maxMessagesPerSession` | `300`                          | Максимальное число сообщений в каждом сеансе                       |
+| `begetAi.maxMessageChars`       | `20000`                        | Максимальное число символов в одном сохраненном сообщении          |
+| `begetAi.maxChatHistoryChars`   | `3000000`                      | Максимальный размер истории чата в workspace-состоянии             |
 
 API-ключ не хранится в настройках. Выполните **Beget AI: Set API Key** или используйте действие добавления ключа в чате. Ключ сохраняется в защищенном хранилище `SecretStorage`.
 
@@ -157,16 +157,16 @@ API-ключ не хранится в настройках. Выполните *
 
 ```json
 {
-  "begetAi.models": [
-    {
-      "name": "DeepSeek V4.1 Flash 1017",
-      "code": "deepseek-v4.1-flash-1017",
-      "inputPrice": 150,
-      "outputPrice": 600,
-      "cachedInputPrice": 30
-    }
-  ],
-  "begetAi.model": "deepseek-v4.1-flash-1017"
+	"begetAi.models": [
+		{
+			"name": "DeepSeek V4.1 Flash 1017",
+			"code": "deepseek-v4.1-flash-1017",
+			"inputPrice": 150,
+			"outputPrice": 600,
+			"cachedInputPrice": 30
+		}
+	],
+	"begetAi.model": "deepseek-v4.1-flash-1017"
 }
 ```
 
@@ -221,14 +221,14 @@ API-ключ не хранится в настройках. Выполните *
 
 ## Команды
 
-| ID команды | Название в палитре |
-|---|---|
-| `beget-ai.openChat` | Beget AI: Open Chat |
-| `beget-ai.askCode` | Ask Beget AI |
-| `beget-ai.fixCode` | Fix with Beget |
-| `beget-ai.setApiKey` | Beget AI: Set API Key |
+| ID команды                | Название в палитре        |
+| ------------------------- | ------------------------- |
+| `beget-ai.openChat`       | Beget AI: Open Chat       |
+| `beget-ai.askCode`        | Ask Beget AI              |
+| `beget-ai.fixCode`        | Fix with Beget            |
+| `beget-ai.setApiKey`      | Beget AI: Set API Key     |
 | `beget-ai.testConnection` | Beget AI: Test Connection |
-| `beget-ai.selectModel` | Beget AI: Select Model |
+| `beget-ai.selectModel`    | Beget AI: Select Model    |
 
 Горячая клавиша `Cmd+Alt+A` на macOS или `Ctrl+Alt+A` на Windows/Linux запускает **Ask Beget AI**, когда активен редактор.
 
@@ -290,22 +290,20 @@ API-ключ не хранится в настройках. Выполните *
 ## Разработка
 
 ```bash
-npm run watch
-npm run format
-npm run format:check
-npm run compile
-npm run package
+npm install
+npm run watch        # инкрементальная сборка TypeScript
+npm run compile      # разовая сборка в out/
+npm run lint         # ESLint по src/**/*.ts
+npm run typecheck    # tsc --noEmit, падает на ошибках типов
+npm run test         # compile + node --test out/test/*.test.js
+npm run check        # lint + typecheck + test (гейт перед релизом)
+npm run bundle:dev   # неминифицированный бандл с sourcemap для отладки по F5
+npm run bundle       # минифицированный бандл в dist/extension.js
+npm run format       # форматирование Prettier
+npm run format:check # проверка форматирования (для CI)
+npm run package      # vsce package -> VSIX в корне проекта
 ```
 
-Скомпилированное расширение записывается в `out/`. Команда `npm run package` создает VSIX-пакет в корне проекта.
+Команды `npm run check` и `npm run bundle` дополнительно выполняются автоматически в `prepublishOnly` и `vscode:prepublish`: ошибки линтера, типов и тестов блокируют `npm publish` и `vsce package/publish`.
 
-## Решение проблем
-
-- **API-ключ отсутствует:** выполните **Beget AI: Set API Key** и задайте непустое значение.
-- **Не удается подключиться:** проверьте `begetAi.apiUrl`, сетевой доступ и права ключа.
-- **Модель недоступна:** синхронизуйте список или проверьте точное значение `code` в `begetAi.models`.
-- **Активная модель не выбрана:** задайте `begetAi.model` или выберите другую модель в чате.
-- **Код не попадает в контекст:** откройте файл и выделите фрагмент или оставьте выделение пустым для передачи всего файла.
-- **Предыдущие сеансы не видны:** сеансы привязаны к текущему workspace. Для другой папки проекта используется отдельная история.
-- **Сеанс удалился автоматически:** расширение хранит только 50 последних по времени обновления сеансов.
-- **Локализация не применяется:** закройте и снова откройте webview-чата после смены языка VS Code.
+Сборка TypeScript пишется в `out/`, но точка входа расширения (`main`) — бандл `dist/extension.js`. Для отладки по `F5` используйте `npm run bundle:dev` (без минификации, с sourcemap), для релиза — `npm run bundle`; команда `npm run package` создает VSIX-пакет в корне проекта.

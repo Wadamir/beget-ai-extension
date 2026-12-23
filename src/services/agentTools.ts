@@ -41,7 +41,16 @@ export interface AgentToolResult {
 	ok: boolean;
 	content: string;
 	charsConsumed?: number;
-	reason?: "outside" | "sensitive" | "denied" | "not_found" | "dirty" | "dirty_pending" | "permission_denied";
+	/** True when the result is replayed from the per-run read cache. */
+	cached?: boolean;
+	reason?:
+		| "outside"
+		| "sensitive"
+		| "denied"
+		| "not_found"
+		| "dirty"
+		| "dirty_pending"
+		| "permission_denied";
 }
 
 export interface AgentTool {
@@ -126,6 +135,9 @@ export async function resolveSafeUri(
 				return { ok: false, reason: "outside" };
 			}
 			const realRel = relativePath.split(path.sep).join("/");
+			if (isSensitiveContextPath(realRel) || isIgnoredByGitIgnore(realRel, context.gitIgnoreRules)) {
+				return { ok: false, reason: "sensitive" };
+			}
 			const realClassification = classifyPath(realRel, mode);
 			if (realClassification === "deny") {
 				return { ok: false, reason: "denied" };
@@ -573,8 +585,7 @@ const proposeEdit: AgentTool = {
 		const confirmMode = vscode.workspace
 			.getConfiguration("begetAi")
 			.get<"never" | "protected" | "always">("agent.confirmEdits", "protected");
-		const shouldConfirm =
-			confirmMode === "always" || (confirmMode === "protected" && needsConfirm);
+		const shouldConfirm = confirmMode === "always" || (confirmMode === "protected" && needsConfirm);
 		const openDocumentBeforeApproval = vscode.workspace.textDocuments.find(
 			(document) => document.uri.toString() === resolvedUri.toString(),
 		);
@@ -628,15 +639,11 @@ const proposeEdit: AgentTool = {
 			const currentDocument = vscode.workspace.textDocuments.find(
 				(document) => document.uri.toString() === resolvedUri.toString(),
 			);
-			if (
-				currentDocument &&
-				(currentDocument.isDirty || currentDocument.getText() !== fullText)
-			) {
+			if (currentDocument && (currentDocument.isDirty || currentDocument.getText() !== fullText)) {
 				return {
 					ok: false,
 					reason: "dirty",
-					content:
-						"File changed while waiting for approval. Please save or retry.",
+					content: "File changed while waiting for approval. Please save or retry.",
 				};
 			}
 			if (fullText === proposedText) {
@@ -685,12 +692,7 @@ const proposeEdit: AgentTool = {
 				}
 				const saved = await openDocumentAfterWrite.save();
 				if (!saved) {
-					extra.pendingEdits.setEdit(
-						resolvedRelPath,
-						resolvedUri,
-						fullText,
-						proposedText,
-					);
+					extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText);
 					extra.onPendingEditsUpdated();
 					return {
 						ok: false,
@@ -700,12 +702,7 @@ const proposeEdit: AgentTool = {
 					};
 				}
 			}
-			const edit = extra.pendingEdits.setEdit(
-				resolvedRelPath,
-				resolvedUri,
-				fullText,
-				proposedText,
-			);
+			const edit = extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText);
 			extra.onPendingEditsUpdated();
 			return {
 				ok: true,
@@ -721,11 +718,7 @@ const proposeEdit: AgentTool = {
 		}
 		let edit;
 		try {
-			edit = await extra.pendingEdits.applyWithTracking(
-				resolvedUri,
-				resolvedRelPath,
-				proposedText,
-			);
+			edit = await extra.pendingEdits.applyWithTracking(resolvedUri, resolvedRelPath, proposedText);
 		} catch (error) {
 			return toToolFailure(error);
 		}

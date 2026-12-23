@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "2.1.0",
+	"version": "2.2.0",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -190,7 +190,11 @@
 				},
 				"begetAi.agent.confirmEdits": {
 					"type": "string",
-					"enum": ["never", "protected", "always"],
+					"enum": [
+						"never",
+						"protected",
+						"always"
+					],
 					"default": "protected",
 					"scope": "window",
 					"description": "Control explicit confirmation for agent file edits"
@@ -286,7 +290,11 @@
 	"scripts": {
 		"compile": "tsc -p ./",
 		"bundle": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",
-		"vscode:prepublish": "npm run bundle",
+		"bundle:dev": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+		"typecheck": "tsc -p ./ --noEmit",
+		"check": "npm run lint && npm run typecheck && npm run test",
+		"prepublishOnly": "npm run check && npm run bundle",
+		"vscode:prepublish": "npm run check && npm run bundle",
 		"test": "npm run compile && node --test out/test/*.test.js",
 		"lint": "eslint \"src/**/*.ts\"",
 		"watch": "tsc -watch -p ./",

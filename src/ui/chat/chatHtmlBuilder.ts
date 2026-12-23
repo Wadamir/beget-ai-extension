@@ -36,14 +36,8 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{CHAT_WIDTH}}", String(chat.width))
 		.replaceAll("{{LOCALE}}", chat.locale)
 		.replaceAll("{{I18N_JSON}}", escapeAttribute(JSON.stringify(chat.i18n).replace(/</g, "\\u003c")))
-		.replaceAll(
-			"{{ACTIVE_MODEL}}",
-			escapeAttribute(chat.activeModel),
-		)
-		.replaceAll(
-			"{{REASONING_EFFORT}}",
-			escapeAttribute(chat.reasoningEffort),
-		)
+		.replaceAll("{{ACTIVE_MODEL}}", escapeAttribute(chat.activeModel))
+		.replaceAll("{{REASONING_EFFORT}}", escapeAttribute(chat.reasoningEffort))
 		.replaceAll(
 			"{{MODELS_JSON}}",
 			escapeAttribute(JSON.stringify(chat.models).replace(/</g, "\\u003c")),

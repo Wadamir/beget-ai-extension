@@ -3,25 +3,41 @@ import * as fs from "fs";
 import { BegetAiService, ChatMessage, ChatToolCall, TokenUsage } from "./begetAi";
 import {
 	AgentToolContext,
+	AgentToolExtra,
 	AgentToolResult,
 	findAgentTool,
 	getAgentToolSpecs,
 	resolveSafeUri,
 } from "./agentTools";
+
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import {
+	addUsage,
+	agentIterationNotice,
 	appendAnswerChunk,
-	budgetIncreaseThreshold,
+	applyBudgetIncrease,
+	assertToolAllowed,
+	BUDGET_INCREASE_TOOL_NAME,
+	budgetGuardMessage,
 	canRequestAgentBudgetIncrease,
+	countsAgainstCallLimit,
+	createBudgetIncreaseToolCall,
+	deniedToolResult,
+	estimateTokenIncrease,
+	isCacheableTool,
 	joinAnswerSections,
 	limitAgentMessages as limitAgentMessagesPure,
 	markTruncatedAnswer,
+	MAX_ITERATIONS_CAP,
+	MAX_RESPONSE_TOKENS_CAP,
 	normalizeBudgetIncreaseArgs,
-	shouldRetryFinalWithoutTools,
+	normalizeCacheKey,
 	shouldOfferLimitEscalation,
+	shouldRetryFinalWithoutTools,
 	toToolFailure,
+	WRITE_TOOL_NAME,
 } from "./agentRunnerPure";
 
 export type AgentApprovalDecision = "allow" | "allow_all" | "deny";
@@ -71,35 +87,158 @@ export interface AgentRunOptions {
 	) => void | Promise<void>;
 }
 
-function addUsage(
-	target: TokenUsage | undefined,
+// --- Run tuning ------------------------------------------------------------
+// Hard caps live in agentRunnerPure; here only run defaults, estimates and texts.
+const MIN_CONTEXT_CHARS = 4_000;
+const DEFAULT_TOOL_CALL_BUDGET = 32;
+const ESTIMATED_ESCALATION_ITERATIONS = 5;
+const ESTIMATED_ESCALATION_TOKENS = 4_000;
+const ESTIMATED_TOKEN_RETRY_ITERATIONS = 1;
+
+const CONTINUE_PROMPT = "Continue exactly where you stopped without repeating.";
+const FINAL_SUMMARY_PROMPT =
+	"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.";
+const ITERATION_LIMIT_REASON = "The agent reached the iteration limit while continuing the task.";
+const TOKEN_LIMIT_REASON = "The response reached the token limit.";
+const TOKEN_LIMIT_ERROR_PATTERN = /maxTokens|max_tokens|token limit/i;
+const TOKEN_RETRY_BLOCKED_MESSAGE =
+	"The agent response token limit was reached again. The additional retry was blocked.";
+const TRUNCATION_MARKER = (): string => vscode.l10n.t("Answer truncated due to the token limit.");
+
+// Single place for usage logging so every model call is reported the same way.
+function logUsage(
+	log: (message: string) => void,
+	label: string,
 	usage: TokenUsage | undefined,
-): TokenUsage | undefined {
-	if (!usage) {
-		return target;
-	}
-	const base = target ?? {
-		promptTokens: 0,
-		completionTokens: 0,
-		totalTokens: 0,
-		cachedTokens: 0,
-	};
+	finishReason: string,
+): void {
+	log(
+		`${label}: in=${usage?.promptTokens ?? 0}, ` +
+			`out=${usage?.completionTokens ?? 0}, ` +
+			`cached=${usage?.cachedTokens ?? 0}, ` +
+			`finish=${finishReason}`,
+	);
+}
+
+// Builds the run result so every exit path returns the same shape.
+function buildRunResult(
+	messages: ChatMessage[],
+	answer: string,
+	usage: TokenUsage | undefined,
+	readFiles: ReadonlySet<string>,
+): AgentRunResult {
+	return { answer, transcript: messages.slice(1), usage, readFiles: [...readFiles] };
+}
+
+// Assistant turn that requested tools; blank content becomes null exactly once.
+function assistantToolCallMessage(content: string, toolCalls: ChatToolCall[]): ChatMessage {
 	return {
-		promptTokens: base.promptTokens + usage.promptTokens,
-		completionTokens: base.completionTokens + usage.completionTokens,
-		totalTokens: base.totalTokens + usage.totalTokens,
-		cachedTokens: (base.cachedTokens ?? 0) + (usage.cachedTokens ?? 0),
+		role: "assistant",
+		content: content.trim() ? content : null,
+		tool_calls: toolCalls,
 	};
 }
 
-function normalizeCacheKey(name: string, args: Record<string, unknown>): string {
-	const normalizedArgs = Object.keys(args)
-		.sort()
-		.reduce<Record<string, unknown>>((result, key) => {
-			result[key] = args[key];
-			return result;
-		}, {});
-	return `${name}:${JSON.stringify(normalizedArgs)}`;
+// Both limits stay inside the shared caps from the very first model call.
+function clampIterationLimit(value: number): number {
+	if (!Number.isFinite(value)) {
+		return MAX_ITERATIONS_CAP;
+	}
+	return Math.min(MAX_ITERATIONS_CAP, Math.max(1, Math.floor(value)));
+}
+
+function clampResponseTokenLimit(value: number | undefined): number | undefined {
+	if (!value || !Number.isFinite(value)) {
+		return undefined;
+	}
+	return Math.min(MAX_RESPONSE_TOKENS_CAP, Math.floor(value));
+}
+
+// Normalizes the optional path argument used by read_file and propose_edit.
+function argPath(args: Record<string, unknown>): string | undefined {
+	return typeof args.path === "string"
+		? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
+		: undefined;
+}
+
+// Message that is pushed for the first truncated assistant answer.
+function continuationMessages(partial: string): ChatMessage[] {
+	return [
+		{ role: "assistant", content: partial },
+		{ role: "user", content: CONTINUE_PROMPT },
+	];
+}
+
+// Post-processing state a tool result may mutate.
+interface ToolEffectState {
+	options: AgentRunOptions;
+	context: AgentToolContext;
+	readCache: Map<string, AgentToolResult>;
+	readFiles: Set<string>;
+}
+
+type ToolEffect = (
+	state: ToolEffectState,
+	args: Record<string, unknown>,
+	toolResult: AgentToolResult,
+) => Promise<void>;
+
+// Successful reads feed the "files read" summary of the run.
+const recordReadFile: ToolEffect = async (state, args, toolResult) => {
+	if (!toolResult.ok) {
+		return;
+	}
+	const relPath = argPath(args);
+	if (relPath) {
+		state.readFiles.add(relPath);
+	}
+};
+
+// Edit outcomes drive the UI events, cache invalidation and context cleanup.
+const reactToEditOutcome: ToolEffect = async (state, args, toolResult) => {
+	const { options, context } = state;
+	if (!toolResult.ok && toolResult.reason === "permission_denied") {
+		options.onEvent({ type: "permission_denied", name: WRITE_TOOL_NAME });
+	}
+	if (!toolResult.ok && (toolResult.reason === "dirty" || toolResult.reason === "dirty_pending")) {
+		options.onEvent({
+			type: "dirty",
+			name: WRITE_TOOL_NAME,
+			statusKind: toolResult.reason === "dirty_pending" ? "pending" : "blocked",
+		});
+	}
+	if (!toolResult.ok) {
+		return;
+	}
+	// Any successful write invalidates cached reads of the affected tree.
+	state.readCache.clear();
+	const relPath = argPath(args);
+	if (relPath) {
+		const resolved = await resolveSafeUri(relPath, context);
+		if (resolved.ok) {
+			context.initialContextPaths.delete(resolved.relPath);
+		}
+	}
+};
+
+// Per-tool post-processing table; unmapped tools need no extra handling.
+const TOOL_EFFECTS: Readonly<Record<string, ToolEffect | undefined>> = {
+	[WRITE_TOOL_NAME]: reactToEditOutcome,
+	read_file: recordReadFile,
+};
+
+// Budget increases are handled in the execution path itself: they must grow
+// the run limits, which is not pure post-processing of a tool result.
+async function applyToolEffects(
+	state: ToolEffectState,
+	toolName: string,
+	args: Record<string, unknown>,
+	toolResult: AgentToolResult,
+): Promise<void> {
+	const effect = TOOL_EFFECTS[toolName];
+	if (effect) {
+		await effect(state, args, toolResult);
+	}
 }
 
 export function limitAgentMessages(messages: ChatMessage[], maxChars = 300_000): boolean {
@@ -119,7 +258,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		rootRealPath,
 		gitIgnoreRules: options.gitIgnoreRules,
 		charsRemaining: options.maxReadChars,
-		callsRemaining: 32,
+		callsRemaining: DEFAULT_TOOL_CALL_BUDGET,
 		log: options.log,
 		initialContextPaths: new Set(
 			options.initialContextPaths.map((value) => value.replace(/\\/g, "/").replace(/^\.\/+/, "")),
@@ -127,21 +266,25 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	};
 	const readCache = new Map<string, AgentToolResult>();
 	const readFiles = new Set<string>();
+	// Shared mutable view of the run passed to the tool effect handlers.
+	const effectState: ToolEffectState = { options, context, readCache, readFiles };
+
 	const messages: ChatMessage[] = [
 		{ role: "system", content: options.systemPrompt },
 		...options.history,
 		{ role: "user", content: options.initialUserContent },
 	];
-	const maxContextChars = Math.max(4_000, Math.floor(options.maxContextChars));
+	const maxContextChars = Math.max(MIN_CONTEXT_CHARS, Math.floor(options.maxContextChars));
 	const enforceMessageBudget = (): void => {
 		if (limitAgentMessages(messages, maxContextChars)) {
 			context.initialContextPaths.clear();
 		}
 	};
 	enforceMessageBudget();
+
 	let totalUsage: TokenUsage | undefined;
-	let iterationLimit = options.maxIterations;
-	let responseTokenLimit = options.maxTokens;
+	let iterationLimit = clampIterationLimit(options.maxIterations);
+	let responseTokenLimit = clampResponseTokenLimit(options.maxTokens);
 	let catchRetryUsed = false;
 	let lengthRetryUsed = false;
 	let partialAnswerPrefix = "";
@@ -149,63 +292,200 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	let budgetIncreaseDenied = false;
 	let manualIncreaseBlocked = false;
 	let limitEscalationUsed = false;
-	const applyBudgetIncrease = async (additionalIterations: number, additionalTokens: number) => {
-		iterationLimit = Math.min(64, iterationLimit + additionalIterations);
-		responseTokenLimit = responseTokenLimit
-			? Math.min(200_000, responseTokenLimit + additionalTokens)
-			: additionalTokens;
+	let budgetCallSeq = 0;
+
+	// Single place that mutates the run budget, so both limits stay capped.
+	const extendBudget = async (
+		additionalIterations: number,
+		additionalTokens: number,
+	): Promise<void> => {
+		const limits = applyBudgetIncrease(
+			{ iterationLimit, responseTokenLimit },
+			additionalIterations,
+			additionalTokens,
+		);
+		iterationLimit = limits.iterationLimit;
+		responseTokenLimit = limits.responseTokenLimit;
 		await options.onBudgetIncrease?.(additionalIterations, additionalTokens);
 	};
 
-	let iteration = 0;
-	while (true) {
-		enforceMessageBudget();
-		if (iteration >= iterationLimit) {
-			if (
-				!shouldOfferLimitEscalation({
-					limitEscalationUsed,
-					budgetIncreaseDenied,
-				})
-			) {
-				break;
-			}
-			const estimatedIterations = 5;
-			const estimatedTokens = 4_000;
-			const budgetCall: ChatToolCall = {
-				id: `budget-${iteration + 1}`,
-				type: "function",
-				function: {
-					name: "request_budget_increase",
-					arguments: JSON.stringify({
-						additionalIterations: estimatedIterations,
-						additionalResponseTokens: estimatedTokens,
-						reason: "The agent reached the iteration limit while continuing the task.",
-					}),
-				},
-			};
-			const decision = await options.requestApproval(budgetCall, {
-				additionalIterations: estimatedIterations,
-				additionalResponseTokens: estimatedTokens,
-				reason: "The agent reached the iteration limit while continuing the task.",
-			});
-			if (decision === "deny") {
-				budgetIncreaseDenied = true;
-				break;
-			}
-			limitEscalationUsed = true;
-			manualIncreaseBlocked = true;
-			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
+	// Asks the user for extra budget; every retry path shares one synthetic tool call.
+	const requestBudgetApproval = async (
+		idPrefix: string,
+		reason: string,
+		additionalIterations: number,
+		additionalTokens: number,
+	): Promise<AgentApprovalDecision> => {
+		budgetCallSeq += 1;
+		const budgetCall: ChatToolCall = createBudgetIncreaseToolCall({
+			id: `${idPrefix}-${budgetCallSeq}`,
+			additionalIterations,
+			additionalResponseTokens: additionalTokens,
+			reason,
+		});
+		return options.requestApproval(budgetCall, {
+			additionalIterations,
+			additionalResponseTokens: additionalTokens,
+			reason,
+		});
+	};
+
+	// Token-limit retries grow the response budget and reuse the same iteration slot.
+	const requestTokenRetry = async (idPrefix: string): Promise<boolean> => {
+		const additionalTokens = estimateTokenIncrease(responseTokenLimit);
+		const decision = await requestBudgetApproval(
+			idPrefix,
+			TOKEN_LIMIT_REASON,
+			ESTIMATED_TOKEN_RETRY_ITERATIONS,
+			additionalTokens,
+		);
+		if (decision === "deny") {
+			return false;
 		}
+		manualIncreaseBlocked = true;
+		await extendBudget(ESTIMATED_TOKEN_RETRY_ITERATIONS, additionalTokens);
+		return true;
+	};
+
+	// Last-chance iteration growth once the current limit is spent.
+	const tryEscalateIterations = async (): Promise<boolean> => {
+		if (!shouldOfferLimitEscalation({ limitEscalationUsed, budgetIncreaseDenied })) {
+			return false;
+		}
+		const decision = await requestBudgetApproval(
+			"budget",
+			ITERATION_LIMIT_REASON,
+			ESTIMATED_ESCALATION_ITERATIONS,
+			ESTIMATED_ESCALATION_TOKENS,
+		);
+		if (decision === "deny") {
+			budgetIncreaseDenied = true;
+			return false;
+		}
+		limitEscalationUsed = true;
+		manualIncreaseBlocked = true;
+		await extendBudget(ESTIMATED_ESCALATION_ITERATIONS, ESTIMATED_ESCALATION_TOKENS);
+		return true;
+	};
+
+	const extra: AgentToolExtra = {
+		diffPreview: options.diffPreview,
+		pendingEdits: options.pendingEdits,
+		onPendingEditsUpdated: () => options.onEvent({ type: "pendingEditsUpdated" }),
+		requestPathApproval: options.requestPathApproval,
+	};
+
+	// One execution path for every tool: guard -> cache -> approval -> execute.
+	const invokeTool = async (
+		call: ChatToolCall,
+		args: Record<string, unknown>,
+	): Promise<AgentToolResult> => {
+		const tool = assertToolAllowed(findAgentTool(call.function.name), call, {
+			readOnly: Boolean(options.readOnly),
+			callsRemaining: context.callsRemaining,
+		});
+		const cacheKey = isCacheableTool(call.function.name)
+			? normalizeCacheKey(call.function.name, args)
+			: undefined;
+		if (cacheKey) {
+			const hit = readCache.get(cacheKey);
+			if (hit) {
+				return { ...hit, cached: true };
+			}
+		}
+		const decision = tool.requiresApproval ? await options.requestApproval(call, args) : "allow";
+		if (decision === "deny") {
+			if (call.function.name === BUDGET_INCREASE_TOOL_NAME) {
+				budgetIncreaseDenied = true;
+			}
+			options.onEvent({ type: "permission_denied", name: call.function.name });
+			const denial = deniedToolResult();
+			return { ok: denial.ok, content: denial.content };
+		}
+		if (countsAgainstCallLimit(call.function.name)) {
+			context.callsRemaining -= 1;
+		}
+		let toolResult: AgentToolResult;
+		try {
+			toolResult = await tool.execute(args, context, extra);
+		} catch (error) {
+			toolResult = toToolFailure(error);
+		}
+		if (call.function.name === BUDGET_INCREASE_TOOL_NAME && toolResult.ok) {
+			manualBudgetIncreaseUsed = true;
+			const { additionalIterations, additionalResponseTokens } = normalizeBudgetIncreaseArgs(args);
+			await extendBudget(additionalIterations, additionalResponseTokens);
+		}
+		if (toolResult.charsConsumed) {
+			context.charsRemaining = Math.max(0, context.charsRemaining - toolResult.charsConsumed);
+		}
+		// Tool-specific bookkeeping lives in the TOOL_EFFECTS table, not in the loop.
+		await applyToolEffects(effectState, call.function.name, args, toolResult);
+
+		if (cacheKey && toolResult.ok) {
+			readCache.set(cacheKey, toolResult);
+		}
+		return toolResult;
+	};
+
+	// Every exit path publishes the final answer the same way.
+	const finishRun = (answer: string): AgentRunResult => {
+		options.onEvent({ type: "assistant", text: answer, isFinal: true });
+		messages.push({ role: "assistant", content: answer });
+		return buildRunResult(messages, answer, totalUsage, readFiles);
+	};
+
+	// Handles a no-tool-call assistant answer; undefined means "retry the loop".
+	const handleAssistantAnswer = async (result: {
+		content: string;
+		finishReason: string;
+	}): Promise<AgentRunResult | undefined> => {
+		const answer = result.content.trim();
+
+		if (result.finishReason !== "length") {
+			if (!answer) {
+				throw new Error("Beget AI returned an empty response.");
+			}
+			return finishRun(joinAnswerSections(partialAnswerPrefix, answer));
+		}
+
+		if (lengthRetryUsed) {
+			if (answer) {
+				partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
+			}
+			const completeAnswer = partialAnswerPrefix.trim();
+			if (!completeAnswer) {
+				throw new Error(TOKEN_RETRY_BLOCKED_MESSAGE);
+			}
+			return finishRun(markTruncatedAnswer(completeAnswer, TRUNCATION_MARKER()));
+		}
+
+		if (!answer) {
+			throw new Error("Beget AI returned an empty response after a length limit.");
+		}
+		lengthRetryUsed = true;
+		partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
+		messages.push(...continuationMessages(result.content));
+		if (await requestTokenRetry("budget-length")) {
+			return undefined;
+		}
+		const completeAnswer = partialAnswerPrefix.trim();
+		if (completeAnswer) {
+			return finishRun(completeAnswer);
+		}
+		throw new Error("The response reached the token limit and the retry was denied.");
+	};
+
+	let iteration = 0;
+	while (iteration < iterationLimit) {
+		enforceMessageBudget();
 		if (options.signal.aborted) {
 			throw new DOMException("Aborted", "AbortError");
 		}
 		options.onEvent({ type: "iteration", index: iteration + 1, max: iterationLimit });
 		const requestMessages: ChatMessage[] = [
 			...messages,
-			{
-				role: "user",
-				content: `[agent iteration ${iteration + 1}/${iterationLimit} — internal metadata, do not reply to this line]`,
-			},
+			{ role: "user", content: agentIterationNotice(iteration + 1, iterationLimit) },
 		];
 		let result;
 		try {
@@ -223,156 +503,29 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				throw error;
 			}
 			const message = error instanceof Error ? error.message : String(error);
-			if (!/maxTokens|max_tokens|token limit/i.test(message)) {
+			if (!TOKEN_LIMIT_ERROR_PATTERN.test(message)) {
 				throw error;
 			}
 			if (catchRetryUsed) {
-				throw new Error(
-					"The agent response token limit was reached again. The additional retry was blocked.",
-				);
+				throw new Error(TOKEN_RETRY_BLOCKED_MESSAGE);
 			}
 			catchRetryUsed = true;
-			const estimatedIterations = 1;
-			const estimatedTokens = Math.min(
-				100_000,
-				Math.max(2_000, Math.ceil((responseTokenLimit ?? 2_000) * 0.5)),
-			);
-			const budgetCall: ChatToolCall = {
-				id: `budget-tokens-${iteration + 1}`,
-				type: "function",
-				function: {
-					name: "request_budget_increase",
-					arguments: JSON.stringify({
-						additionalIterations: estimatedIterations,
-						additionalResponseTokens: estimatedTokens,
-						reason: "The response reached the token limit.",
-					}),
-				},
-			};
-			const decision = await options.requestApproval(budgetCall, {
-				additionalIterations: estimatedIterations,
-				additionalResponseTokens: estimatedTokens,
-				reason: "The response reached the token limit.",
-			});
-			if (decision === "deny") {
+			if (!(await requestTokenRetry("budget-tokens"))) {
 				throw error;
 			}
-			manualIncreaseBlocked = true;
-			await applyBudgetIncrease(estimatedIterations, estimatedTokens);
 			continue;
 		}
-		totalUsage = addUsage(totalUsage, result.usage);
-		options.log(
-			`iteration ${iteration + 1}: in=${result.usage?.promptTokens ?? 0}, ` +
-				`out=${result.usage?.completionTokens ?? 0}, ` +
-				`cached=${result.usage?.cachedTokens ?? 0}, ` +
-				`finish=${result.finishReason}`,
-		);
+		logUsage(options.log, `iteration ${iteration + 1}`, result.usage, result.finishReason);
 
 		if (result.toolCalls.length === 0) {
-			const answer = result.content.trim();
-			if (result.finishReason === "length") {
-				if (lengthRetryUsed) {
-					if (answer) {
-						partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
-					}
-					const completeAnswer = partialAnswerPrefix.trim();
-					if (completeAnswer) {
-						const markedAnswer = markTruncatedAnswer(
-							completeAnswer,
-							vscode.l10n.t("Answer truncated due to the token limit."),
-						);
-						options.onEvent({
-							type: "assistant",
-							text: markedAnswer,
-							isFinal: true,
-						});
-						messages.push({ role: "assistant", content: markedAnswer });
-						return {
-							answer: markedAnswer,
-							transcript: messages.slice(1),
-							usage: totalUsage,
-							readFiles: [...readFiles],
-						};
-					}
-					throw new Error(
-						"The agent response token limit was reached again. The additional retry was blocked.",
-					);
-				}
-				lengthRetryUsed = true;
-				if (answer) {
-					partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
-					messages.push({ role: "assistant", content: result.content });
-					messages.push({
-						role: "user",
-						content: "Continue exactly where you stopped without repeating.",
-					});
-				} else {
-					throw new Error("Beget AI returned an empty response after a length limit.");
-				}
-				const estimatedIterations = 1;
-				const estimatedTokens = Math.min(
-					100_000,
-					Math.max(2_000, Math.ceil((responseTokenLimit ?? 2_000) * 0.5)),
-				);
-				const budgetCall: ChatToolCall = {
-					id: `budget-length-${iteration + 1}`,
-					type: "function",
-					function: {
-						name: "request_budget_increase",
-						arguments: JSON.stringify({
-							additionalIterations: estimatedIterations,
-							additionalResponseTokens: estimatedTokens,
-							reason: "The response reached the token limit.",
-						}),
-					},
-				};
-				const decision = await options.requestApproval(budgetCall, {
-					additionalIterations: estimatedIterations,
-					additionalResponseTokens: estimatedTokens,
-					reason: "The response reached the token limit.",
-				});
-				if (decision === "deny") {
-					const completeAnswer = partialAnswerPrefix.trim();
-					if (completeAnswer) {
-						options.onEvent({
-							type: "assistant",
-							text: completeAnswer,
-							isFinal: true,
-						});
-						messages.push({ role: "assistant", content: completeAnswer });
-						return {
-							answer: completeAnswer,
-							transcript: messages.slice(1),
-							usage: totalUsage,
-							readFiles: [...readFiles],
-						};
-					}
-					throw new Error("The response reached the token limit and the retry was denied.");
-				}
-				manualIncreaseBlocked = true;
-				await applyBudgetIncrease(estimatedIterations, estimatedTokens);
-				continue;
+			const outcome = await handleAssistantAnswer(result);
+			if (outcome) {
+				return outcome;
 			}
-			if (!answer) {
-				throw new Error("Beget AI returned an empty response.");
-			}
-			const completeAnswer = joinAnswerSections(partialAnswerPrefix, answer);
-			options.onEvent({ type: "assistant", text: completeAnswer, isFinal: true });
-			messages.push({ role: "assistant", content: completeAnswer });
-			return {
-				answer: completeAnswer,
-				transcript: messages.slice(1),
-				usage: totalUsage,
-				readFiles: [...readFiles],
-			};
+			continue;
 		}
 
-		messages.push({
-			role: "assistant",
-			content: result.content || null,
-			tool_calls: result.toolCalls,
-		});
+		messages.push(assistantToolCallMessage(result.content, result.toolCalls));
 		if (result.content.trim()) {
 			options.onEvent({ type: "assistant", text: result.content, isFinal: false });
 		}
@@ -402,189 +555,55 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				args: call.function.arguments,
 			});
 
-			let toolResult: AgentToolResult;
-			if (call.function.name === "request_budget_increase") {
-				const currentIteration = iteration + 1;
-				const allowed = canRequestAgentBudgetIncrease({
-					currentIteration,
+			if (call.function.name === BUDGET_INCREASE_TOOL_NAME) {
+				const guardState = {
+					currentIteration: iteration + 1,
 					iterationLimit,
 					manualBudgetIncreaseUsed,
 					budgetIncreaseDenied,
 					manualIncreaseBlocked,
-				});
+				};
+				const allowed = canRequestAgentBudgetIncrease(guardState);
 				options.log(
-					`budget guard: ${currentIteration}/${iterationLimit} allowed=${allowed} ` +
+					`budget guard: ${guardState.currentIteration}/${iterationLimit} allowed=${allowed} ` +
 						`(used=${manualBudgetIncreaseUsed}, denied=${budgetIncreaseDenied}, blocked=${manualIncreaseBlocked}, limitEscalated=${limitEscalationUsed})`,
 				);
 				if (!allowed) {
-					const content = budgetIncreaseDenied
-						? "Budget increase was already denied by the user. Do not call this tool again; finish with the information you have."
-						: manualIncreaseBlocked
-							? "Budget has already been extended automatically in this run. Do not call this tool again."
-							: manualBudgetIncreaseUsed
-								? "Budget increase has already been used in this run. Do not call this tool again."
-								: `Budget increase is available only from iteration ${budgetIncreaseThreshold(iterationLimit)} of ${iterationLimit} (now ${currentIteration}/${iterationLimit}). Do not call this tool again until then.`;
+					const content = budgetGuardMessage(guardState);
 					options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
 					messages.push({ role: "tool", tool_call_id: call.id, content });
 					enforceMessageBudget();
 					continue;
 				}
 			}
+
+			let toolResult: AgentToolResult;
 			try {
-				if (context.callsRemaining <= 0 && call.function.name !== "request_budget_increase") {
-					throw new Error("The agent tool-call limit has been exhausted.");
-				}
-				const tool = findAgentTool(call.function.name);
-				if (!tool) {
-					throw new Error(`Unknown tool: ${call.function.name}`);
-				}
-				if (options.readOnly && call.function.name === "propose_edit") {
-					throw new Error("Write tools are disabled in read-only Agent mode.");
-				}
-
-				const cacheKey = normalizeCacheKey(call.function.name, args);
-				const canCache =
-					call.function.name === "read_file" ||
-					call.function.name === "list_files" ||
-					call.function.name === "search_text";
-				if (canCache) {
-					const cached = readCache.get(cacheKey);
-					if (cached) {
-						toolResult = cached;
-						options.onEvent({
-							type: "tool_result",
-							id: call.id,
-							ok: cached.ok,
-							content: `${cached.content}\n[cache hit]`,
-						});
-						messages.push({
-							role: "tool",
-							tool_call_id: call.id,
-							content: `${cached.content}\n[cache hit]`,
-						});
-						continue;
-					}
-				}
-
-				if (tool.requiresApproval) {
-					const decision = await options.requestApproval(call, args);
-					if (decision === "deny") {
-						if (call.function.name === "request_budget_increase") {
-							budgetIncreaseDenied = true;
-						}
-						toolResult = { ok: false, content: "The user denied this tool request." };
-						options.onEvent({ type: "permission_denied", name: call.function.name });
-					} else {
-						if (call.function.name !== "request_budget_increase") {
-							context.callsRemaining -= 1;
-						}
-						try {
-							toolResult = await tool.execute(args, context, {
-								diffPreview: options.diffPreview,
-								pendingEdits: options.pendingEdits,
-								onPendingEditsUpdated: () => {
-									options.onEvent({
-										type: "pendingEditsUpdated",
-									});
-								},
-								requestPathApproval: options.requestPathApproval,
-							});
-						} catch (error) {
-							toolResult = toToolFailure(error);
-						}
-						if (call.function.name === "request_budget_increase") {
-							manualBudgetIncreaseUsed = true;
-							const { additionalIterations, additionalResponseTokens } = normalizeBudgetIncreaseArgs(args);
-							await applyBudgetIncrease(additionalIterations, additionalResponseTokens);
-						}
-					}
-				} else {
-					if (call.function.name !== "request_budget_increase") {
-						context.callsRemaining -= 1;
-					}
-					try {
-						toolResult = await tool.execute(args, context, {
-							diffPreview: options.diffPreview,
-							pendingEdits: options.pendingEdits,
-							onPendingEditsUpdated: () => {
-								options.onEvent({
-									type: "pendingEditsUpdated",
-								});
-							},
-							requestPathApproval: options.requestPathApproval,
-						});
-					} catch (error) {
-						toolResult = toToolFailure(error);
-					}
-				}
-
-				if (toolResult.charsConsumed) {
-					context.charsRemaining = Math.max(0, context.charsRemaining - toolResult.charsConsumed);
-				}
-				if (
-					call.function.name === "propose_edit" &&
-					!toolResult.ok &&
-					toolResult.reason === "permission_denied"
-				) {
-					options.onEvent({ type: "permission_denied", name: call.function.name });
-				}
-				if (
-					call.function.name === "propose_edit" &&
-					!toolResult.ok &&
-					(toolResult.reason === "dirty" || toolResult.reason === "dirty_pending")
-				) {
-					options.onEvent({
-						type: "dirty",
-						name: call.function.name,
-						statusKind: toolResult.reason === "dirty_pending" ? "pending" : "blocked",
-					});
-				}
-				if (call.function.name === "propose_edit" && toolResult.ok) {
-					readCache.clear();
-					const relPath =
-						typeof args.path === "string"
-							? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
-							: undefined;
-					if (relPath) {
-						const resolved = await resolveSafeUri(relPath, context);
-						if (resolved.ok) {
-							context.initialContextPaths.delete(resolved.relPath);
-						}
-					}
-				}
-				if (call.function.name === "read_file" && toolResult.ok) {
-					const relPath =
-						typeof args.path === "string"
-							? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
-							: undefined;
-					if (relPath) {
-						readFiles.add(relPath);
-					}
-				}
-				if (canCache && toolResult.ok) {
-					readCache.set(cacheKey, toolResult);
-				}
+				toolResult = await invokeTool(call, args);
 			} catch (error) {
-				toolResult = {
-					ok: false,
-					content: error instanceof Error ? error.message : String(error),
-				};
+				toolResult = toToolFailure(error);
 			}
 
+			const content = toolResult.cached ? `${toolResult.content}\n[cache hit]` : toolResult.content;
 			options.onEvent({
 				type: "tool_result",
 				id: call.id,
 				ok: toolResult.ok,
-				content: toolResult.content,
+				content,
 			});
 			messages.push({
 				role: "tool",
 				tool_call_id: call.id,
-				content: toolResult.content,
+				content,
 			});
 			enforceMessageBudget();
 		}
+
+		// Spends one iteration slot; the last slot tries to buy more budget first.
 		iteration += 1;
+		if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
+			break;
+		}
 	}
 
 	const finalToolSpecs = getAgentToolSpecs(Boolean(options.readOnly));
@@ -624,54 +643,32 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 	const finalResult = await chatFinal([
 		...messages,
-		{
-			role: "user",
-			content:
-				"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.",
-		},
+		{ role: "user", content: FINAL_SUMMARY_PROMPT },
 	]);
 	totalUsage = addUsage(totalUsage, finalResult.usage);
-	options.log(
-		`final response: in=${finalResult.usage?.promptTokens ?? 0}, ` +
-			`out=${finalResult.usage?.completionTokens ?? 0}, ` +
-			`cached=${finalResult.usage?.cachedTokens ?? 0}, ` +
-			`finish=${finalResult.finishReason}`,
-	);
+	logUsage(options.log, "final response", finalResult.usage, finalResult.finishReason);
 	let finalAnswerContent = finalResult.content;
 	if (finalResult.finishReason === "length" && finalAnswerContent.trim()) {
 		const continuedResult = await chatFinal([
 			...messages,
 			{ role: "assistant", content: finalAnswerContent },
-			{
-				role: "user",
-				content: "Continue exactly where you stopped without repeating.",
-			},
+			{ role: "user", content: CONTINUE_PROMPT },
 		]);
 		totalUsage = addUsage(totalUsage, continuedResult.usage);
-		options.log(
-			`continued final response: in=${continuedResult.usage?.promptTokens ?? 0}, ` +
-				`out=${continuedResult.usage?.completionTokens ?? 0}, ` +
-				`cached=${continuedResult.usage?.cachedTokens ?? 0}, ` +
-				`finish=${continuedResult.finishReason}`,
+		logUsage(
+			options.log,
+			"continued final response",
+			continuedResult.usage,
+			continuedResult.finishReason,
 		);
 		finalAnswerContent = appendAnswerChunk(finalAnswerContent, continuedResult.content);
 		if (continuedResult.finishReason === "length") {
-			finalAnswerContent = markTruncatedAnswer(
-				finalAnswerContent,
-				vscode.l10n.t("Answer truncated due to the token limit."),
-			);
+			finalAnswerContent = markTruncatedAnswer(finalAnswerContent, TRUNCATION_MARKER());
 		}
 	}
 	const answer = joinAnswerSections(partialAnswerPrefix, finalAnswerContent);
 	if (!answer) {
 		throw new Error("Beget AI could not produce a final answer after the iteration limit.");
 	}
-	options.onEvent({ type: "assistant", text: answer, isFinal: true });
-	messages.push({ role: "assistant", content: answer });
-	return {
-		answer,
-		transcript: messages.slice(1),
-		usage: totalUsage,
-		readFiles: [...readFiles],
-	};
+	return finishRun(answer);
 }

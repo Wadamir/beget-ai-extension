@@ -96,10 +96,9 @@ export class AgentEditTracker {
 						}
 					}
 				}
-				throw Object.assign(
-					new Error(`Could not save edit to ${relPath}.`),
-					{ reason: "dirty" as const },
-				);
+				throw Object.assign(new Error(`Could not save edit to ${relPath}.`), {
+					reason: "dirty" as const,
+				});
 			}
 		}
 		return edit;

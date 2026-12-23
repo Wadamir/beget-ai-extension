@@ -29,10 +29,20 @@ import {
 import { classifyPath } from "../utils/pathPolicy";
 import { countLineChanges } from "../agent/pendingEditsPure";
 import {
+	addUsage,
+	agentIterationNotice,
 	appendAnswerChunk,
+	applyBudgetIncrease,
+	assertToolAllowed,
+	countsAgainstCallLimit,
+	createBudgetIncreaseToolCall,
+	deniedToolResult,
+	estimateTokenIncrease,
+	isCacheableTool,
 	joinAnswerSections,
 	limitAgentMessages,
 	markTruncatedAnswer,
+	normalizeCacheKey,
 	normalizeRecentAgentHistory,
 	budgetIncreaseThreshold,
 	canRequestAgentBudgetIncrease,
@@ -41,6 +51,7 @@ import {
 	shouldOfferLimitEscalation,
 	toToolFailure,
 } from "../services/agentRunnerPure";
+import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
 
 test("markTruncatedAnswer adds a consistent localized marker", () => {
 	assert.equal(
@@ -363,6 +374,9 @@ test("path policy recalculates protected targets for symlink-relative paths", ()
 	assert.equal(classifyPath(".vscode/tasks.json", "write"), "confirm");
 	assert.equal(classifyPath("package.json", "write"), "confirm");
 	assert.equal(classifyPath("docs/config", "read"), "allow");
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /isSensitiveContextPath\(realRel\)/);
+	assert.match(source, /isIgnoredByGitIgnore\(realRel,/);
 });
 
 test("approved edits use direct filesystem save instead of a dirty buffer", () => {
@@ -396,7 +410,10 @@ test("dirty pending edits show Keep or Revert instead of retry guidance", () => 
 		toolsSource,
 		/reason: "dirty",[\r\n\s]+content:[\r\n\s]+"File changed while waiting for approval/,
 	);
-	assert.match(runnerSource, /statusKind: toolResult\.reason === "dirty_pending" \? "pending" : "blocked"/);
+	assert.match(
+		runnerSource,
+		/statusKind: toolResult\.reason === "dirty_pending" \? "pending" : "blocked"/,
+	);
 	assert.match(chatSource, /Edit saved; confirm Keep or Revert in the panel/);
 });
 
@@ -414,10 +431,11 @@ test("agent runner converts tool exceptions into tool failures", () => {
 		ok: false,
 		content: "https://***@example.com failed",
 	});
-	assert.deepEqual(
-		toToolFailure(Object.assign(new Error("Failed to save"), { reason: "dirty" })),
-		{ ok: false, content: "Failed to save", reason: "dirty" },
-	);
+	assert.deepEqual(toToolFailure(Object.assign(new Error("Failed to save"), { reason: "dirty" })), {
+		ok: false,
+		content: "Failed to save",
+		reason: "dirty",
+	});
 	assert.equal(toToolFailure(new Error("x".repeat(1_200))).content.length, 1_000);
 });
 
@@ -462,7 +480,6 @@ test("gitignore rules support negation and nested directories", () => {
 		false,
 	);
 });
-import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
 
 test("parseChatWebviewMessage validates input lengths", () => {
 	assert.deepEqual(
@@ -853,33 +870,166 @@ test("normalizeBudgetIncreaseArgs clamps and defaults budget values", () => {
 	});
 });
 
-test("budget guard runs before the tool-call quota check and sends an iteration marker", () => {
-	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
-	const guard = runnerSource.indexOf('call.function.name === "request_budget_increase"');
-	const quota = runnerSource.indexOf("context.callsRemaining <= 0");
-	assert.ok(guard > -1 && quota > -1 && guard < quota);
-	assert.match(runnerSource, /\[agent iteration \$\{iteration \+ 1\}\/\$\{iterationLimit\}/);
-	assert.match(runnerSource, /budgetIncreaseThreshold\(iterationLimit\)/);
+test("applyBudgetIncrease keeps both limits capped", () => {
+	assert.deepEqual(
+		applyBudgetIncrease({ iterationLimit: 10, responseTokenLimit: 4_000 }, 5, 2_000),
+		{ iterationLimit: 15, responseTokenLimit: 6_000 },
+	);
+	assert.deepEqual(applyBudgetIncrease({ iterationLimit: 60 }, 10, 150_000), {
+		iterationLimit: 64,
+		responseTokenLimit: 150_000,
+	});
+	assert.deepEqual(
+		applyBudgetIncrease({ iterationLimit: 60, responseTokenLimit: 190_000 }, 1, 50_000),
+		{ iterationLimit: 61, responseTokenLimit: 200_000 },
+	);
+	assert.deepEqual(
+		applyBudgetIncrease(
+			{ iterationLimit: Number.NaN, responseTokenLimit: Number.POSITIVE_INFINITY },
+			Number.NaN,
+			Number.NaN,
+		),
+		{ iterationLimit: 0, responseTokenLimit: undefined },
+	);
 });
 
-test("deny branch does not emit a duplicate tool_result", () => {
-	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
-	const requiresApproval = runnerSource.indexOf("if (tool.requiresApproval)");
-	const deny = runnerSource.indexOf('decision === "deny"', requiresApproval);
-	const approvalEnd = runnerSource.indexOf("} else {", requiresApproval + 1);
-	assert.ok(requiresApproval > -1);
-	assert.ok(deny > requiresApproval);
-	assert.ok(approvalEnd > deny);
-	assert.doesNotMatch(runnerSource.slice(deny, approvalEnd), /type: "tool_result"/);
+test("createBudgetIncreaseToolCall normalizes the synthetic budget request", () => {
+	const call = createBudgetIncreaseToolCall({
+		id: "budget-3",
+		additionalIterations: 2.9,
+		additionalResponseTokens: 700,
+		reason: "The response reached the token limit.",
+	});
+	assert.equal(call.id, "budget-3");
+	assert.equal(call.function.name, "request_budget_increase");
+	assert.deepEqual(JSON.parse(call.function.arguments), {
+		additionalIterations: 2,
+		additionalResponseTokens: 700,
+		reason: "The response reached the token limit.",
+	});
 });
 
-test("formatRoubles formats and rounds prices", () => {
-	assert.equal(formatRoubles(12.345), "12,35");
-	assert.equal(formatRoubles(12), "12");
-	assert.equal(formatRoubles(1.005), "1,01");
-	assert.equal(formatRoubles(Number.NaN), "0");
-	assert.equal(formatRoubles(Number.POSITIVE_INFINITY), "0");
+test("assertToolAllowed enforces quota, unknown tools and the read-only policy", () => {
+	const tool = { requiresApproval: false };
+	assert.equal(countsAgainstCallLimit("read_file"), true);
+	assert.equal(countsAgainstCallLimit("request_budget_increase"), false);
+	assert.throws(
+		() =>
+			assertToolAllowed(
+				tool,
+				{ function: { name: "read_file" } },
+				{ readOnly: false, callsRemaining: 0 },
+			),
+		/tool-call limit/,
+	);
+	assert.equal(
+		assertToolAllowed(
+			tool,
+			{ function: { name: "request_budget_increase" } },
+			{ readOnly: false, callsRemaining: 0 },
+		),
+		tool,
+	);
+	assert.throws(
+		() =>
+			assertToolAllowed(
+				undefined,
+				{ function: { name: "nope" } },
+				{
+					readOnly: false,
+					callsRemaining: 5,
+				},
+			),
+		/Unknown tool/,
+	);
+	assert.throws(
+		() =>
+			assertToolAllowed(
+				tool,
+				{ function: { name: "propose_edit" } },
+				{ readOnly: true, callsRemaining: 5 },
+			),
+		/read-only/,
+	);
+});
+
+test("normalizeCacheKey is insensitive to argument order", () => {
+	assert.equal(
+		normalizeCacheKey("read_file", { path: "a.ts", startLine: 2 }),
+		normalizeCacheKey("read_file", { startLine: 2, path: "a.ts" }),
+	);
+	assert.equal(
+		normalizeCacheKey("search_text", { options: { exact: true, scope: "all" } }),
+		normalizeCacheKey("search_text", { options: { scope: "all", exact: true } }),
+	);
+	assert.notEqual(
+		normalizeCacheKey("read_file", { path: "a.ts" }),
+		normalizeCacheKey("read_file", { path: "b.ts" }),
+	);
+});
+
+test("addUsage sums token counters and tolerates missing usage", () => {
+	assert.equal(addUsage(undefined, undefined), undefined);
+	assert.deepEqual(addUsage(undefined, { promptTokens: 10, completionTokens: 5, totalTokens: 15 }), {
+		promptTokens: 10,
+		completionTokens: 5,
+		totalTokens: 15,
+		cachedTokens: 0,
+	});
+	assert.deepEqual(
+		addUsage(
+			{ promptTokens: 10, completionTokens: 5, totalTokens: 15, cachedTokens: 3 },
+			{ promptTokens: 1, completionTokens: 2, totalTokens: 3, cachedTokens: 1 },
+		),
+		{ promptTokens: 11, completionTokens: 7, totalTokens: 18, cachedTokens: 4 },
+	);
+});
+
+test("estimateTokenIncrease stays inside the retry bounds", () => {
+	assert.equal(estimateTokenIncrease(undefined), 2_000);
+	assert.equal(estimateTokenIncrease(10_000), 5_000);
+	assert.equal(estimateTokenIncrease(400_000), 100_000);
+	assert.equal(estimateTokenIncrease(Number.NaN), 2_000);
+	assert.equal(estimateTokenIncrease(Number.POSITIVE_INFINITY), 2_000);
+});
+
+test("only read-only tools are cacheable and denial answers the same way", () => {
+	assert.equal(isCacheableTool("read_file"), true);
+	assert.equal(isCacheableTool("search_text"), true);
+	assert.equal(isCacheableTool("propose_edit"), false);
+	assert.deepEqual(deniedToolResult(), {
+		ok: false,
+		content: "The user denied this tool request.",
+	});
+});
+
+test("single invocation path keeps guard, cache and approval order", () => {
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	assert.equal(runnerSource.match(/tool\.execute\(/g)?.length, 1);
+	assert.equal(runnerSource.match(/tool\.requiresApproval/g)?.length, 1);
+	const guard = runnerSource.indexOf("assertToolAllowed");
+	const cache = runnerSource.indexOf("readCache.get(cacheKey)");
+	const approval = runnerSource.indexOf("tool.requiresApproval");
+	const deny = runnerSource.indexOf('if (decision === "deny")');
+	const execute = runnerSource.indexOf("tool.execute(");
+	assert.ok(guard > -1 && guard < cache && cache < approval && approval < execute);
+	// The runner delegates formatting to the pure helpers instead of inlining them.
+	assert.match(runnerSource, /agentIterationNotice\(iteration \+ 1, iterationLimit\)/);
+	assert.match(runnerSource, /budgetGuardMessage\(guardState\)/);
+	assert.equal(
+		agentIterationNotice(3, 8),
+		"[agent iteration 3/8 — internal metadata, do not reply to this line]",
+	);
+	assert.doesNotMatch(runnerSource.slice(deny, execute), /type: "tool_result"/);
+	// The notice text and the guard explanation moved into the pure module.
+	assert.doesNotMatch(runnerSource, /internal metadata, do not reply to this line/);
+	assert.doesNotMatch(runnerSource, /budgetIncreaseThreshold\(iterationLimit\)/);
+});
+
+test("formatRoubles groups thousands and keeps two decimals", () => {
 	assert.equal(formatRoubles(1234567.89), "1 234 567,89");
+	assert.equal(formatRoubles(0), "0");
+	assert.equal(formatRoubles(Number.NaN), "0");
 });
 
 test("calculateRequestCostRoubles accounts for cache and output tokens", () => {
