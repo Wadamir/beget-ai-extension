@@ -1,4 +1,7 @@
 import type { ReasoningEffort } from "../../config/settings";
+import type { ChatMode } from "../../chat/chatTypes";
+
+export type { ChatMode } from "../../chat/chatTypes";
 
 export const CHAT_INPUT_LIMITS = {
 	question: 20_000,
@@ -7,8 +10,6 @@ export const CHAT_INPUT_LIMITS = {
 	query: 500,
 	modelCode: 256,
 } as const;
-
-export type ChatMode = "ask" | "agent" | "agent-readonly";
 
 export type ChatWebviewMessage =
 	| { type: "ready" }

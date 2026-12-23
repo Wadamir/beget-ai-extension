@@ -38,10 +38,8 @@ import {
 	WebviewTranslationKey,
 } from "../../config/localization";
 import {
-	calculateRequestCostRoubles,
 	buildSmartSessionTitle,
 	formatChatMarkdown,
-	formatRoubles,
 	normalizeChatRules,
 	parseSlashCommand,
 	truncateTextByTokens,
@@ -49,6 +47,17 @@ import {
 	formatReviewAnalysisInstruction,
 	ReviewSource,
 } from "../../utils/chatPure";
+import {
+	countNonTrailingLines,
+	isBinaryExtension,
+	classifyContextBlockReason,
+	formatAttachmentBlock,
+	formatActiveFileBlock,
+	buildRequestMessages,
+	type EditorContextBlockReason,
+} from "../../utils/chatContextPure";
+import { buildAssistantMetadata } from "../../utils/chatMetadataPure";
+import { buildSystemPrompt } from "./chatPrompts";
 import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
@@ -58,7 +67,8 @@ import {
 } from "../../utils/contextSecurity";
 import { classifyPath } from "../../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
-import { ChatMode, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
+import type { ChatMode } from "../../chat/chatTypes";
+import { ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 import { PendingEditsStore } from "../../agent/pendingEdits";
 
 export interface ChatRequest {
@@ -139,11 +149,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private selectionContextTimer?: ReturnType<typeof setTimeout>;
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
-	private activeEditorContextBlocked = false;
-	private readonly blockedActiveEditorUris = new Map<
-		string,
-		"sensitive" | "ignored" | "size" | "error"
-	>();
+	private readonly blockedActiveEditorUris = new Map<string, EditorContextBlockReason>();
 	private readonly sessionApprovals = new Set<string>();
 	private readonly pendingEdits = new PendingEditsStore();
 	private readonly pendingToolApprovals = new Map<
@@ -698,7 +704,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		this.pendingToolApprovals.clear();
 		this.lastTarget = undefined;
 		this.lastTextTarget = undefined;
-		this.activeEditorContextBlocked = false;
 		if (resetSearch) {
 			this.sessionSearchQuery = "";
 		}
@@ -943,11 +948,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
 			const service = this.createService(config);
-			const messagesForRequest = this.buildRequestMessages(
-				requestSessionId,
+			const requestSession =
+				this.sessions.sessions.find((item) => item.id === requestSessionId) ?? targetSession;
+			const messagesForRequest = buildRequestMessages(
+				requestSession.messages,
 				promptQuestion,
 				codeContext,
-				targetSession,
+				vscode.workspace
+					.getConfiguration(BEGET_AI_CONFIG_SECTION)
+					.get<number>("maxChatHistoryChars", CHAT_LIMITS.maxHistoryChars),
 			);
 			let streamedAnswer = "";
 			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;
@@ -971,7 +980,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					[
 						{
 							role: "system",
-							content: getSystemPrompt(this.buildSystemPrompt("ask")),
+							content: getSystemPrompt(
+								buildSystemPrompt("ask", getBaseSystemPrompt(), this.getChatRules()),
+							),
 						},
 						...messagesForRequest,
 					],
@@ -1006,44 +1017,34 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const usage = agentUsage ?? service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
-			let costLabel = vscode.l10n.t("Price not set");
-			const cost = calculateRequestCostRoubles(usage, {
-				inputPrice: config.inputPrice ?? modelMeta?.inputPrice,
-				outputPrice: config.outputPrice ?? modelMeta?.outputPrice,
-				cachedInputPrice: config.cachedInputPrice ?? modelMeta?.cachedInputPrice,
-			});
-			if (cost !== undefined) {
-				costLabel = `${formatRoubles(cost)} ₽`;
-			}
-			const assistantMetadata = {
-				timestamp: new Date().toISOString(),
-				model: modelMeta?.name || config.model,
-				tokens: usage?.totalTokens ?? 0,
-				promptTokens: usage?.promptTokens,
-				completionTokens: usage?.completionTokens,
-				cachedTokens: usage?.cachedTokens,
-				cost: costLabel,
-				duration: formatLocalizedDuration(durationMilliseconds),
+			const totals = request.mode === "agent" ? this.pendingEdits.getTotals() : undefined;
+			const assistantMetadata = buildAssistantMetadata({
+				now: new Date(),
+				durationMilliseconds,
 				mode: request.mode,
-				...(request.mode === "agent"
+				modelName: modelMeta?.name || "",
+				modelCode: config.model,
+				usage,
+				pricing: {
+					inputPrice: config.inputPrice ?? modelMeta?.inputPrice,
+					outputPrice: config.outputPrice ?? modelMeta?.outputPrice,
+					cachedInputPrice: config.cachedInputPrice ?? modelMeta?.cachedInputPrice,
+				},
+				priceNotSetLabel: vscode.l10n.t("Price not set"),
+				durationLabel: formatLocalizedDuration(durationMilliseconds),
+				editedFiles: totals
 					? {
-							editedFiles: (() => {
-								const totals = this.pendingEdits.getTotals();
-								return {
-									filesCount: totals.files,
-									addedLines: totals.addedLines,
-									removedLines: totals.removedLines,
-									files: this.pendingEdits.getAll().map((edit) => ({
-										relPath: edit.relPath,
-										addedLines: edit.addedLines,
-										removedLines: edit.removedLines,
-									})),
-								};
-							})(),
+							...totals,
+							filesCount: totals.files,
+							files: this.pendingEdits.getAll().map((edit) => ({
+								relPath: edit.relPath,
+								addedLines: edit.addedLines,
+								removedLines: edit.removedLines,
+							})),
 						}
-					: {}),
-				...(request.mode === "agent" && agentReadFiles.length ? { readFiles: agentReadFiles } : {}),
-			};
+					: undefined,
+				readFiles: agentReadFiles,
+			});
 			this.sessions.appendMessage(requestSessionId, {
 				role: "assistant",
 				content: answer,
@@ -1119,28 +1120,23 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
-				const reason =
-					classifyPath(relPath, "read") === "deny"
-						? "sensitive"
-						: isSensitiveContextPath(relPath)
-							? "sensitive"
-							: isIgnoredByGitIgnore(relPath, gitIgnoreRules)
-								? "ignored"
-								: stat.size > CHAT_LIMITS.maxTextChars
-									? "size"
-									: undefined;
+				const reason = classifyContextBlockReason({
+					relPath,
+					size: stat.size,
+					maxSize: CHAT_LIMITS.maxTextChars,
+					deniedByPolicy: classifyPath(relPath, "read") === "deny",
+					sensitive: isSensitiveContextPath(relPath),
+					ignored: isIgnoredByGitIgnore(relPath, gitIgnoreRules),
+				});
 				if (reason) {
-					this.activeEditorContextBlocked = true;
 					this.blockedActiveEditorUris.set(target.document.uri.toString(), reason);
 					target = undefined;
 					this.pushEditorContext();
 				} else {
-					this.activeEditorContextBlocked = false;
 					this.blockedActiveEditorUris.delete(target.document.uri.toString());
 					this.pushEditorContext();
 				}
 			} catch {
-				this.activeEditorContextBlocked = true;
 				if (target) {
 					this.blockedActiveEditorUris.set(target.document.uri.toString(), "error");
 				}
@@ -1155,7 +1151,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const isSelection = !target.selection.isEmpty;
 			if (isAgent && !isSelection && !loadFullActiveFileForReview) {
 				const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
-				codeContext += `\n\nActive editor: ${relPath} (not loaded; call read_file if needed)`;
+				codeContext += formatActiveFileBlock(relPath);
 			}
 			let code = isSelection
 				? target.document.getText(target.selection)
@@ -1164,11 +1160,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						? target.document.getText()
 						: ""
 					: target.document.getText();
-			const originalLineCount = isSelection
-				? code
-						.split(/\r\n|\r|\n/)
-						.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length
-				: target.document.lineCount;
+			const originalLineCount = isSelection ? countNonTrailingLines(code) : target.document.lineCount;
 			const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
 			const maxContextTokens = getMaxContextTokens();
 			const truncatedCode = truncateTextByTokens(code, maxContextTokens);
@@ -1180,9 +1172,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			if (code.trim()) {
 				reviewSources.push({
 					filePath: relPath,
-					lineCount: code
-						.split(/\r\n|\r|\n/)
-						.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length,
+					lineCount: countNonTrailingLines(code),
 					originalLineCount,
 					characterCount: Array.from(code).length,
 					estimatedTokens: estimateTextTokens(code),
@@ -1202,28 +1192,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			let attachmentTokens = 0;
 			let truncated = false;
 			const gitIgnoreRules = await this.loadGitIgnoreRules();
-			const binaryExtensions = new Set([
-				".png",
-				".jpg",
-				".jpeg",
-				".gif",
-				".webp",
-				".bmp",
-				".ico",
-				".vsix",
-				".zip",
-				".tar",
-				".gz",
-				".7z",
-				".pdf",
-				".exe",
-				".dll",
-				".so",
-				".dylib",
-				".lock",
-				".class",
-				".jar",
-			]);
 			const processedFiles = new Set<string>();
 
 			for (const attachment of this.attachments.values()) {
@@ -1275,7 +1243,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						continue;
 					}
 					const extension = path.posix.extname(relPath).toLowerCase();
-					if (binaryExtensions.has(extension)) {
+					if (isBinaryExtension(extension)) {
 						continue;
 					}
 					try {
@@ -1298,13 +1266,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						}
 						const attachmentTruncated = truncatedContent !== originalContent;
 						attachmentTokens += estimateTextTokens(content);
-						codeContext += `\n\nAttachment: ${relPath}\n${maskGitCredentials(content)}`;
-						const attachmentLineCount = content
-							.split(/\r\n|\r|\n/)
-							.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length;
-						const originalAttachmentLineCount = originalContent
-							.split(/\r\n|\r|\n/)
-							.filter((line, index, lines) => index < lines.length - 1 || line.length > 0).length;
+						codeContext += formatAttachmentBlock(relPath, maskGitCredentials(content));
+						const attachmentLineCount = countNonTrailingLines(content);
+						const originalAttachmentLineCount = countNonTrailingLines(originalContent);
 						reviewSources.push({
 							filePath: relPath,
 							lineCount: attachmentLineCount,
@@ -1329,61 +1293,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 
 		return { codeContext, target, reviewSources, contextTruncated };
-	}
-
-	private buildRequestMessages(
-		sessionId: string,
-		promptQuestion: string,
-		codeContext: string,
-		fallbackSession: ChatSession,
-	): ApiChatMessage[] {
-		const session = this.sessions.sessions.find((item) => item.id === sessionId) ?? fallbackSession;
-		const filtered = session.messages.filter((message) => {
-			if (message.metadata?.cancelled) {
-				return false;
-			}
-			const normalized = message.content.trim();
-			if (!normalized) {
-				return false;
-			}
-			if (normalized.startsWith("/remember ") || normalized.startsWith("/rules ")) {
-				return false;
-			}
-			return !["Context closed.", "Context closed. Starting a new conversation."].includes(normalized);
-		});
-
-		const messages: ApiChatMessage[] = [];
-		let historyChars = 0;
-		const historyBudget = vscode.workspace
-			.getConfiguration(BEGET_AI_CONFIG_SECTION)
-			.get<number>("maxChatHistoryChars", CHAT_LIMITS.maxHistoryChars);
-		const safeHistoryBudget = Number.isInteger(historyBudget)
-			? Math.max(1000, Math.min(historyBudget, CHAT_LIMITS.maxHistoryChars))
-			: CHAT_LIMITS.maxHistoryChars;
-		for (let index = filtered.length - 1; index >= 0; index -= 1) {
-			const message = filtered[index];
-			const content = message.content;
-			if (historyChars + Array.from(content).length > safeHistoryBudget) {
-				break;
-			}
-			historyChars += Array.from(content).length;
-			messages.unshift({ role: message.role, content });
-		}
-
-		for (let index = messages.length - 1; index > 0; index -= 1) {
-			if (messages[index].role === "user" && messages[index - 1].role === "user") {
-				messages[index - 1] = {
-					role: "user",
-					content: `${messages[index - 1].content}\n\n${messages[index].content}`,
-				};
-				messages.splice(index, 1);
-			}
-		}
-		messages.push({
-			role: "user",
-			content: `${promptQuestion}${codeContext}`,
-		});
-		return messages;
 	}
 
 	private async handleSlashCommand(question: string): Promise<boolean> {
@@ -1495,9 +1404,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			return [];
 		}
 		const paths = new Set<string>();
-		if (loadFullActiveFileForReview && !this.activeEditorContextBlocked && !contextTruncated) {
-			const target = this.lastTextTarget ?? this.syncLastTextTargetFromActiveEditor();
-			if (target && target.selection.isEmpty) {
+		if (loadFullActiveFileForReview) {
+			const target = this.getLastTextTarget();
+			if (target && !this.isTargetBlocked(target) && target.selection.isEmpty) {
 				paths.add(vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/"));
 			}
 		}
@@ -1594,7 +1503,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const result = await runAgent({
 			service: args.service,
 			readOnly: args.mode === "agent-readonly",
-			systemPrompt: getSystemPrompt(this.buildSystemPrompt(args.mode)),
+			systemPrompt: getSystemPrompt(
+				buildSystemPrompt(args.mode, getBaseSystemPrompt(), this.getChatRules()),
+			),
 			initialUserContent: lastUser,
 			history,
 			workspaceFolder,
@@ -1665,57 +1576,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			},
 		});
 		return { answer: result.answer, usage: result.usage, readFiles: result.readFiles };
-	}
-
-	private buildSystemPrompt(mode: ChatMode): string {
-		const rules = this.getChatRules();
-		const base = getBaseSystemPrompt();
-		const batchingRules =
-			mode === "agent" || mode === "agent-readonly"
-				? [
-						"TURN BUDGET & BATCHING RULES:",
-						"- You have a strict limit of turns. Every extra turn re-sends the conversation history.",
-						"- ALWAYS batch independent tool calls into a SINGLE response: call read_file on 2-3 small files or up to 2 large files (~30k chars total per turn), and batch search_text + get_diagnostics when useful.",
-						'- Read up to ~350-400 lines (or ~15,000 chars) per read_file call instead of tiny 50-line chunks. If the output ends with "...[truncated]", read the remaining line range explicitly.',
-					].join("\n")
-				: "";
-		const budgetRules =
-			mode === "agent" || mode === "agent-readonly"
-				? [
-						"Call `request_budget_increase` only when the trailing `[agent iteration X/Y]` marker shows at least 70% of iterations used (ceil(Y * 0.7)), and only if genuinely needed; it can be approved at most once per run.",
-						"For the request, provide `additionalIterations` and `additionalResponseTokens` with conservative estimates (for example 1 iteration per remaining tool batch).",
-					].join("\n")
-				: "";
-		const modeInstruction =
-			mode === "agent-readonly"
-				? [
-						"You are working autonomously in read-only Agent mode inside VS Code.",
-						"You can use read_file, list_files, search_text, and get_diagnostics.",
-						"Write tools are unavailable. NEVER call propose_edit or attempt to modify workspace files.",
-						"Analyze the workspace, explain findings clearly, and give a concise final answer.",
-						"Do not include modified-code blocks or claim that files were changed.",
-					].join("\n")
-				: mode === "agent"
-					? [
-							"You are working autonomously in Agent mode inside VS Code.",
-							"You can use read_file, list_files, search_text, get_diagnostics, and propose_edit.",
-							"- When modifying multiple files, batch independent propose_edit calls in a single turn.",
-							"Stop calling tools once edits are applied and enough facts are collected; do not spend extra turns over-verifying small files.",
-							"When the user asks to modify, fix, or create code in a workspace file, ALWAYS call propose_edit instead of returning the code only in a text response.",
-							"For edits, call propose_edit with the complete new file content. The tool applies the change immediately and records an undo snapshot.",
-							"Pass the exact workspace-relative path to propose_edit; never infer a patch target from the previously opened file.",
-							"For code blocks that only cite existing code, do not present them as proposed patches.",
-							"Never invent file contents or claim that a change was applied.",
-							"When you have applied changes using `propose_edit`, DO NOT repeat the modified code blocks in your final message.",
-							"Give only a concise bullet-point summary (3–5 short bullets) of what was changed and in which files.",
-						].join("\n")
-					: "You are working in Ask mode: provide precise code consultation and explanations, and do not rewrite entire files unless directly asked.";
-		const agentRules = [modeInstruction, budgetRules, batchingRules].filter(Boolean).join("\n\n");
-		const withMode = agentRules ? `${base}\n\n${agentRules}` : `${base}\n\n${modeInstruction}`;
-		if (!rules.length) {
-			return withMode;
-		}
-		return `${withMode}\n\nPersistent user rules:\n${rules.map((rule) => `- ${rule}`).join("\n")}`;
 	}
 
 	private async insertText(text: string): Promise<void> {
@@ -1951,6 +1811,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		});
 	}
 
+	private isTargetBlocked(target: vscode.TextEditor | EditTarget | undefined): boolean {
+		return Boolean(target && this.blockedActiveEditorUris.has(target.document.uri.toString()));
+	}
+
 	private pushEditorContext(): void {
 		const target = this.syncLastTextTargetFromActiveEditor();
 		if (!target) {
@@ -1959,7 +1823,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		}
 		const fileName = target.document.fileName.split(/[\\/]/).pop() ?? "";
 		const relPath = vscode.workspace.asRelativePath(target.document.uri, false).replace(/\\/g, "/");
-		const selected = !this.activeEditorContextBlocked;
+		const selected = !this.isTargetBlocked(target);
 		const sel = target.selection;
 		if (sel.isEmpty) {
 			this.post({
@@ -2003,9 +1867,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			return undefined;
 		}
 		const fallback = this.getLastTextTarget();
-		this.activeEditorContextBlocked = fallback
-			? this.blockedActiveEditorUris.has(fallback.document.uri.toString())
-			: false;
 		return fallback;
 	}
 

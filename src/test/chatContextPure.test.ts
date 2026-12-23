@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+	BINARY_EXTENSIONS,
+	buildRequestMessages,
+	classifyContextBlockReason,
+	countNonTrailingLines,
+	formatActiveFileBlock,
+	formatAttachmentBlock,
+	isBinaryExtension,
+} from "../utils/chatContextPure";
+import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
+import {
+	AGENT_READONLY_SYSTEM_PROMPT,
+	AGENT_SYSTEM_PROMPT,
+	ASK_SYSTEM_PROMPT,
+	buildSystemPrompt,
+} from "../ui/chat/chatPrompts";
+
+test("countNonTrailingLines excludes only an empty trailing line", () => {
+	assert.equal(countNonTrailingLines("a\nb"), 2);
+	assert.equal(countNonTrailingLines("a\nb\n"), 2);
+	assert.equal(countNonTrailingLines(""), 0);
+	assert.equal(countNonTrailingLines("\n"), 1);
+});
+
+test("isBinaryExtension uses a constant extension set", () => {
+	assert.equal(BINARY_EXTENSIONS.has(".png"), true);
+	assert.equal(isBinaryExtension("image.PNG"), true);
+	assert.equal(isBinaryExtension(".png"), true);
+	assert.equal(isBinaryExtension("src/index.ts"), false);
+});
+
+test("classifyContextBlockReason reports the strongest blocking reason", () => {
+	assert.equal(
+		classifyContextBlockReason({ deniedByPolicy: true, ignored: true, size: 100, maxSize: 10 }),
+		"sensitive",
+	);
+	assert.equal(classifyContextBlockReason({ ignored: true, size: 100, maxSize: 10 }), "ignored");
+	assert.equal(classifyContextBlockReason({ size: 100, maxSize: 10 }), "size");
+	assert.equal(classifyContextBlockReason({ size: 10, maxSize: 10 }), undefined);
+});
+
+test("context formatters preserve attachment and active-file blocks", () => {
+	assert.equal(
+		formatAttachmentBlock("src/a.ts", "const x = 1"),
+		"\n\nAttachment: src/a.ts\nconst x = 1",
+	);
+	assert.equal(
+		formatActiveFileBlock("src/a.ts"),
+		"\n\nActive editor: src/a.ts (not loaded; call read_file if needed)",
+	);
+});
+
+test("buildRequestMessages filters history and merges adjacent user messages", () => {
+	const result = buildRequestMessages(
+		[
+			{ role: "user", content: "first", metadata: undefined },
+			{ role: "assistant", content: "answer" },
+			{ role: "user", content: "second" },
+			{ role: "user", content: "/remember secret" },
+			{ role: "assistant", content: "   " },
+			{ role: "assistant", content: "Context closed." },
+		],
+		"question",
+		"\ncode",
+	);
+	assert.deepEqual(result, [
+		{ role: "user", content: "first" },
+		{ role: "assistant", content: "answer" },
+		{ role: "user", content: "second" },
+		{ role: "user", content: "question\ncode" },
+	]);
+});
+
+test("buildRequestMessages applies history budget and final merge", () => {
+	const result = buildRequestMessages(
+		[
+			{ role: "user", content: "x".repeat(1100) },
+			{ role: "assistant", content: "reply" },
+			{ role: "user", content: "latest" },
+		],
+		"question",
+		"",
+		5,
+	);
+	assert.deepEqual(result, [
+		{ role: "assistant", content: "reply" },
+		{ role: "user", content: "latest" },
+		{ role: "user", content: "question" },
+	]);
+});
+
+test("buildAssistantMetadata assembles cost, edits and read files", () => {
+	const metadata = buildAssistantMetadata({
+		now: new Date("2026-01-02T03:04:05.000Z"),
+		durationMilliseconds: 1250,
+		mode: "agent",
+		modelName: "DeepSeek",
+		modelCode: "deepseek",
+		usage: {
+			promptTokens: 1_000_000,
+			completionTokens: 100_000,
+			cachedTokens: 400_000,
+			totalTokens: 1_100_000,
+		},
+		pricing: { inputPrice: 10, cachedInputPrice: 2, outputPrice: 20 },
+		priceNotSetLabel: "Price not set",
+		durationLabel: "1.25 s",
+		editedFiles: {
+			filesCount: 1,
+			addedLines: 3,
+			removedLines: 1,
+			files: [{ relPath: "src/a.ts", addedLines: 3, removedLines: 1 }],
+		},
+		readFiles: ["src/a.ts"],
+	});
+	assert.equal(metadata.cost, "8,8 ₽");
+	assert.equal(metadata.tokens, 1_100_000);
+	assert.equal(metadata.duration, "1.25 s");
+	assert.equal(metadata.editedFiles?.filesCount, 1);
+	assert.deepEqual(metadata.readFiles, ["src/a.ts"]);
+});
+
+test("calculateRequestCostRoubles handles missing or invalid pricing", () => {
+	assert.equal(calculateRequestCostRoubles(undefined, { inputPrice: 10 }), undefined);
+	assert.equal(
+		calculateRequestCostRoubles(
+			{ promptTokens: 1_000_000, completionTokens: 100_000, cachedTokens: 400_000 },
+			{ inputPrice: 10, cachedInputPrice: 2, outputPrice: 20 },
+		),
+		8.8,
+	);
+	assert.equal(
+		calculateRequestCostRoubles({ promptTokens: -1, completionTokens: 100 }, { inputPrice: 10 }),
+		undefined,
+	);
+});
+
+test("chat prompt constants and builder preserve all modes", () => {
+	assert.match(ASK_SYSTEM_PROMPT, /Ask mode/);
+	assert.match(AGENT_SYSTEM_PROMPT, /Agent mode/);
+	assert.match(AGENT_READONLY_SYSTEM_PROMPT, /read-only Agent mode/);
+	const prompt = buildSystemPrompt("agent", "Base", ["Use tabs"]);
+	assert.match(prompt, /Base/);
+	assert.match(prompt, /Persistent user rules/);
+	assert.match(prompt, /Use tabs/);
+});

@@ -1,4 +1,9 @@
 import { REVIEW_LOCALIZATION } from "../config/localizationPure";
+export {
+	calculateRequestCostRoubles,
+	type ModelPricing,
+	type RequestUsage,
+} from "./chatMetadataPure";
 
 export interface SlashCommand {
 	readonly command: string;
@@ -18,12 +23,6 @@ export interface ReviewSource {
 	readonly estimatedTokens: number;
 	readonly truncated: boolean;
 	readonly kind: "selection" | "file" | "attachment";
-}
-
-export interface RequestUsage {
-	readonly promptTokens: number;
-	readonly completionTokens: number;
-	readonly cachedTokens?: number;
 }
 
 export function normalizeApiBaseUrl(apiUrl: string): string {
@@ -324,69 +323,4 @@ export function formatChatMarkdown(
 		)
 		.join("\n\n");
 	return body ? `# ${title}\n\n${body}` : `# ${title}`;
-}
-
-export interface ModelPricing {
-	readonly inputPrice?: number;
-	readonly outputPrice?: number;
-	readonly cachedInputPrice?: number;
-}
-
-const TOKENS_PER_MILLION = 1_000_000;
-
-function isValidTokenCount(value: number): boolean {
-	return Number.isSafeInteger(value) && value >= 0;
-}
-
-function isValidPrice(value: number | undefined): value is number {
-	return value !== undefined && Number.isFinite(value) && value >= 0;
-}
-
-/** Calculates a cost in RUB using prices per 1,000,000 tokens. */
-export function calculateRequestCostRoubles(
-	usage: RequestUsage | undefined,
-	pricing: ModelPricing | undefined,
-): number | undefined {
-	if (!usage || !pricing) {
-		return undefined;
-	}
-	if (
-		pricing.inputPrice === undefined &&
-		pricing.outputPrice === undefined &&
-		pricing.cachedInputPrice === undefined
-	) {
-		return undefined;
-	}
-
-	const promptTokens = usage.promptTokens;
-	const completionTokens = usage.completionTokens;
-	const cachedTokens = usage.cachedTokens ?? 0;
-	const inputPrice = pricing.inputPrice;
-	const outputPrice = pricing.outputPrice;
-	const cachedInputPrice = pricing.cachedInputPrice;
-	if (
-		!isValidTokenCount(promptTokens) ||
-		!isValidTokenCount(completionTokens) ||
-		!isValidTokenCount(cachedTokens)
-	) {
-		return undefined;
-	}
-	if (
-		(inputPrice !== undefined && !isValidPrice(inputPrice)) ||
-		(outputPrice !== undefined && !isValidPrice(outputPrice)) ||
-		(cachedInputPrice !== undefined && !isValidPrice(cachedInputPrice))
-	) {
-		return undefined;
-	}
-
-	const clampedCachedTokens = Math.min(promptTokens, cachedTokens);
-	const regularInputTokens = promptTokens - clampedCachedTokens;
-	const effectiveInputPrice = inputPrice ?? 0;
-	const effectiveOutputPrice = outputPrice ?? 0;
-	const cachedPrice = cachedInputPrice ?? effectiveInputPrice;
-	const cost =
-		(regularInputTokens / TOKENS_PER_MILLION) * effectiveInputPrice +
-		(clampedCachedTokens / TOKENS_PER_MILLION) * cachedPrice +
-		(completionTokens / TOKENS_PER_MILLION) * effectiveOutputPrice;
-	return Number.isFinite(cost) ? cost : undefined;
 }

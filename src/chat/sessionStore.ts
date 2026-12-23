@@ -2,30 +2,9 @@ import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import { normalizeAgentIterations } from "../utils/chatPure";
 import { getWebviewTranslations, isLocalizedDefaultChatTitle } from "../config/localization";
+import type { ChatMessageMetadata } from "./chatTypes";
 
-export interface ChatMessageMetadata {
-	timestamp?: string;
-	model?: string;
-	tokens?: number;
-	promptTokens?: number;
-	completionTokens?: number;
-	cachedTokens?: number;
-	cost?: string;
-	duration?: string;
-	mode?: "ask" | "agent" | "agent-readonly";
-	cancelled?: boolean;
-	readFiles?: string[];
-	editedFiles?: {
-		filesCount: number;
-		addedLines: number;
-		removedLines: number;
-		files: Array<{
-			relPath: string;
-			addedLines: number;
-			removedLines: number;
-		}>;
-	};
-}
+export type { ChatMessageMetadata } from "./chatTypes";
 
 export interface ChatMessage {
 	role: "system" | "user" | "assistant";
