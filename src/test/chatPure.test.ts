@@ -35,7 +35,7 @@ import {
 	splitDurationSeconds,
 } from "../config/localizationPure";
 import { classifyPath } from "../utils/pathPolicy";
-import { countLineChanges } from "../agent/pendingEditsPure";
+import { countLineChanges, SessionPendingEditsStore } from "../agent/pendingEditsPure";
 import { formatNotFoundPathHint } from "../utils/chatContextPure";
 import {
 	addUsage,
@@ -553,6 +553,49 @@ test("revert saves directly after a successful workspace edit", () => {
 	assert.match(source, /if \(!applied\)/);
 	assert.match(source, /return await document\.save\(\)/);
 	assert.match(source, /document\.isDirty/);
+});
+
+test("pending edits stay isolated across sessions", () => {
+	type TestEditStore = {
+		edits: string[];
+		clear(): void;
+		getTotals(): { files: number; addedLines: number; removedLines: number };
+		getAll(): string[];
+	};
+	const createStore = (): TestEditStore => ({
+		edits: [],
+		clear() {
+			this.edits = [];
+		},
+		getTotals() {
+			return { files: this.edits.length, addedLines: this.edits.length * 2, removedLines: 1 };
+		},
+		getAll() {
+			return [...this.edits];
+		},
+	});
+	const stores = new SessionPendingEditsStore<TestEditStore>(createStore);
+
+	const sessionA = stores.get("A");
+	sessionA.edits.push("src/a.ts");
+	const sessionB = stores.get("B");
+	sessionB.clear();
+
+	const restoredA = stores.get("A");
+	assert.deepEqual(restoredA.getAll(), ["src/a.ts"]);
+	assert.deepEqual(restoredA.getTotals(), { files: 1, addedLines: 2, removedLines: 1 });
+	assert.deepEqual(stores.get("B").getAll(), []);
+});
+
+test("deleting a session removes only its pending edit store", () => {
+	const stores = new SessionPendingEditsStore(() => ({ edits: [] as string[] }));
+	stores.get("A").edits.push("src/a.ts");
+	stores.get("B").edits.push("src/b.ts");
+
+	stores.delete("A");
+
+	assert.deepEqual(stores.get("A").edits, []);
+	assert.deepEqual(stores.get("B").edits, ["src/b.ts"]);
 });
 
 test("applyWithTracking rejects dirty buffers and saves successful edits", () => {

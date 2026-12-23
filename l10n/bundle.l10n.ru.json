@@ -1,4 +1,8 @@
 {
+	"This chat has {0} unapplied file edit(s): {1}. Revert them before closing?": "В этом чате есть неприменённые правки файлов ({0}): {1}. Откатить их перед закрытием?",
+	"Revert edits": "Откатить правки",
+	"Keep files on disk": "Оставить файлы на диске",
+	"Revert all": "Откатить все",
 	"$(cloud-download) Load models from Beget": "$(cloud-download) Загрузить модели с Beget",
 	"Choose models to show in chat": "Выбрать доступные модели для отображения в чате",
 	"$(edit) Edit name and pricing": "$(edit) Изменить название и стоимость",
@@ -37,8 +41,7 @@
 	"Display name for the model": "Человеческое название модели для отображения в чате",
 	"Price per 1M tokens in ₽ (input/output, for example 150/600)": "Цена за 1M токенов в рублях (вход/выход через слэш, например: 150/600)",
 	"The last model cannot be removed.": "Нельзя удалить последнюю модель из списка.",
-	"Select a model to remove from chat": "Выберите модель для удаления из чата"
-	,
+	"Select a model to remove from chat": "Выберите модель для удаления из чата",
 	"Explain the selected code or file in detail. Additional question: {0}": "Подробно объясни выделенный код или файл. Дополнительный вопрос: {0}",
 	"Explain the selected code or file in detail.": "Подробно объясни выделенный код или файл.",
 	"Find and fix errors in the selected code or file. Additional requirement: {0}": "Найди и исправь ошибки в выделенном коде или файле. Дополнительное условие: {0}",
@@ -69,8 +72,8 @@
 	"Cancel": "Отмена",
 	"Apply Beget AI fix?": "Применить исправление Beget AI?",
 	"Apply the proposed Beget AI changes?": "Применить предложенные Beget AI изменения?",
-	"Apply": "Применить"
-	,"Thinking process": "Мышление",
+	"Apply": "Применить",
+	"Thinking process": "Мышление",
 	"Add attachment": "Добавить вложение",
 	"Search attachments": "Поиск вложений",
 	"Files...": "Файлы...",

@@ -104,11 +104,13 @@ export class ToolApprovalBroker {
 		pending.resolve(decision);
 	}
 
-	denyAllPending(): void {
-		for (const pending of this.pendingApprovals.values()) {
-			pending.resolve("deny");
+	denyAllPending(sessionId?: string): void {
+		for (const [requestId, pending] of this.pendingApprovals.entries()) {
+			if (sessionId === undefined || pending.sessionId === sessionId) {
+				pending.resolve("deny");
+				this.pendingApprovals.delete(requestId);
+			}
 		}
-		this.pendingApprovals.clear();
 	}
 
 	clearSessionApprovals(sessionId?: string): void {

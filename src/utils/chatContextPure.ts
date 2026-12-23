@@ -32,6 +32,13 @@ export interface ParsedPathWithRange {
 	endLine?: number;
 }
 
+export function isSupersededRequest(
+	activeController: unknown,
+	requestController: unknown,
+): boolean {
+	return activeController !== undefined && activeController !== requestController;
+}
+
 export function parsePathWithLineRange(rawPath: string): ParsedPathWithRange {
 	const trimmed = rawPath.trim();
 	const match = trimmed.match(/^(.*?):(\d+)(?:-(\d+))?$/);

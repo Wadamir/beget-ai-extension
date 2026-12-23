@@ -53,6 +53,7 @@ import {
 	buildRequestMessages,
 	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
+	isSupersededRequest,
 } from "../../utils/chatContextPure";
 import { buildAssistantMetadata } from "../../utils/chatMetadataPure";
 import { buildSystemPrompt } from "./chatPrompts";
@@ -68,6 +69,7 @@ import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import type { ChatMode } from "../../chat/chatTypes";
 import { ChatSessionSummary, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 import { PendingEditsStore } from "../../agent/pendingEdits";
+import { SessionPendingEditsStore } from "../../agent/pendingEditsPure";
 import { ChatWebviewBridge } from "./chatWebviewBridge";
 import { EditorContextTracker } from "./editorContextTracker";
 import { appendAttachmentsContext, type ChatAttachment } from "./attachmentsContext";
@@ -150,7 +152,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private selectionContextTimer?: ReturnType<typeof setTimeout>;
 	private sessionSearchQuery = "";
 	private isPickingAttachments = false;
-	private readonly pendingEdits = new PendingEditsStore();
+	private readonly sessionPendingEdits = new SessionPendingEditsStore(() => new PendingEditsStore());
 	private readonly approvals: ToolApprovalBroker;
 	private readonly chatRulesKey = "begetAi.chatRules";
 	private readonly chatModeKey = "begetAi.chatMode";
@@ -318,36 +320,41 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			case "send":
 				await this.routeSend(message.request);
 				break;
-			case "clear":
+			case "clear": {
+				const sessionId = this.sessions.activeSession?.id;
+				if (!(await this.confirmDiscardPendingEdits(sessionId))) {
+					break;
+				}
 				this.attachments.clear();
-				this.pendingEdits.clear();
-				this.postPendingEditsUpdated();
-				this.sessionSearchQuery = "";
 				this.resetSessionState(
-					() => this.sessions.clearActiveMessages(),
+					() => {
+						this.sessions.clearActiveMessages();
+						this.getPendingEdits(sessionId).clear();
+					},
 					true,
-					this.sessions.activeSession?.id === this.activeRequestSessionId,
+					sessionId === this.activeRequestSessionId,
+					sessionId,
 				);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
+			}
 			case "newSession":
 				this.attachments.clear();
-				this.pendingEdits.clear();
-				this.postPendingEditsUpdated();
 				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.createNew(), true, false);
+				this.resetSessionState(() => this.sessions.createNew(), true, true);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
 			case "switchSession":
 				this.sessionSearchQuery = "";
-				this.pendingEdits.clear();
-				this.postPendingEditsUpdated();
-				this.resetSessionState(() => this.sessions.setActive(message.id), true, false);
+				this.resetSessionState(() => this.sessions.setActive(message.id), true, true, message.id);
 				this.pushEditorContext();
 				break;
 			case "deleteSession":
+				if (!(await this.confirmDiscardPendingEdits(message.id))) {
+					break;
+				}
 				this.attachments.clear();
 				this.resetSessionState(
 					() => {
@@ -356,7 +363,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					},
 					true,
 					message.id === this.activeRequestSessionId,
+					message.id,
 				);
+				this.sessionPendingEdits.delete(message.id);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
@@ -365,12 +374,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.postSessionSummaries();
 				break;
 			case "archiveSession":
+				if (!(await this.confirmDiscardPendingEdits(message.id))) {
+					break;
+				}
 				this.sessions.archive(message.id);
 				this.resetSessionState(
 					() => this.sessions.getOrCreateActive(),
 					true,
 					message.id === this.activeRequestSessionId,
+					message.id,
 				);
+				this.sessionPendingEdits.delete(message.id);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
@@ -448,7 +462,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.approvals.resolveResponse(message.requestId, message.decision);
 				break;
 			case "applyAllEdits":
-				this.pendingEdits.keep();
+				this.getPendingEdits(this.sessions.activeSession?.id).keep();
 				this.postPendingEditsUpdated();
 				break;
 			case "discardAllEdits":
@@ -456,11 +470,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.postPendingEditsUpdated();
 				break;
 			case "applyPendingEdit":
-				this.pendingEdits.keep(message.relPath);
+				this.getPendingEdits(this.sessions.activeSession?.id).keep(message.relPath);
 				this.postPendingEditsUpdated();
 				break;
 			case "discardPendingEdit": {
-				const reverted = await this.pendingEdits.revert(message.relPath);
+				const reverted = await this.getPendingEdits(this.sessions.activeSession?.id).revert(
+					message.relPath,
+				);
 				if (!reverted) {
 					void vscode.window.showWarningMessage(
 						vscode.l10n.t(
@@ -530,8 +546,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private resetActiveRequest(): void {
 		this.activeRequestController?.abort();
 		this.activeRequestController = undefined;
+		const sessionId = this.activeRequestSessionId;
 		this.activeRequestSessionId = undefined;
-		this.approvals.denyAllPending();
+		if (sessionId !== undefined) {
+			this.approvals.denyAllPending(sessionId);
+		}
 	}
 
 	private disposeViewDisposables(): void {
@@ -661,24 +680,28 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private cancelActiveRequest(): void {
-		this.activeRequestController?.abort();
-		this.activeRequestController = undefined;
-		this.activeRequestSessionId = undefined;
-		this.approvals.denyAllPending();
+		this.resetActiveRequest();
 		this.bridge.post({ type: "loading", loading: false });
+	}
+
+	private getPendingEdits(sessionId: string | undefined): PendingEditsStore {
+		return this.sessionPendingEdits.get(sessionId);
 	}
 
 	private resetSessionState(
 		operation: () => unknown,
 		resetSearch = false,
 		cancelActiveRequest = false,
+		affectedSessionId?: string,
 	): void {
 		if (cancelActiveRequest) {
 			this.resetActiveRequest();
-		} else {
-			this.approvals.denyAllPending();
+		} else if (affectedSessionId !== undefined && affectedSessionId === this.activeRequestSessionId) {
+			this.approvals.denyAllPending(affectedSessionId);
 		}
-		this.approvals.clearSessionApprovals();
+		if (affectedSessionId !== undefined) {
+			this.approvals.clearSessionApprovals(affectedSessionId);
+		}
 		this.editorContext.clearTargets();
 		if (resetSearch) {
 			this.sessionSearchQuery = "";
@@ -690,7 +713,14 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			if (this.sessionSearchQuery) {
 				this.postSessionSearch(this.sessionSearchQuery);
 			}
-			this.bridge.post({ type: "loading", loading: false });
+			if (
+				this.activeRequestController &&
+				this.sessions.activeSession?.id === this.activeRequestSessionId
+			) {
+				this.bridge.post({ type: "loading", loading: true });
+			} else {
+				this.bridge.post({ type: "loading", loading: false });
+			}
 		}
 	}
 
@@ -997,7 +1027,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const usage = agentUsage ?? service.getLastUsage();
 			const durationMilliseconds = Date.now() - requestStartedAt;
 			const modelMeta = getModels().find((model) => model.code === config.model);
-			const totals = request.mode === "agent" ? this.pendingEdits.getTotals() : undefined;
+			const runEdits = this.getPendingEdits(requestSessionId);
+			const totals = request.mode === "agent" ? runEdits.getTotals() : undefined;
 			const assistantMetadata = buildAssistantMetadata({
 				now: new Date(),
 				durationMilliseconds,
@@ -1016,7 +1047,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					? {
 							...totals,
 							filesCount: totals.files,
-							files: this.pendingEdits.getAll().map((edit) => ({
+							files: runEdits.getAll().map((edit) => ({
 								relPath: edit.relPath,
 								addedLines: edit.addedLines,
 								removedLines: edit.removedLines,
@@ -1047,6 +1078,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					`${usage ? `; in=${usage.promptTokens}, out=${usage.completionTokens}, cached=${usage.cachedTokens ?? 0}` : ""}`,
 			);
 		} catch (error) {
+			if (isSupersededRequest(this.activeRequestController, requestController)) {
+				return;
+			}
 			this.postSessionSummaries();
 			const isActiveRequestSession = this.sessions.activeSession?.id === requestSessionId;
 			if (isActiveRequestSession) {
@@ -1210,13 +1244,23 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const command = slashCommand.command;
 		const argument = slashCommand.argument;
 		if (command === "clear") {
-			this.activeRequestController?.abort();
-			this.activeRequestController = undefined;
+			const previousSessionId = this.sessions.activeSession?.id;
+			if (!(await this.confirmDiscardPendingEdits(previousSessionId))) {
+				return true;
+			}
 			this.attachments.clear();
-			this.editorContext.clearTargets();
-			const session = this.sessions.clearActiveMessages();
-			this.bridge.post({ type: "loading", loading: false });
-			this.postHydratedState();
+			let session: ChatSession | undefined;
+			this.resetSessionState(
+				() => {
+					session = this.sessions.clearActiveMessages();
+					if (session) {
+						this.getPendingEdits(session.id).clear();
+					}
+				},
+				true,
+				true,
+				previousSessionId,
+			);
 			this.postAttachmentsUpdated();
 			if (session) {
 				const text = vscode.l10n.t("Context closed. Starting a new conversation.");
@@ -1357,6 +1401,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			.get<number>("agent.maxReadChars", 200_000);
 		const maxContextTokens = getMaxContextTokens();
 		const maxContextChars = Math.max(4_000, maxContextTokens * 4);
+		const runEdits = this.getPendingEdits(args.requestSessionId);
 
 		const result = await runAgent({
 			service: args.service,
@@ -1369,7 +1414,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			workspaceFolder,
 			gitIgnoreRules,
 			diffPreview: this.diffPreview,
-			pendingEdits: this.pendingEdits,
+			pendingEdits: runEdits,
 			signal: args.requestController.signal,
 			maxTokens: getMaxTokens(),
 			maxContextChars,
@@ -1559,9 +1604,10 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private postPendingEditsUpdated(): void {
-		const totals = this.pendingEdits.getTotals();
+		const pendingEdits = this.getPendingEdits(this.sessions.activeSession?.id);
+		const totals = pendingEdits.getTotals();
 		this.bridge.postPendingEditsUpdated({
-			files: this.pendingEdits.getAll().map((edit) => ({
+			files: pendingEdits.getAll().map((edit) => ({
 				relPath: edit.relPath,
 				addedLines: edit.addedLines,
 				removedLines: edit.removedLines,
@@ -1573,7 +1619,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async previewPendingEdit(relPath: string): Promise<void> {
-		const edit = this.pendingEdits.get(relPath);
+		const edit = this.getPendingEdits(this.sessions.activeSession?.id).get(relPath);
 		if (!edit) {
 			return;
 		}
@@ -1586,7 +1632,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private async revertAllPendingEdits(): Promise<void> {
-		const reverted = await this.pendingEdits.revert();
+		const reverted = await this.getPendingEdits(this.sessions.activeSession?.id).revert();
 		if (!reverted) {
 			void vscode.window.showWarningMessage(
 				vscode.l10n.t(
@@ -1594,6 +1640,42 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				),
 			);
 		}
+	}
+
+	private async confirmDiscardPendingEdits(sessionId: string | undefined): Promise<boolean> {
+		const tracker = this.getPendingEdits(sessionId);
+		const edits = tracker.getAll();
+		if (edits.length === 0) {
+			return true;
+		}
+		const discardLabel = vscode.l10n.t("Revert edits");
+		const keepOnDiskLabel = vscode.l10n.t("Keep files on disk");
+		const visiblePaths = edits.slice(0, 5).map((item) => item.relPath);
+		const filesSummary =
+			edits.length > 5 ? `${visiblePaths.join(", ")} (+${edits.length - 5})` : visiblePaths.join(", ");
+		const choice = await vscode.window.showWarningMessage(
+			vscode.l10n.t(
+				"This chat has {0} unapplied file edit(s): {1}. Revert them before closing?",
+				edits.length,
+				filesSummary,
+			),
+			{ modal: true },
+			discardLabel,
+			keepOnDiskLabel,
+		);
+		if (choice === discardLabel) {
+			const reverted = await tracker.revert();
+			if (!reverted) {
+				void vscode.window.showWarningMessage(
+					vscode.l10n.t(
+						"Could not revert one or more pending edits. Files were changed or formatted after the agent edits. You can accept them with Save (Keep).",
+					),
+				);
+				return false;
+			}
+			return true;
+		}
+		return choice === keepOnDiskLabel;
 	}
 
 	private postLimitsUpdated(): void {
@@ -1625,6 +1707,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			messages: session.messages,
 			activeChatMode: this.getChatMode(),
 		});
+		this.postPendingEditsUpdated();
 	}
 
 	private postSessionSummaries(): void {

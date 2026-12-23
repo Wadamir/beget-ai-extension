@@ -149,6 +149,21 @@ test("ToolApprovalBroker denies and clears all pending approvals", async () => {
 	assert.equal(posted.length, 2);
 });
 
+test("ToolApprovalBroker denies pending approvals only for the selected session", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const sessionA = broker.requestToolApproval(makeCall(), { path: "src/a.ts" }, "session-a");
+	const sessionB = broker.requestToolApproval(makeCall(), { path: "src/b.ts" }, "session-b");
+
+	broker.denyAllPending("session-a");
+	assert.equal(await sessionA, "deny");
+
+	const sessionBRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(sessionBRequestId, "allow");
+	assert.equal(await sessionB, "allow");
+});
+
 test("ToolApprovalBroker assigns unique request ids without paths", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));

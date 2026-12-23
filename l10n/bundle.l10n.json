@@ -1,4 +1,8 @@
 {
+	"This chat has {0} unapplied file edit(s): {1}. Revert them before closing?": "This chat has {0} unapplied file edit(s): {1}. Revert them before closing?",
+	"Revert edits": "Revert edits",
+	"Keep files on disk": "Keep files on disk",
+	"Revert all": "Revert all",
 	"$(cloud-download) Load models from Beget": "$(cloud-download) Load models from Beget",
 	"Choose models to show in chat": "Choose models to show in chat",
 	"$(edit) Edit name and pricing": "$(edit) Edit name and pricing",
@@ -37,8 +41,7 @@
 	"Display name for the model": "Display name for the model",
 	"Price per 1M tokens in ₽ (input/output, for example 150/600)": "Price per 1M tokens in ₽ (input/output, for example 150/600)",
 	"The last model cannot be removed.": "The last model cannot be removed.",
-	"Select a model to remove from chat": "Select a model to remove from chat"
-	,
+	"Select a model to remove from chat": "Select a model to remove from chat",
 	"Explain the selected code or file in detail. Additional question: {0}": "Explain the selected code or file in detail. Additional question: {0}",
 	"Explain the selected code or file in detail.": "Explain the selected code or file in detail.",
 	"Find and fix errors in the selected code or file. Additional requirement: {0}": "Find and fix errors in the selected code or file. Additional requirement: {0}",
@@ -68,8 +71,8 @@
 	"Cancel": "Cancel",
 	"Apply Beget AI fix?": "Apply Beget AI fix?",
 	"Apply the proposed Beget AI changes?": "Apply the proposed Beget AI changes?",
-	"Apply": "Apply"
-	,"Thinking process": "Thinking process",
+	"Apply": "Apply",
+	"Thinking process": "Thinking process",
 	"Add attachment": "Add attachment",
 	"Search attachments": "Search attachments",
 	"Files...": "Files...",

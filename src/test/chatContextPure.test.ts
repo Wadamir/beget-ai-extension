@@ -10,6 +10,7 @@ import {
 	formatAttachmentBlock,
 	formatEditorContext,
 	isBinaryExtension,
+	isSupersededRequest,
 	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
 	parsePathWithLineRange,
@@ -22,6 +23,15 @@ import {
 	ASK_SYSTEM_PROMPT,
 	buildSystemPrompt,
 } from "../ui/chat/chatPrompts";
+
+test("isSupersededRequest distinguishes current, cancelled and replaced controllers", () => {
+	const controller = {};
+	const replacement = {};
+
+	assert.equal(isSupersededRequest(controller, controller), false);
+	assert.equal(isSupersededRequest(undefined, controller), false);
+	assert.equal(isSupersededRequest(replacement, controller), true);
+});
 
 test("countNonTrailingLines excludes only an empty trailing line", () => {
 	assert.equal(countNonTrailingLines("a\nb"), 2);

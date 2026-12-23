@@ -61,3 +61,23 @@ export function countLineChanges(
 		removedLines: originalLines.length - unchanged,
 	};
 }
+
+export class SessionPendingEditsStore<T> {
+	private readonly stores = new Map<string, T>();
+
+	constructor(private readonly createStore: () => T) {}
+
+	get(sessionId: string | undefined): T {
+		const key = sessionId ?? "__no_active_session__";
+		let store = this.stores.get(key);
+		if (!store) {
+			store = this.createStore();
+			this.stores.set(key, store);
+		}
+		return store;
+	}
+
+	delete(sessionId: string | undefined): void {
+		this.stores.delete(sessionId ?? "__no_active_session__");
+	}
+}
