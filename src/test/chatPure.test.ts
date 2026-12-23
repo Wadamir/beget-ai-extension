@@ -573,10 +573,11 @@ test("list and search tools bind file discovery and skip existence checks", () =
 	assert.match(searchBlock, /if \(charsRemaining <= 0\)/);
 	assert.match(searchBlock, /safeUri\.relPath/);
 	assert.match(searchBlock, /charsConsumed \+= hitLength/);
-	assert.match(searchBlock, /fileSize > maxFileBytes/);
+	assert.match(searchBlock, /workspace\.fs\.readFile\(safeUri\.uri\)/);
+	assert.match(searchBlock, /fileSize > MAX_SEARCH_FILE_BYTES/);
 	assert.match(searchBlock, /bytesScanned \+ fileSize > maxScanBytes/);
-	assert.match(searchBlock, /seenMatchKeys/);
-	assert.match(searchBlock, /safeUri\.uri\.fsPath/);
+	assert.match(searchBlock, /searchTextPackageWithTimeout\(packageFiles/);
+	assert.match(searchBlock, /maxResults/);
 	assert.match(listBlock, /seenFiles\.has\(safeUri\.uri\.fsPath\)/);
 	assert.match(listBlock, /seenFiles\.add\(safeUri\.uri\.fsPath\)/);
 	const sourcePathValidation = source.slice(

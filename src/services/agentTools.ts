@@ -24,6 +24,14 @@ import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
 import {
+	decodeSearchableText,
+	hasCatastrophicBacktracking,
+	MAX_READ_FILE_BYTES,
+	MAX_SEARCH_FILE_BYTES,
+	searchTextPackageWithTimeout,
+	type SearchTextPackage,
+} from "../utils/searchTextPure";
+import {
 	applySearchReplaceText,
 	formatNotFoundPathHint,
 	normalizeRelativePath,
@@ -316,20 +324,32 @@ const readFile: AgentTool = {
 				charsConsumed: 0,
 			};
 		}
-		const document = await openTextDocument(resolved.uri);
-		if (!document) {
+		let stat: vscode.FileStat;
+		try {
+			stat = await vscode.workspace.fs.stat(resolved.uri);
+		} catch {
 			return { ok: false, content: "File not found." };
 		}
-		const from = Math.min(document.lineCount, startLine ?? 1);
-		const to = Math.min(document.lineCount, endLine ?? (startLine ? startLine : document.lineCount));
-		if (document.lineCount === 0) {
+		if (stat.size > MAX_READ_FILE_BYTES) {
+			return { ok: false, content: "The file exceeds the 2 MB read limit." };
+		}
+		let bytes: Uint8Array;
+		try {
+			bytes = await vscode.workspace.fs.readFile(resolved.uri);
+		} catch {
+			return { ok: false, content: "File not found." };
+		}
+		const decodedLines = decodeSearchableText(bytes);
+		if (!decodedLines) {
+			return { ok: false, content: "The file is binary." };
+		}
+		const lineCount = decodedLines.length;
+		const from = Math.min(lineCount, startLine ?? 1);
+		const to = Math.min(lineCount, endLine ?? (startLine ? startLine : lineCount));
+		if (lineCount === 0) {
 			return { ok: true, content: "", charsConsumed: 0 };
 		}
-		const range = new vscode.Range(
-			new vscode.Position(from - 1, 0),
-			document.lineAt(to - 1).range.end,
-		);
-		const text = maskGitCredentials(document.getText(range));
+		const text = maskGitCredentials(decodedLines.slice(from - 1, to).join("\n"));
 		if (context.charsRemaining <= 0) {
 			return { ok: false, content: "The agent read-character budget has been exhausted." };
 		}
@@ -430,13 +450,20 @@ const searchText: AgentTool = {
 		if (args.query.length > 200) {
 			return { ok: false, content: "The regular expression is too long (maximum 200 characters)." };
 		}
-		let pattern: RegExp;
-		try {
-			pattern = args.isRegex
-				? new RegExp(args.query, "i")
-				: new RegExp(args.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-		} catch {
-			return { ok: false, content: "Invalid regular expression." };
+		const isRegex = args.isRegex === true;
+		if (isRegex) {
+			try {
+				new RegExp(args.query, "i");
+			} catch {
+				return { ok: false, content: "Invalid regular expression." };
+			}
+			if (hasCatastrophicBacktracking(args.query)) {
+				return {
+					ok: false,
+					content:
+						"Regular expression rejected: nested quantifiers can cause catastrophic backtracking.",
+				};
+			}
 		}
 		const maxResults =
 			typeof args.maxResults === "number"
@@ -450,13 +477,12 @@ const searchText: AgentTool = {
 			EXCLUDED_WORKSPACE_GLOB,
 			500,
 		);
-		const hits: string[] = [];
-		const seenMatchKeys = new Set<string>();
+		const hitLines: string[] = [];
 		let charsConsumed = 0;
 		let charsRemaining = context.charsRemaining;
 		let bytesScanned = 0;
-		const maxFileBytes = 1_048_576;
 		const maxScanBytes = 5 * 1_048_576;
+		const packageFiles: SearchTextPackage[] = [];
 		for (const uri of uris) {
 			if (context.signal.aborted) {
 				break;
@@ -474,49 +500,76 @@ const searchText: AgentTool = {
 			if (!safeUri.ok) {
 				continue;
 			}
-			let fileSize: number;
+			let stat: vscode.FileStat;
 			try {
-				fileSize = (await fs.promises.stat(safeUri.uri.fsPath)).size;
+				stat = await vscode.workspace.fs.stat(safeUri.uri);
 			} catch {
 				continue;
 			}
-			if (fileSize > maxFileBytes) {
+			if (stat.size > MAX_SEARCH_FILE_BYTES) {
+				continue;
+			}
+			let bytes: Uint8Array;
+			try {
+				bytes = await vscode.workspace.fs.readFile(safeUri.uri);
+			} catch {
+				continue;
+			}
+			const fileSize = bytes.byteLength;
+			if (fileSize > MAX_SEARCH_FILE_BYTES) {
 				continue;
 			}
 			if (bytesScanned + fileSize > maxScanBytes) {
 				break;
 			}
-			const document = await openTextDocument(safeUri.uri);
-			if (!document) {
+			const lines = decodeSearchableText(bytes, {
+				maxLineChars: 2000,
+			});
+			if (!lines) {
 				continue;
 			}
 			bytesScanned += fileSize;
-			for (let line = 0; line < document.lineCount && hits.length < maxResults; line += 1) {
-				if (charsRemaining <= 0) {
-					break;
-				}
-				const text = document.lineAt(line).text;
-				if (pattern.test(text)) {
-					const hit = `${safeUri.relPath}:${line + 1}: ${maskGitCredentials(text).slice(0, 200)}`;
-					const hitLength = hit.length + (hits.length > 0 ? 1 : 0);
-					if (hitLength > charsRemaining) {
-						break;
-					}
-					const matchKey = `${safeUri.uri.fsPath}:${line + 1}`;
-					if (seenMatchKeys.has(matchKey)) {
-						continue;
-					}
-					seenMatchKeys.add(matchKey);
-					hits.push(hit);
-					charsConsumed += hitLength;
-					charsRemaining -= hitLength;
-				}
-			}
-			if (hits.length >= maxResults) {
+			packageFiles.push({ path: safeUri.relPath, lines });
+		}
+		const searchResult = await searchTextPackageWithTimeout(packageFiles, {
+			query: args.query,
+			isRegex,
+			maxResults,
+			timeoutMs: 2500,
+			signal: context.signal,
+		});
+		if (searchResult.status === "timeout") {
+			return {
+				ok: false,
+				content:
+					"Regular expression timed out (possible catastrophic backtracking). Simplify the regex or use a literal substring query.",
+			};
+		}
+		if (searchResult.status === "aborted") {
+			return { ok: false, content: "Search aborted." };
+		}
+		for (const hit of searchResult.hits) {
+			if (charsRemaining <= 0) {
 				break;
 			}
+			const file = packageFiles.find((candidate) => candidate.path === hit.path);
+			if (!file) {
+				continue;
+			}
+			const text = file.lines[hit.lineIndex];
+			const hitText = `${hit.path}:${hit.lineIndex + 1}: ${maskGitCredentials(text).slice(0, 200)}`;
+			const hitLength = hitText.length + (hitLines.length > 0 ? 1 : 0);
+			if (hitLength > charsRemaining) {
+				break;
+			}
+			hitLines.push(hitText);
+			charsConsumed += hitLength;
+			charsRemaining -= hitLength;
 		}
-		const limited = truncateToolText(hits.length ? hits.join("\n") : "No matches found.", 8_000);
+		const limited = truncateToolText(
+			hitLines.length ? hitLines.join("\n") : "No matches found.",
+			8_000,
+		);
 		return {
 			ok: true,
 			...limited,
