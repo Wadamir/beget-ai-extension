@@ -157,19 +157,23 @@
         iterationsLimitLabel.textContent = t("iterationsLimit", "Iterations");
         maxResponseLengthBtn.textContent = `${responseLabel}: ${formatLimitValue(state.maxTokens)}`;
         maxContextLengthBtn.textContent = `${contextLabel}: ${formatLimitValue(state.maxContextTokens)}`;
+        // Effective session value always falls back to the default when no override is set.
+        const sessionIterations = Number.isFinite(state.sessionMaxAgentIterations)
+            ? state.sessionMaxAgentIterations
+            : state.maxAgentIterations;
+        const sessionIterationsInherited = state.sessionMaxAgentIterationsOverride === null;
         maxAgentIterationsDefaultBtn.textContent = `${defaultLabel}: ${state.maxAgentIterations}`;
-        maxAgentIterationsSessionBtn.textContent =
-            state.sessionMaxAgentIterationsOverride === null
-                ? `${sessionLabel}: —`
-                : `${sessionLabel}: ${state.sessionMaxAgentIterationsOverride}`;
+        maxAgentIterationsSessionBtn.textContent = `${sessionLabel}: ${sessionIterations}`;
+        maxAgentIterationsSessionBtn.dataset.inherited = sessionIterationsInherited ? "true" : "false";
         const tokensTitle = t("tokensLimitTitle", "tokens");
         maxResponseLengthBtn.title = `${responseLabel}: ${state.maxTokens} ${tokensTitle}`;
         maxContextLengthBtn.title = `${contextLabel}: ${state.maxContextTokens} ${tokensTitle}`;
         maxAgentIterationsDefaultBtn.title = `${defaultLabel}: ${state.maxAgentIterations}`;
-        maxAgentIterationsSessionBtn.title =
-            state.sessionMaxAgentIterationsOverride === null
-                ? `${sessionLabel}: ${t("inheritedFrom", "inherited from")} ${defaultLabel} (${state.maxAgentIterations})`
-                : `${sessionLabel}: ${state.sessionMaxAgentIterationsOverride}`;
+        const sessionIterationsTitle = sessionIterationsInherited
+            ? `${sessionLabel}: ${sessionIterations} (${t("inheritedFrom", "inherited from")} ${defaultLabel})`
+            : `${sessionLabel}: ${sessionIterations}`;
+        maxAgentIterationsSessionBtn.title = sessionIterationsTitle;
+        maxAgentIterationsSessionBtn.setAttribute("aria-label", sessionIterationsTitle);
     }
 
     function updateActiveBadgeState(
@@ -965,6 +969,9 @@
             }
             if (Number.isFinite(updatedSessionMaxAgentIterations) && updatedSessionMaxAgentIterations >= 1) {
                 state.sessionMaxAgentIterations = Math.min(32, updatedSessionMaxAgentIterations);
+            } else {
+                // Cleared session override: fall back to the effective default value.
+                state.sessionMaxAgentIterations = state.maxAgentIterations;
             }
             state.sessionMaxAgentIterationsOverride =
                 Number.isFinite(updatedSessionMaxAgentIterationsOverride) &&
@@ -1048,12 +1055,17 @@
                 pill.className = "ctx-pill";
                 if (item.kind === "folder") {
                     const icon = document.createElement("span");
-                    icon.textContent = "📁";
+                    icon.className = rendererApi.getFolderIconClass();
+                    icon.setAttribute("aria-hidden", "true");
                     pill.appendChild(icon);
                 } else {
                     const icon = document.createElement("span");
-                    icon.className = `context-badge-icon file-icon file-icon-${rendererApi.getFileIconColor(item.label)}`;
-                    icon.textContent = rendererApi.getFileIcon(item.label);
+                    icon.className = rendererApi.getFileIconClass(item.label);
+                    // Unknown extensions keep the letter badge fallback
+                    icon.textContent =
+                        rendererApi.getFileGlyph(item.label) === "file"
+                            ? rendererApi.getFileIcon(item.label)
+                            : "";
                     pill.appendChild(icon);
                 }
                 const label = document.createElement("span");
@@ -1080,8 +1092,9 @@
             contextBadgeLabel.textContent = label;
             updateActiveBadgeState(label, message.selected, relPath || label);
             const fileName = (typeof message.fileName === "string" ? message.fileName : label).trim();
-            contextBadgeIcon.textContent = rendererApi.getFileIcon(fileName);
-            contextBadgeIcon.className = `context-badge-icon file-icon file-icon-${rendererApi.getFileIconColor(fileName)}`;
+            contextBadgeIcon.className = rendererApi.getFileIconClass(fileName);
+            contextBadgeIcon.textContent =
+                rendererApi.getFileGlyph(fileName) === "file" ? rendererApi.getFileIcon(fileName) : "";
         }
     });
     postMessage({ type: MESSAGE_TYPES.ready });

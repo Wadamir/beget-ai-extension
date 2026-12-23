@@ -166,6 +166,56 @@
         function getFileIcon(fileName) { return getFileMeta(fileName).icon; }
         function getFileIconColor(fileName) { return getFileMeta(fileName).color; }
 
+        // Glyph kinds are rendered by CSS masks defined in chat.css (.file-glyph-*)
+        const FILE_GLYPH_GROUPS = {
+            code: [
+                "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "c", "h", "cpp", "hpp", "cc",
+                "cs", "java", "kt", "kts", "swift", "go", "rs", "py", "rb", "php", "vue", "svelte",
+                "dart", "scala", "lua", "pl", "r", "ex", "exs", "erl", "hs",
+            ],
+            markup: ["html", "htm", "xhtml", "xml", "svg", "vue", "astro"],
+            style: ["css", "scss", "sass", "less", "styl"],
+            data: ["json", "jsonc", "json5", "yaml", "yml", "toml", "ini", "conf", "env", "csv", "tsv"],
+            markdown: ["md", "mdx", "markdown", "rst", "txt", "log"],
+            shell: ["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "dockerfile", "makefile"],
+            image: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "avif"],
+            archive: ["zip", "gz", "tgz", "tar", "rar", "7z", "bz2", "xz"],
+            doc: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "rtf"],
+        };
+        const FILE_GLYPHS = (() => {
+            const map = Object.create(null);
+            for (const [kind, extensions] of Object.entries(FILE_GLYPH_GROUPS)) {
+                for (const extension of extensions) if (!map[extension]) map[extension] = kind;
+            }
+            return map;
+        })();
+
+        function getFileExtension(fileName) {
+            if (typeof fileName !== "string" || !fileName.trim()) return "";
+            const normalizedName = fileName.trim();
+            const dotIndex = normalizedName.lastIndexOf(".");
+            return dotIndex > 0 && dotIndex < normalizedName.length - 1
+                ? normalizedName.slice(dotIndex + 1).toLowerCase()
+                : "";
+        }
+
+        function getFileGlyph(fileName) {
+            return FILE_GLYPHS[getFileExtension(fileName)] || "file";
+        }
+
+        // Full class list for a badge icon: glyph shape + tint, keeping the letter fallback
+        function getFileIconClass(fileName) {
+            const classes = ["context-badge-icon"];
+            const glyph = getFileGlyph(fileName);
+            if (glyph !== "file") classes.push("file-glyph", `file-glyph-${glyph}`);
+            classes.push(`file-icon-${getFileIconColor(fileName)}`);
+            return classes.join(" ");
+        }
+
+        function getFolderIconClass() {
+            return "context-badge-icon file-glyph file-glyph-folder file-icon-yellow";
+        }
+
         async function copyText(button, text) {
             try {
                 await navigator.clipboard.writeText(text);
@@ -494,6 +544,9 @@
             getFileMeta,
             getFileIcon,
             getFileIconColor,
+            getFileGlyph,
+            getFileIconClass,
+            getFolderIconClass,
             copyText,
             createCopyButton,
             appendInlineMarkdown,
