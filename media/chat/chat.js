@@ -4,6 +4,28 @@
     /** @typedef {{type: string, [key: string]: unknown}} ChatWebviewMessage */
 
     const core = window.BegetChat;
+    const body = document.body;
+    const {
+        vscode,
+        MESSAGE_TYPES,
+        state,
+        saveReasoningEffortState,
+        t,
+        formatLimitValue,
+        setAriaLabel,
+        formatRoubles,
+        resolveLocale,
+        postMessage,
+        normalizeFontSize,
+        normalizeFontFamily,
+    } = core;
+    const {
+        SCROLL_NEAR_BOTTOM_PX,
+        SEARCH_DEBOUNCE_MS,
+        COPY_FEEDBACK_MS,
+        MAX_VISIBLE_LINES,
+        ALLOWED_REASONING_EFFORTS,
+    } = core.constants;
 
     const modelSelect = document.getElementById("modelSelect");
     const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
@@ -126,21 +148,21 @@
         const sessionLabel = t("sessionMaxAgentIterations", "Sess");
         tokensLimitLabel.textContent = t("tokensLimit", "Tokens");
         iterationsLimitLabel.textContent = t("iterationsLimit", "Iterations");
-        maxResponseLengthBtn.textContent = `${responseLabel}: ${formatLimitValue(maxTokens)}`;
-        maxContextLengthBtn.textContent = `${contextLabel}: ${formatLimitValue(maxContextTokens)}`;
-        maxAgentIterationsDefaultBtn.textContent = `${defaultLabel}: ${maxAgentIterations}`;
+        maxResponseLengthBtn.textContent = `${responseLabel}: ${formatLimitValue(state.maxTokens)}`;
+        maxContextLengthBtn.textContent = `${contextLabel}: ${formatLimitValue(state.maxContextTokens)}`;
+        maxAgentIterationsDefaultBtn.textContent = `${defaultLabel}: ${state.maxAgentIterations}`;
         maxAgentIterationsSessionBtn.textContent =
-            sessionMaxAgentIterationsOverride === null
+            state.sessionMaxAgentIterationsOverride === null
                 ? `${sessionLabel}: —`
-                : `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
+                : `${sessionLabel}: ${state.sessionMaxAgentIterationsOverride}`;
         const tokensTitle = t("tokensLimitTitle", "tokens");
-        maxResponseLengthBtn.title = `${responseLabel}: ${maxTokens} ${tokensTitle}`;
-        maxContextLengthBtn.title = `${contextLabel}: ${maxContextTokens} ${tokensTitle}`;
-        maxAgentIterationsDefaultBtn.title = `${defaultLabel}: ${maxAgentIterations}`;
+        maxResponseLengthBtn.title = `${responseLabel}: ${state.maxTokens} ${tokensTitle}`;
+        maxContextLengthBtn.title = `${contextLabel}: ${state.maxContextTokens} ${tokensTitle}`;
+        maxAgentIterationsDefaultBtn.title = `${defaultLabel}: ${state.maxAgentIterations}`;
         maxAgentIterationsSessionBtn.title =
-            sessionMaxAgentIterationsOverride === null
-                ? `${sessionLabel}: ${t("inheritedFrom", "inherited from")} ${defaultLabel} (${maxAgentIterations})`
-                : `${sessionLabel}: ${sessionMaxAgentIterationsOverride}`;
+            state.sessionMaxAgentIterationsOverride === null
+                ? `${sessionLabel}: ${t("inheritedFrom", "inherited from")} ${defaultLabel} (${state.maxAgentIterations})`
+                : `${sessionLabel}: ${state.sessionMaxAgentIterationsOverride}`;
     }
 
     function updateActiveBadgeState(
@@ -251,7 +273,7 @@
             if (!textareaMetrics) {
                 const style = getComputedStyle(questionEl);
                 textareaMetrics = {
-                    lineHeight: Number.parseFloat(style.lineHeight) || Number.parseFloat(fontSize) * 1.15,
+                    lineHeight: Number.parseFloat(style.lineHeight) || Number.parseFloat(state.fontSize) * 1.15,
                     paddingTop: Number.parseFloat(style.paddingTop) || 0,
                     paddingBottom: Number.parseFloat(style.paddingBottom) || 0,
                 };
@@ -299,7 +321,7 @@
         });
         setAriaLabel(sessionsToggle, "sessions", "Sessions");
         setAriaLabel(manageModelsBtn, "manageModels", "Manage models");
-        setActiveMode(activeMode);
+        setActiveMode(state.activeMode);
         setAriaLabel(modeButton, "modeAsk", "Ask");
         modeMenu.querySelectorAll("[data-i18n-key]").forEach((item) => {
             const key = item.dataset.i18nKey;
@@ -373,25 +395,12 @@
         }
     }
     applyTranslations();
-    let roublesFormatter = null;
-    let roublesFormatterLocale = "";
     let pendingModelCode = null;
     let pendingReasoningEffort = null;
     let pendingModelTimer = null;
     let pendingReasoningTimer = null;
-    function resolveLocale() {
-        const candidate = locale === "ru" ? "ru-RU" : locale || "en-US";
-        try {
-            const supported = Intl.NumberFormat.supportedLocalesOf([candidate], {
-                localeMatcher: "best fit",
-            });
-            return supported[0] || "en-US";
-        } catch {
-            return "en-US";
-        }
-    }
     function updateModelPricing() {
-        const model = models.find((item) => item.code === activeModel);
+        const model = state.models.find((item) => item.code === state.activeModel);
         if (!model) {
             modelPricing.textContent = "";
             modelPricing.removeAttribute("title");
@@ -433,49 +442,49 @@
             ? preferredCode
             : validModels[0]?.code || "";
         modelSelect.value = targetCode;
-        activeModel = targetCode;
+        state.activeModel = targetCode;
         updateModelPricing();
     }
-    renderModels(models, activeModel);
+    renderModels(state.models, state.activeModel);
     modelSelect.addEventListener("change", () => {
-        if (modelSelect.value && modelSelect.value !== activeModel) {
-            const previousModel = activeModel;
-            activeModel = modelSelect.value;
+        if (modelSelect.value && modelSelect.value !== state.activeModel) {
+            const previousModel = state.activeModel;
+            state.activeModel = modelSelect.value;
             updateModelPricing();
-            pendingModelCode = { code: activeModel, previousCode: previousModel };
+            pendingModelCode = { code: state.activeModel, previousCode: previousModel };
             if (pendingModelTimer) clearTimeout(pendingModelTimer);
             pendingModelTimer = setTimeout(() => {
                 if (pendingModelCode) {
-                    activeModel = pendingModelCode.previousCode;
+                    state.activeModel = pendingModelCode.previousCode;
                     pendingModelCode = null;
-                    renderModels(models, activeModel);
+                    renderModels(state.models, state.activeModel);
                 }
                 pendingModelTimer = null;
             }, 3000);
-            postMessage({ type: MESSAGE_TYPES.switchModel, code: activeModel });
+            postMessage({ type: MESSAGE_TYPES.switchModel, code: state.activeModel });
         }
     });
-    reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(activeReasoningEffort)
-        ? activeReasoningEffort
+    reasoningEffortSelect.value = ALLOWED_REASONING_EFFORTS.includes(state.activeReasoningEffort)
+        ? state.activeReasoningEffort
         : "auto";
     reasoningEffortSelect.addEventListener("change", () => {
-        const previousEffort = activeReasoningEffort;
-        activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(reasoningEffortSelect.value)
+        const previousEffort = state.activeReasoningEffort;
+        state.activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(reasoningEffortSelect.value)
             ? reasoningEffortSelect.value
             : "auto";
-        pendingReasoningEffort = { effort: activeReasoningEffort, previousEffort };
+        pendingReasoningEffort = { effort: state.activeReasoningEffort, previousEffort };
         if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
-        saveReasoningEffortState(activeReasoningEffort);
+        saveReasoningEffortState(state.activeReasoningEffort);
         pendingReasoningTimer = setTimeout(() => {
             if (pendingReasoningEffort) {
-                activeReasoningEffort = pendingReasoningEffort.previousEffort;
-                reasoningEffortSelect.value = activeReasoningEffort;
-                saveReasoningEffortState(activeReasoningEffort);
+                state.activeReasoningEffort = pendingReasoningEffort.previousEffort;
+                reasoningEffortSelect.value = state.activeReasoningEffort;
+                saveReasoningEffortState(state.activeReasoningEffort);
             }
             pendingReasoningEffort = null;
             pendingReasoningTimer = null;
         }, 3000);
-        postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: activeReasoningEffort });
+        postMessage({ type: MESSAGE_TYPES.switchReasoningEffort, effort: state.activeReasoningEffort });
     });
     let activeSessionId = "";
     let titleFilterOnly = false;
@@ -498,17 +507,17 @@
         const day = 24 * hour;
         if (elapsed < hour) {
             const minutes = Math.max(1, Math.floor(elapsed / minute));
-            return locale === "ru" ? `${minutes} мин назад` : `${minutes}m ago`;
+            return state.locale === "ru" ? `${minutes} мин назад` : `${minutes}m ago`;
         }
         if (elapsed < day) {
             const hours = Math.floor(elapsed / hour);
-            return locale === "ru" ? `${hours} ч назад` : `${hours}h ago`;
+            return state.locale === "ru" ? `${hours} ч назад` : `${hours}h ago`;
         }
         if (elapsed < 7 * day) {
             const days = Math.floor(elapsed / day);
-            return locale === "ru" ? `${days} дн назад` : `${days}d ago`;
+            return state.locale === "ru" ? `${days} дн назад` : `${days}d ago`;
         }
-        return new Date(value).toLocaleDateString(locale === "ru" ? "ru-RU" : undefined, {
+        return new Date(value).toLocaleDateString(state.locale === "ru" ? "ru-RU" : undefined, {
             month: "short",
             day: "numeric",
         });
@@ -806,16 +815,16 @@
     }
 
     function setActiveMode(mode) {
-        activeMode = mode === "agent" || mode === "agent-readonly" ? mode : "ask";
+        state.activeMode = mode === "agent" || mode === "agent-readonly" ? mode : "ask";
         const modeLabels = {
             ask: ["modeAsk", "Ask"],
             agent: ["modeAgent", "Agent"],
             "agent-readonly": ["modeAgentReadOnly", "Agent read-only"],
         };
-        const [labelKey, labelFallback] = modeLabels[activeMode];
+        const [labelKey, labelFallback] = modeLabels[state.activeMode];
         modeButtonLabel.textContent = t(labelKey, labelFallback);
         modeMenu.querySelectorAll("[data-chat-mode]").forEach((item) => {
-            const selected = item.dataset.chatMode === activeMode;
+            const selected = item.dataset.chatMode === state.activeMode;
             item.classList.toggle("selected", selected);
             if (selected) {
                 item.setAttribute("aria-current", "true");
@@ -1289,7 +1298,7 @@
         }
         postMessage({
             type: MESSAGE_TYPES.send,
-            request: { question: value, mode: activeMode },
+            request: { question: value, mode: state.activeMode },
         });
         questionEl.value = "";
         resizeQuestion();
@@ -1444,6 +1453,19 @@
         if (message.type === "hydrate") {
             clearSessionSearchTimer();
             sessionSearch.value = "";
+            if (Array.isArray(message.models)) {
+                state.models = message.models.filter((model) => model && typeof model === "object");
+            }
+            if (message.activeModel) {
+                state.activeModel = message.activeModel;
+            }
+            if (message.locale === "ru" || message.locale === "en") {
+                state.locale = message.locale;
+            }
+            if (message.i18n && typeof message.i18n === "object" && !Array.isArray(message.i18n)) {
+                state.i18n = message.i18n;
+                applyTranslations();
+            }
             const hydratedMaxTokens = Number.parseInt(message.maxTokens, 10);
             const hydratedMaxContextTokens = Number.parseInt(message.maxContextTokens, 10);
             const hydratedMaxAgentIterations = Number.parseInt(message.maxAgentIterations, 10);
@@ -1453,35 +1475,35 @@
                 10,
             );
             if (Number.isFinite(hydratedMaxTokens) && hydratedMaxTokens >= 1) {
-                maxTokens = hydratedMaxTokens;
+                state.maxTokens = hydratedMaxTokens;
             }
             if (Number.isFinite(hydratedMaxContextTokens) && hydratedMaxContextTokens >= 100) {
-                maxContextTokens = hydratedMaxContextTokens;
+                state.maxContextTokens = hydratedMaxContextTokens;
             }
             if (Number.isFinite(hydratedMaxAgentIterations) && hydratedMaxAgentIterations >= 1) {
-                maxAgentIterations = Math.min(32, hydratedMaxAgentIterations);
+                state.maxAgentIterations = Math.min(32, hydratedMaxAgentIterations);
             }
             if (
                 Number.isFinite(hydratedSessionMaxAgentIterations) &&
                 hydratedSessionMaxAgentIterations >= 1
             ) {
-                sessionMaxAgentIterations = Math.min(32, hydratedSessionMaxAgentIterations);
+                state.sessionMaxAgentIterations = Math.min(32, hydratedSessionMaxAgentIterations);
             } else {
-                sessionMaxAgentIterations = maxAgentIterations;
+                state.sessionMaxAgentIterations = state.maxAgentIterations;
             }
-            sessionMaxAgentIterationsOverride =
+            state.sessionMaxAgentIterationsOverride =
                 Number.isFinite(hydratedSessionMaxAgentIterationsOverride) &&
                     hydratedSessionMaxAgentIterationsOverride >= 1
                     ? Math.min(32, hydratedSessionMaxAgentIterationsOverride)
                     : null;
             updateLimitLabels();
             if (message.activeModel) {
-                renderModels(models, message.activeModel);
+                renderModels(state.models, message.activeModel);
             }
             const hydratedEffort = ALLOWED_REASONING_EFFORTS.includes(message.reasoningEffort)
                 ? message.reasoningEffort
                 : "auto";
-            activeReasoningEffort = hydratedEffort;
+            state.activeReasoningEffort = hydratedEffort;
             reasoningEffortSelect.value = hydratedEffort;
             saveReasoningEffortState(hydratedEffort);
             if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
@@ -1683,11 +1705,11 @@
             scrollChatToBottom();
         }
         if (message.type === "modelsUpdated") {
-            models = Array.isArray(message.models)
+            state.models = Array.isArray(message.models)
                 ? message.models.filter((model) => model && typeof model === "object")
                 : [];
-            activeModel = message.activeModel || activeModel;
-            renderModels(models, message.activeModel || "");
+            state.activeModel = message.activeModel || state.activeModel;
+            renderModels(state.models, message.activeModel || "");
         }
         if (message.type === "limitsUpdated") {
             const updatedMaxTokens = Number.parseInt(message.maxTokens, 10);
@@ -1698,17 +1720,17 @@
                 message.sessionMaxAgentIterationsOverride,
                 10,
             );
-            if (Number.isFinite(updatedMaxTokens) && updatedMaxTokens >= 1) maxTokens = updatedMaxTokens;
+            if (Number.isFinite(updatedMaxTokens) && updatedMaxTokens >= 1) state.maxTokens = updatedMaxTokens;
             if (Number.isFinite(updatedMaxContextTokens) && updatedMaxContextTokens >= 100) {
-                maxContextTokens = updatedMaxContextTokens;
+                state.maxContextTokens = updatedMaxContextTokens;
             }
             if (Number.isFinite(updatedMaxAgentIterations) && updatedMaxAgentIterations >= 1) {
-                maxAgentIterations = Math.min(32, updatedMaxAgentIterations);
+                state.maxAgentIterations = Math.min(32, updatedMaxAgentIterations);
             }
             if (Number.isFinite(updatedSessionMaxAgentIterations) && updatedSessionMaxAgentIterations >= 1) {
-                sessionMaxAgentIterations = Math.min(32, updatedSessionMaxAgentIterations);
+                state.sessionMaxAgentIterations = Math.min(32, updatedSessionMaxAgentIterations);
             }
-            sessionMaxAgentIterationsOverride =
+            state.sessionMaxAgentIterationsOverride =
                 Number.isFinite(updatedSessionMaxAgentIterationsOverride) &&
                     updatedSessionMaxAgentIterationsOverride >= 1
                     ? Math.min(32, updatedSessionMaxAgentIterationsOverride)
@@ -1717,7 +1739,7 @@
         }
         if (message.type === "configurationUpdated") {
             const updatedFontSize = normalizeFontSize(message.fontSize);
-            fontSize = updatedFontSize;
+            state.fontSize = updatedFontSize;
             textareaMetrics = null;
             body.style.setProperty("--beget-chat-font-size", `${updatedFontSize}px`);
             body.style.setProperty("--beget-chat-font-family", normalizeFontFamily(message.fontFamily));
@@ -1727,16 +1749,16 @@
                 `${Number.isFinite(updatedChatWidth) ? Math.min(1200, Math.max(280, updatedChatWidth)) : 1200}px`,
             );
             if (message.locale === "ru" || message.locale === "en") {
-                locale = message.locale;
+                state.locale = message.locale;
             }
             if (message.i18n && typeof message.i18n === "object" && !Array.isArray(message.i18n)) {
-                i18n = message.i18n;
+                state.i18n = message.i18n;
                 applyTranslations();
             }
             if (ALLOWED_REASONING_EFFORTS.includes(message.reasoningEffort)) {
-                activeReasoningEffort = message.reasoningEffort;
-                reasoningEffortSelect.value = activeReasoningEffort;
-                saveReasoningEffortState(activeReasoningEffort);
+                state.activeReasoningEffort = message.reasoningEffort;
+                reasoningEffortSelect.value = state.activeReasoningEffort;
+                saveReasoningEffortState(state.activeReasoningEffort);
                 if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
                 pendingReasoningEffort = null;
                 pendingReasoningTimer = null;
@@ -1748,37 +1770,37 @@
             renderSessions(message.sessions || [], message.activeSessionId || "");
         }
         if (message.type === "modelSelected") {
-            activeModel = message.code || "";
+            state.activeModel = message.code || "";
             if (pendingModelTimer) clearTimeout(pendingModelTimer);
             pendingModelCode = null;
             pendingModelTimer = null;
-            renderModels(models, message.code || "");
+            renderModels(state.models, message.code || "");
         }
         if (message.type === "reasoningEffortSelected") {
-            activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(message.effort)
+            state.activeReasoningEffort = ALLOWED_REASONING_EFFORTS.includes(message.effort)
                 ? message.effort
                 : "auto";
-            reasoningEffortSelect.value = activeReasoningEffort;
-            saveReasoningEffortState(activeReasoningEffort);
+            reasoningEffortSelect.value = state.activeReasoningEffort;
+            saveReasoningEffortState(state.activeReasoningEffort);
             if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
             pendingReasoningEffort = null;
             pendingReasoningTimer = null;
         }
         if (message.type === "error") {
             if (pendingModelCode) {
-                activeModel = pendingModelCode.previousCode;
+                state.activeModel = pendingModelCode.previousCode;
                 pendingModelCode = null;
                 if (pendingModelTimer) clearTimeout(pendingModelTimer);
                 pendingModelTimer = null;
-                renderModels(models, activeModel);
+                renderModels(state.models, state.activeModel);
             }
             if (pendingReasoningEffort) {
-                activeReasoningEffort = pendingReasoningEffort.previousEffort;
-                reasoningEffortSelect.value = activeReasoningEffort;
+                state.activeReasoningEffort = pendingReasoningEffort.previousEffort;
+                reasoningEffortSelect.value = state.activeReasoningEffort;
                 pendingReasoningEffort = null;
                 if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
                 pendingReasoningTimer = null;
-                saveReasoningEffortState(activeReasoningEffort);
+                saveReasoningEffortState(state.activeReasoningEffort);
             }
             addMessage("assistant", message.text, true);
             scrollChatToBottom();

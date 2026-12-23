@@ -103,11 +103,26 @@
         sessionMaxAgentIterations = maxAgentIterations;
     sessionMaxAgentIterations = Math.min(32, sessionMaxAgentIterations);
     const parsedI18n = parseJsonDataset(body.dataset.i18n, {});
-    let i18n =
+    const i18n =
         parsedI18n && typeof parsedI18n === "object" && !Array.isArray(parsedI18n) ? parsedI18n : {};
 
+    const state = {
+        models,
+        activeModel,
+        activeReasoningEffort,
+        activeMode: "ask",
+        locale,
+        i18n,
+        maxTokens,
+        maxContextTokens,
+        maxAgentIterations,
+        sessionMaxAgentIterations,
+        sessionMaxAgentIterationsOverride,
+        fontSize,
+    };
+
     function t(key, fallback) {
-        const value = i18n[key];
+        const value = state.i18n[key];
         return typeof value === "string" && value ? value : fallback || key;
     }
 
@@ -121,6 +136,21 @@
         const label = t(key, fallback);
         element.title = label;
         element.setAttribute("aria-label", label);
+    }
+
+    let roublesFormatter = null;
+    let roublesFormatterLocale = "";
+
+    function resolveLocale() {
+        const candidate = state.locale === "ru" ? "ru-RU" : state.locale || "en-US";
+        try {
+            const supported = Intl.NumberFormat.supportedLocalesOf([candidate], {
+                localeMatcher: "best fit",
+            });
+            return supported[0] || "en-US";
+        } catch {
+            return "en-US";
+        }
     }
 
     function formatRoubles(value) {
@@ -162,9 +192,23 @@
 
     window.BegetChat = {
         vscode,
+        constants: {
+            SCROLL_NEAR_BOTTOM_PX,
+            SEARCH_DEBOUNCE_MS,
+            COPY_FEEDBACK_MS,
+            MAX_VISIBLE_LINES,
+            ALLOWED_REASONING_EFFORTS,
+        },
         MESSAGE_TYPES,
-        state: { models, activeModel, locale, i18n, maxTokens, maxContextTokens, maxAgentIterations },
+        state,
+        saveReasoningEffortState,
         t,
+        formatLimitValue,
+        setAriaLabel,
+        formatRoubles,
+        resolveLocale,
         postMessage,
+        normalizeFontSize,
+        normalizeFontFamily,
     };
 })();
