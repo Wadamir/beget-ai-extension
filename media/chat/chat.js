@@ -1,12 +1,9 @@
 (function () {
     /** @typedef {{ code: string, name?: string, inputPrice?: number, outputPrice?: number }} ChatModel */
-    /** @typedef {{ id: string, title?: string }} ChatSession */
-    /** @typedef {{type: string, [key: string]: unknown}} ChatWebviewMessage */
 
     const core = window.BegetChat;
     const body = document.body;
     const {
-        vscode,
         MESSAGE_TYPES,
         state,
         saveReasoningEffortState,
@@ -14,18 +11,12 @@
         formatLimitValue,
         setAriaLabel,
         formatRoubles,
-        resolveLocale,
         postMessage,
         normalizeFontSize,
         normalizeFontFamily,
     } = core;
-    const {
-        SCROLL_NEAR_BOTTOM_PX,
-        SEARCH_DEBOUNCE_MS,
-        COPY_FEEDBACK_MS,
-        MAX_VISIBLE_LINES,
-        ALLOWED_REASONING_EFFORTS,
-    } = core.constants;
+    const { SCROLL_NEAR_BOTTOM_PX, MAX_VISIBLE_LINES, ALLOWED_REASONING_EFFORTS } = core.constants;
+
 
     const modelSelect = document.getElementById("modelSelect");
     const reasoningEffortSelect = document.getElementById("reasoningEffortSelect");
