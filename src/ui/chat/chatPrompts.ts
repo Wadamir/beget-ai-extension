@@ -1,3 +1,11 @@
+/**
+ * System prompt building blocks for the chat UI.
+ *
+ * - Mode-specific prompts: Ask, Agent (with write tools) and read-only Agent.
+ * - Agent-only addenda: turn budget rules (request_budget_increase) and batching rules (how to group tool calls per turn).
+ * - buildSystemPrompt() merges the base prompt, the mode instructions and the persistent user rules into the final system message.
+ */
+
 import type { ChatMode } from "../../chat/chatTypes";
 
 export const ASK_SYSTEM_PROMPT =
@@ -9,7 +17,11 @@ export const AGENT_SYSTEM_PROMPT = [
 	"- When modifying multiple files, batch independent propose_edit calls in a single turn.",
 	"Stop calling tools once edits are applied and enough facts are collected; do not spend extra turns over-verifying small files.",
 	"When the user asks to modify, fix, or create code in a workspace file, ALWAYS call propose_edit instead of returning the code only in a text response.",
-	"For edits, call propose_edit with the complete new file content. The tool applies the change immediately and records an undo snapshot.",
+	"To edit an existing file, call propose_edit with path, oldText (exact verbatim lines copied from read_file, including indentation), and newText. Pass content alone only when rewriting the entire file.",
+	"propose_edit never accepts line numbers or a :N / :N-M path suffix; the only two edit modes are oldText+newText and content for a full rewrite.",
+
+	"When list_files returns not_found, call list_files('**/filename') once and reuse the found path prefix for subsequent calls.",
+	"All propose_edit modes apply the change immediately and record an undo snapshot.",
 	"Pass the exact workspace-relative path to propose_edit; never infer a patch target from the previously opened file.",
 	"For code blocks that only cite existing code, do not present them as proposed patches.",
 	"Never invent file contents or claim that a change was applied.",
@@ -21,6 +33,7 @@ export const AGENT_READONLY_SYSTEM_PROMPT = [
 	"You are working autonomously in read-only Agent mode inside VS Code.",
 	"You can use read_file, list_files, search_text, and get_diagnostics.",
 	"Write tools are unavailable. NEVER call propose_edit or attempt to modify workspace files.",
+	"Pass read_file.path without a :N or :N-M suffix; use separate startLine/endLine arguments only when explicitly needed.",
 	"Analyze the workspace, explain findings clearly, and give a concise final answer.",
 	"Do not include modified-code blocks or claim that files were changed.",
 ].join("\n");

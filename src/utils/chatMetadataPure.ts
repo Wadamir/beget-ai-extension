@@ -1,3 +1,14 @@
+/**
+ * Pure, side-effect free helpers for building chat message metadata.
+ *
+ * Main functionality:
+ * - Calculates the cost of a request in roubles from token usage and per-model pricing (input, output and cached input tokens), returning undefined when the data is missing or invalid.
+ * - Assembles assistant message metadata: timestamp, model, token counters, formatted cost, duration and chat mode.
+ * - Attaches agent-mode extras (edited and read files) to the metadata.
+ *
+ * No VS Code APIs are used here, which keeps the module trivially testable.
+ */
+
 import type { ChatMode } from "../chat/chatTypes";
 import type { ChatMessageMetadata } from "../chat/chatTypes";
 

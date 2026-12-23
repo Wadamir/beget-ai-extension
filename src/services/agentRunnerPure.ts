@@ -16,7 +16,7 @@ function formatLineRange(parsed: Record<string, unknown>): string {
 		return `:${start}-`;
 	}
 	if (end !== undefined) {
-		return `:-${end}`;
+		return `:1-${end}`;
 	}
 	return "";
 }
@@ -33,14 +33,16 @@ function formatSearchTextCall(parsed: Record<string, unknown>): string {
 }
 
 function formatProposeEditCall(parsed: Record<string, unknown>): string {
-	const filePath = typeof parsed.path === "string" ? parsed.path : "";
-	const contentLen =
-		typeof parsed.content === "string"
-			? parsed.content.length
-			: typeof parsed.newText === "string"
-				? parsed.newText.length
-				: 0;
-	return `propose_edit(${filePath}${formatLineRange(parsed)}, ${contentLen} chars)`;
+	const rawPath = typeof parsed.path === "string" ? parsed.path : "";
+	// Line ranges are meaningless for edits; make the silent drop visible in the log.
+	const filePath = /:\d+(-\d*)?$/.test(rawPath) ? `${rawPath} (range ignored)` : rawPath;
+	if (typeof parsed.oldText === "string" || typeof parsed.newText === "string") {
+		const oldLen = typeof parsed.oldText === "string" ? parsed.oldText.length : 0;
+		const newLen = typeof parsed.newText === "string" ? parsed.newText.length : 0;
+		return `propose_edit(${filePath}, "${oldLen}" -> "${newLen}" chars)`;
+	}
+	const contentLen = typeof parsed.content === "string" ? parsed.content.length : 0;
+	return `propose_edit(${filePath}, full rewrite, ${contentLen} chars)`;
 }
 
 function formatBudgetIncreaseCall(parsed: Record<string, unknown>): string {

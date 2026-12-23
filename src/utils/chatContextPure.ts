@@ -1,3 +1,17 @@
+/**
+ * Pure, dependency-free helpers for building the AI chat request context.
+ *
+ * This module intentionally avoids VS Code API imports so it can be unit tested
+ * in isolation (see chatContextPure.test.ts). It covers:
+ * - Parsing user/file references with optional line ranges (`path:10-20`) and producing hints when a referenced file cannot be resolved.
+ * - Applying `search_replace` edits with line-ending normalization, rejecting empty needles, missing text and ambiguous (multiple match) replacements.
+ * - Classifying why a context block is excluded from a request: `sensitive` (policy or secret file), `ignored`, or `size` (over the limit); `error` is used for active-editor context failures.
+ * - Detecting binary extensions and counting meaningful (non-trailing) lines.
+ * - Formatting context blocks (`Attachment:`, `Active editor:`) and normalizing workspace-relative paths with traversal protection.
+ * - Tracking the active editor target: keeping the last known `file`-scheme target when the active editor briefly reports no scheme (e.g. focus moves away) and resetting the remembered target when a non-`file` editor (output, settings, diff, webview) becomes active; also formatting the editor/selection label as `name` or `name:line` / `name:start-end` for the chat context header.
+ * - Assembling final request messages: dropping cancelled, empty and command-only (`/remember`, `/rules`) messages, trimming history to a character budget, merging consecutive user messages and appending the current prompt together with the attached code context.
+ */
+
 export interface ChatRequestMessage {
 	role: "system" | "user" | "assistant" | "tool";
 	content: string | null;
@@ -11,6 +25,65 @@ export interface HistoryChatMessage {
 
 export type ContextBlockReason = "sensitive" | "ignored" | "size";
 export type EditorContextBlockReason = ContextBlockReason | "error";
+
+export interface ParsedPathWithRange {
+	path: string;
+	startLine?: number;
+	endLine?: number;
+}
+
+export function parsePathWithLineRange(rawPath: string): ParsedPathWithRange {
+	const trimmed = rawPath.trim();
+	const match = trimmed.match(/^(.*?):(\d+)(?:-(\d+))?$/);
+	if (!match || !match[1]) {
+		return { path: trimmed };
+	}
+	const startLine = Number.parseInt(match[2], 10);
+	const endLine = match[3] ? Number.parseInt(match[3], 10) : startLine;
+	return {
+		path: match[1],
+		startLine: Number.isFinite(startLine) && startLine >= 1 ? startLine : undefined,
+		endLine: Number.isFinite(endLine) && endLine >= 1 ? endLine : undefined,
+	};
+}
+
+export function formatNotFoundPathHint(resolvedRelPath: string): string {
+	const basename = resolvedRelPath.split("/").pop() ?? resolvedRelPath;
+	return `File not found: ${resolvedRelPath}. Call list_files with "**/${basename}" once and reuse the returned workspace prefix.`;
+}
+
+export type SearchReplaceResult =
+	| { ok: true; text: string }
+	| { ok: false; reason: "empty_old_text" | "text_not_found" | "ambiguous"; count?: number };
+
+export function applySearchReplaceText(
+	baseText: string,
+	oldText: string,
+	newText: string,
+	eol: "\n" | "\r\n",
+): SearchReplaceResult {
+	if (oldText === "") {
+		return { ok: false, reason: "empty_old_text" };
+	}
+	const normalize = (value: string) => value.replace(/\r\n|\r/g, "\n");
+	const base = normalize(baseText);
+	const needle = normalize(oldText);
+	const first = base.indexOf(needle);
+	if (first < 0) {
+		return { ok: false, reason: "text_not_found" };
+	}
+	if (base.indexOf(needle, first + 1) >= 0) {
+		let count = 0;
+		let position = 0;
+		while ((position = base.indexOf(needle, position)) >= 0) {
+			count += 1;
+			position += needle.length;
+		}
+		return { ok: false, reason: "ambiguous", count };
+	}
+	const replaced = `${base.slice(0, first)}${normalize(newText)}${base.slice(first + needle.length)}`;
+	return { ok: true, text: replaced.replace(/\n/g, eol) };
+}
 
 export interface ContextBlockOptions {
 	readonly relPath?: string;

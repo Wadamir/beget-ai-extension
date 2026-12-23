@@ -19,7 +19,24 @@ test("formatAgentToolCallForLog formats read file line ranges", () => {
 	);
 	assert.equal(
 		formatAgentToolCallForLog("read_file", JSON.stringify({ path: "src/a.ts", endLine: 20 })),
-		"read_file(src/a.ts:-20)",
+		"read_file(src/a.ts:1-20)",
+	);
+});
+
+test("formatAgentToolCallForLog marks ignored line ranges on edit paths", () => {
+	assert.equal(
+		formatAgentToolCallForLog(
+			"propose_edit",
+			JSON.stringify({ path: "src/a.ts:10-20", oldText: "old", newText: "replacement" }),
+		),
+		'propose_edit(src/a.ts:10-20 (range ignored), "3" -> "11" chars)',
+	);
+	assert.equal(
+		formatAgentToolCallForLog(
+			"propose_edit",
+			JSON.stringify({ path: "src/a.ts", oldText: "old", newText: "replacement" }),
+		),
+		'propose_edit(src/a.ts, "3" -> "11" chars)',
 	);
 });
 
@@ -36,14 +53,22 @@ test("formatAgentToolCallForLog formats search, edit, and budget calls", () => {
 			"propose_edit",
 			JSON.stringify({ path: "src/a.ts", content: "secret edit body" }),
 		),
-		"propose_edit(src/a.ts, 16 chars)",
+		"propose_edit(src/a.ts, full rewrite, 16 chars)",
 	);
 	assert.equal(
 		formatAgentToolCallForLog(
 			"propose_edit",
-			JSON.stringify({ path: "src/a.ts", startLine: 5, newText: "new text" }),
+			JSON.stringify({ path: "src/a.ts", oldText: "old", newText: "replacement" }),
 		),
-		"propose_edit(src/a.ts:5-, 8 chars)",
+		'propose_edit(src/a.ts, "3" -> "11" chars)',
+	);
+
+	assert.equal(
+		formatAgentToolCallForLog(
+			"propose_edit",
+			JSON.stringify({ path: "src/a.ts", oldText: "old", newText: "replacement" }),
+		),
+		'propose_edit(src/a.ts, "3" -> "11" chars)',
 	);
 	assert.equal(
 		formatAgentToolCallForLog(

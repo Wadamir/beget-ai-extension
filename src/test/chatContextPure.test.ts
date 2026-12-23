@@ -5,12 +5,14 @@ import {
 	buildRequestMessages,
 	classifyContextBlockReason,
 	countNonTrailingLines,
+	applySearchReplaceText,
 	formatActiveFileBlock,
 	formatAttachmentBlock,
 	formatEditorContext,
 	isBinaryExtension,
 	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
+	parsePathWithLineRange,
 	resolveEditorContextTarget,
 } from "../utils/chatContextPure";
 import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
@@ -104,6 +106,25 @@ test("normalizeWorkspaceSubpath removes relative prefixes and duplicate separato
 	assert.equal(normalizeWorkspaceSubpath("src/../a.ts"), undefined);
 });
 
+test("parsePathWithLineRange parses single lines and ranges", () => {
+	assert.deepEqual(parsePathWithLineRange("src/a.ts:12"), {
+		path: "src/a.ts",
+		startLine: 12,
+		endLine: 12,
+	});
+	assert.deepEqual(parsePathWithLineRange("  src/a.ts:12-15  "), {
+		path: "src/a.ts",
+		startLine: 12,
+		endLine: 15,
+	});
+	assert.deepEqual(parsePathWithLineRange("src/a.ts"), { path: "src/a.ts" });
+	assert.deepEqual(parsePathWithLineRange("src/a.ts:0"), {
+		path: "src/a.ts",
+		startLine: undefined,
+		endLine: undefined,
+	});
+});
+
 test("buildRequestMessages filters history and merges adjacent user messages", () => {
 	const result = buildRequestMessages(
 		[
@@ -189,10 +210,39 @@ test("calculateRequestCostRoubles handles missing or invalid pricing", () => {
 	);
 });
 
+test("applySearchReplaceText replaces a unique fragment and preserves EOL", () => {
+	assert.deepEqual(applySearchReplaceText("first\r\nneedle\r\nlast", "needle", "value", "\r\n"), {
+		ok: true,
+		text: "first\r\nvalue\r\nlast",
+	});
+	assert.deepEqual(applySearchReplaceText("first\nneedle\nlast", "needle", "", "\n"), {
+		ok: true,
+		text: "first\n\nlast",
+	});
+	assert.deepEqual(applySearchReplaceText("a\r\nb", "missing", "x", "\r\n"), {
+		ok: false,
+		reason: "text_not_found",
+	});
+	const ambiguous = applySearchReplaceText("needle one needle", "needle", "x", "\n");
+	assert.equal(ambiguous.ok, false);
+	if (!ambiguous.ok) {
+		assert.equal(ambiguous.reason, "ambiguous");
+		assert.equal(ambiguous.count, 2);
+	}
+	assert.deepEqual(applySearchReplaceText("text", "", "x", "\n"), {
+		ok: false,
+		reason: "empty_old_text",
+	});
+});
+
 test("chat prompt constants and builder preserve all modes", () => {
 	assert.match(ASK_SYSTEM_PROMPT, /Ask mode/);
 	assert.match(AGENT_SYSTEM_PROMPT, /Agent mode/);
 	assert.match(AGENT_READONLY_SYSTEM_PROMPT, /read-only Agent mode/);
+	assert.match(AGENT_READONLY_SYSTEM_PROMPT, /without a :N or :N-M suffix/);
+	assert.match(AGENT_SYSTEM_PROMPT, /oldText \(exact verbatim lines copied from read_file/);
+	assert.match(AGENT_SYSTEM_PROMPT, /never accepts line numbers/);
+
 	const prompt = buildSystemPrompt("agent", "Base", ["Use tabs"]);
 	assert.match(prompt, /Base/);
 	assert.match(prompt, /Persistent user rules/);

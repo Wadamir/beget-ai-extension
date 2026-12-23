@@ -36,6 +36,7 @@ import {
 } from "../config/localizationPure";
 import { classifyPath } from "../utils/pathPolicy";
 import { countLineChanges } from "../agent/pendingEditsPure";
+import { formatNotFoundPathHint } from "../utils/chatContextPure";
 import {
 	addUsage,
 	agentIterationNotice,
@@ -518,6 +519,18 @@ test("path access failures have reason-specific public messages", () => {
 	assert.match(source, /this is a sensitive or ignored path/);
 	assert.match(source, /this path is protected/);
 	assert.match(source, /the path does not exist inside the workspace/);
+});
+
+test("not found hints include basename search guidance", () => {
+	const hint = formatNotFoundPathHint("src/features/missing.ts");
+	assert.match(hint, /Call list_files with "\*\*\/missing\.ts"/);
+
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	const diagnosticsStart = source.indexOf('name: "get_diagnostics"');
+	assert.ok(diagnosticsStart >= 0);
+	const diagnosticsBlock = source.slice(diagnosticsStart, diagnosticsStart + 1_200);
+	assert.match(diagnosticsBlock, /parsePathWithLineRange\(.*\)\.path/s);
+	assert.match(diagnosticsBlock, /expectedPath !== undefined && expectedPath\.length > 0/);
 });
 
 test("revert saves directly after a successful workspace edit", () => {

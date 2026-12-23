@@ -1,3 +1,13 @@
+/**
+ * Agent tool registry and implementations.
+ *
+ * Main functionality:
+ * - Describes the tool contract used by the agent runtime: `AgentToolSpec` (name/description/JSON schema), `AgentToolContext` (per-run workspace, abort signal, budget counters, gitignore rules, logger) and `AgentToolExtra` (diff preview, pending-edits store, path approval callback).
+ * - Provides `resolveSafeUri`, which validates and normalizes user/model supplied paths: blocks paths outside the workspace, sensitive paths, gitignored files and missing files, and returns a ready-to-use `vscode.Uri`.
+ * - Implements the individual tools exposed to the model: `read_file`, `list_files`, `search_text`, `get_diagnostics`, `request_budget_increase` and `propose_edit` (with full-file rewrite, targeted search/replace edits, optional diff preview and approval flow).
+ * - Enforces run-level limits such as the per-run read cache and the remaining character/call budget, and reports failures via a typed `reason` field.
+ * - Exposes the tool collection through `AGENT_TOOLS`, `getAgentToolSpecs` (optionally read-only) and `findAgentTool`.
+ */
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
@@ -12,7 +22,12 @@ import { classifyPath, PathAccessMode } from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
-import { normalizeWorkspaceSubpath } from "../utils/chatContextPure";
+import {
+	applySearchReplaceText,
+	formatNotFoundPathHint,
+	normalizeWorkspaceSubpath,
+	parsePathWithLineRange,
+} from "../utils/chatContextPure";
 
 export interface AgentToolSpec {
 	name: string;
@@ -51,7 +66,10 @@ export interface AgentToolResult {
 		| "not_found"
 		| "dirty"
 		| "dirty_pending"
-		| "permission_denied";
+		| "permission_denied"
+		| "ambiguous"
+		| "text_not_found"
+		| "empty_old_text";
 }
 
 export interface AgentTool {
@@ -104,7 +122,7 @@ export async function resolveSafeUri(
 		}
 	}
 	if (!exists) {
-		return { ok: false, reason: "not_found" };
+		return { ok: false, reason: "not_found", relPath: resolvedRelPath };
 	}
 	const resolvedClassification = classifyPath(resolvedRelPath, mode);
 	if (resolvedClassification === "deny") {
@@ -164,6 +182,7 @@ function truncate(text: string, limit: number): string {
 function accessDeniedResult(
 	reason: "outside" | "sensitive" | "denied" | "not_found",
 	charsConsumed?: number,
+	resolvedRelPath?: string,
 ): AgentToolResult {
 	const content =
 		reason === "outside"
@@ -171,7 +190,9 @@ function accessDeniedResult(
 			: reason === "sensitive"
 				? "Access denied: this is a sensitive or ignored path."
 				: reason === "not_found"
-					? "File not found: the path does not exist inside the workspace."
+					? resolvedRelPath
+						? formatNotFoundPathHint(resolvedRelPath)
+						: "File not found: the path does not exist inside the workspace."
 					: "Access denied: this path is protected.";
 	return { ok: false, content, charsConsumed, reason };
 }
@@ -216,13 +237,28 @@ const readFile: AgentTool = {
 	},
 	requiresApproval: false,
 	execute: async (args, context) => {
-		const resolved = await resolveSafeUri(args.path, context);
+		const parsedPath = parsePathWithLineRange(typeof args.path === "string" ? args.path : "");
+		const resolved = await resolveSafeUri(parsedPath.path, context);
 		if (!resolved.ok) {
 			return resolved.reason === "needsConfirm"
 				? { ok: false, content: "Access denied: this path requires confirmation." }
-				: accessDeniedResult(resolved.reason);
+				: accessDeniedResult(
+						resolved.reason,
+						undefined,
+						resolved.reason === "not_found" ? resolved.relPath : undefined,
+					);
 		}
-		const hasRequestedRange = typeof args.startLine === "number" || typeof args.endLine === "number";
+		const explicitStartLine =
+			typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
+		const explicitEndLine =
+			typeof args.endLine === "number" ? Math.max(1, Math.floor(args.endLine)) : undefined;
+		const startLine = explicitStartLine ?? parsedPath.startLine;
+		const endLine = explicitEndLine ?? parsedPath.endLine;
+		const hasRequestedRange =
+			typeof args.startLine === "number" ||
+			typeof args.endLine === "number" ||
+			parsedPath.startLine !== undefined ||
+			parsedPath.endLine !== undefined;
 		if (!hasRequestedRange && context.initialContextPaths.has(resolved.relPath)) {
 			return {
 				ok: true,
@@ -234,14 +270,8 @@ const readFile: AgentTool = {
 		if (!document) {
 			return { ok: false, content: "File not found." };
 		}
-		const startLine =
-			typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : 1;
-		const endLine =
-			typeof args.endLine === "number"
-				? Math.max(startLine, Math.floor(args.endLine))
-				: document.lineCount;
-		const from = Math.min(document.lineCount, startLine);
-		const to = Math.min(document.lineCount, endLine);
+		const from = Math.min(document.lineCount, startLine ?? 1);
+		const to = Math.min(document.lineCount, endLine ?? (startLine ? startLine : document.lineCount));
 		if (document.lineCount === 0) {
 			return { ok: true, content: "", charsConsumed: 0 };
 		}
@@ -318,7 +348,7 @@ const searchText: AgentTool = {
 	spec: {
 		name: "search_text",
 		description:
-			"Search text across workspace files (literal substring match, not regex). Set isRegex=true to use a regular expression.",
+			"Search text across workspace files. Plain substring match by default - the query is NOT interpreted as a regular expression. Set isRegex=true to use a regular expression.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -402,11 +432,20 @@ const getDiagnostics: AgentTool = {
 	requiresApproval: false,
 	execute: async (args, context) => {
 		const expectedPath =
-			typeof args.path === "string" ? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "") : undefined;
-		const safeExpected = expectedPath ? await resolveSafeUri(expectedPath, context) : undefined;
-		if (expectedPath && (!safeExpected || !safeExpected.ok)) {
+			typeof args.path === "string"
+				? parsePathWithLineRange(args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")).path
+				: undefined;
+		const safeExpected =
+			expectedPath !== undefined && expectedPath.length > 0
+				? await resolveSafeUri(expectedPath, context)
+				: undefined;
+		if (expectedPath !== undefined && (!safeExpected || !safeExpected.ok)) {
 			if (safeExpected && safeExpected.reason !== "needsConfirm") {
-				const result = accessDeniedResult(safeExpected.reason);
+				const result = accessDeniedResult(
+					safeExpected.reason,
+					undefined,
+					safeExpected.reason === "not_found" ? safeExpected.relPath : undefined,
+				);
 				return { ...result, charsConsumed: result.content.length };
 			}
 			return { ok: false, content: "The requested path was rejected or not found." };
@@ -521,33 +560,65 @@ const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
 		description:
-			"Immediately apply replacing a complete file or a line range at an exact workspace-relative path.",
+			"Edit an existing file. Pass path with oldText and newText for targeted edits (copy exact verbatim lines including indentation from read_file). Pass content alone only to rewrite the entire file.",
 		parameters: {
 			type: "object",
 			properties: {
-				path: { type: "string" },
+				path: {
+					type: "string",
+					description: "Workspace-relative file path without a line range.",
+				},
+				oldText: {
+					type: "string",
+					description: "Exact existing text to replace; must occur exactly once.",
+				},
+				newText: {
+					type: "string",
+					description: "Replacement text. An empty string deletes oldText.",
+				},
 				content: {
 					type: "string",
-					description: "Complete file content or replacement text for the requested line range.",
-				},
-				startLine: {
-					type: "integer",
-					minimum: 1,
-					description: "1-based first line for a partial replacement.",
-				},
-				endLine: {
-					type: "integer",
-					minimum: 1,
-					description: "1-based last line for a partial replacement.",
+					description: "Complete new file content; use only when rewriting the entire file.",
 				},
 			},
-			required: ["path", "content"],
+			required: ["path"],
 			additionalProperties: false,
 		},
 	},
 	requiresApproval: false,
 	execute: async (args, context, extra) => {
-		const resolved = await resolveSafeUri(args.path, context, "write");
+		const parsedPath = parsePathWithLineRange(typeof args.path === "string" ? args.path : "");
+		const hasPathLineRange = parsedPath.startLine !== undefined || parsedPath.endLine !== undefined;
+		const hasOldText = typeof args.oldText === "string";
+		const hasNewText = typeof args.newText === "string";
+		const hasContent = typeof args.content === "string";
+		const textReplacementMode = hasOldText && hasNewText;
+		const completeContentMode = hasContent && !textReplacementMode;
+		if (hasOldText !== hasNewText) {
+			return { ok: false, content: "oldText and newText must be provided together." };
+		}
+		if (!textReplacementMode && !completeContentMode) {
+			return {
+				ok: false,
+				content:
+					"Provide oldText and newText for a targeted edit, or content alone to rewrite the entire file.",
+			};
+		}
+		if (textReplacementMode && hasContent) {
+			return {
+				ok: false,
+				content: "oldText/newText cannot be combined with content.",
+			};
+		}
+		if (hasPathLineRange && !textReplacementMode) {
+			return {
+				ok: false,
+				content:
+					"path must be a bare workspace-relative file path without a line range. Pass content alone to rewrite the whole file, or oldText and newText for a targeted edit.",
+			};
+		}
+
+		const resolved = await resolveSafeUri(parsedPath.path, context, "write");
 		const needsConfirm = resolved.ok ? false : resolved.reason === "needsConfirm";
 		if (!resolved.ok) {
 			if (resolved.reason !== "needsConfirm") {
@@ -561,9 +632,6 @@ const proposeEdit: AgentTool = {
 				}
 				return accessDeniedResult(resolved.reason);
 			}
-		}
-		if (typeof args.content !== "string") {
-			return { ok: false, content: "The complete replacement content is required." };
 		}
 		if (!resolved.ok && (!resolved.uri || !resolved.relPath)) {
 			return { ok: false, content: "The edit requires confirmation." };
@@ -589,27 +657,34 @@ const proposeEdit: AgentTool = {
 			return { ok: false, content: "File not found." };
 		}
 		const fullText = document.getText();
-		const hasStartLine = typeof args.startLine === "number";
-		const hasEndLine = typeof args.endLine === "number";
-		if (hasStartLine !== hasEndLine) {
-			return { ok: false, content: "startLine and endLine must be provided together." };
-		}
 		const existing = extra.pendingEdits.get(resolvedRelPath);
 		let proposedText = existing?.proposedContent ?? fullText;
-		if (hasStartLine && hasEndLine) {
-			const baseDocument = await openTextDocument(resolvedUri);
-			const baseLineCount = (existing?.proposedContent ?? baseDocument?.getText() ?? fullText).split(
-				/\r\n|\r|\n/,
-			).length;
-			const startLine = Math.max(1, Math.min(baseLineCount, Math.floor(args.startLine as number)));
-			const endLine = Math.max(startLine, Math.min(baseLineCount, Math.floor(args.endLine as number)));
-			const baseLines = proposedText.split(/\r\n|\r|\n/);
-			baseLines.splice(startLine - 1, endLine - startLine + 1, ...args.content.split(/\r\n|\r|\n/));
+		if (textReplacementMode) {
 			const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
-			proposedText = baseLines.join(eol);
+			const replacement = applySearchReplaceText(
+				proposedText,
+				args.oldText as string,
+				args.newText as string,
+				eol,
+			);
+			if (!replacement.ok) {
+				const content =
+					replacement.reason === "empty_old_text"
+						? "oldText must not be empty."
+						: replacement.reason === "ambiguous"
+							? `oldText matched ${replacement.count} times in ${resolvedRelPath}.`
+							: `Text not found in ${resolvedRelPath}: oldText does not occur in the file. Read the surrounding lines with read_file and copy them verbatim (indentation included); do not use line numbers.`;
+				return {
+					ok: false,
+					content,
+					reason: replacement.reason,
+				};
+			}
+			proposedText = replacement.text;
 		} else {
-			proposedText = args.content;
+			proposedText = args.content as string;
 		}
+
 		if (shouldConfirm) {
 			const diff = buildPreviewDiff(resolvedRelPath, fullText, proposedText);
 			const approved = await extra.requestPathApproval(
