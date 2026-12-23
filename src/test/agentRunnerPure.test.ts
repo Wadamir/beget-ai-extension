@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+	formatAgentToolCallForLog,
+	formatAgentToolResultForLog,
+} from "../services/agentRunnerPure";
+
+test("formatAgentToolCallForLog formats read file line ranges", () => {
+	assert.equal(
+		formatAgentToolCallForLog(
+			"read_file",
+			JSON.stringify({ path: "src/a.ts", startLine: 10, endLine: 20 }),
+		),
+		"read_file(src/a.ts:10-20)",
+	);
+	assert.equal(
+		formatAgentToolCallForLog("read_file", JSON.stringify({ path: "src/a.ts", startLine: 10 })),
+		"read_file(src/a.ts:10-)",
+	);
+	assert.equal(
+		formatAgentToolCallForLog("read_file", JSON.stringify({ path: "src/a.ts", endLine: 20 })),
+		"read_file(src/a.ts:-20)",
+	);
+});
+
+test("formatAgentToolCallForLog formats search, edit, and budget calls", () => {
+	assert.equal(
+		formatAgentToolCallForLog(
+			"search_text",
+			JSON.stringify({ query: "needle", glob: "src/**/*.ts" }),
+		),
+		'search_text("needle", glob="src/**/*.ts")',
+	);
+	assert.equal(
+		formatAgentToolCallForLog(
+			"propose_edit",
+			JSON.stringify({ path: "src/a.ts", content: "secret edit body" }),
+		),
+		"propose_edit(src/a.ts, 16 chars)",
+	);
+	assert.equal(
+		formatAgentToolCallForLog(
+			"propose_edit",
+			JSON.stringify({ path: "src/a.ts", startLine: 5, newText: "new text" }),
+		),
+		"propose_edit(src/a.ts:5-, 8 chars)",
+	);
+	assert.equal(
+		formatAgentToolCallForLog(
+			"request_budget_increase",
+			JSON.stringify({ additionalIterations: 3, additionalResponseTokens: 4000 }),
+		),
+		"request_budget_increase(+3 iter, +4000 tokens)",
+	);
+});
+
+test("formatAgentToolCallForLog protects invalid arguments", () => {
+	const invalidEdit = formatAgentToolCallForLog("propose_edit", '{broken "TOP SECRET"');
+	assert.match(invalidEdit, /^propose_edit\(/);
+	assert.doesNotMatch(invalidEdit, /TOP SECRET|src\/a\.ts/);
+
+	const invalidSearch = formatAgentToolCallForLog(
+		"search_text",
+		"https://username:password@github.com/repo",
+	);
+	assert.doesNotMatch(invalidSearch, /username|password/);
+	assert.match(invalidSearch, /\/\/\*\*\*@github\.com/);
+});
+
+test("formatAgentToolResultForLog formats success, cache, errors, and budget detail", () => {
+	assert.equal(formatAgentToolResultForLog(true, "result"), "ok (6 chars)");
+	assert.equal(formatAgentToolResultForLog(true, "result", { cached: true }), "ok (6 chars, cache)");
+	assert.equal(
+		formatAgentToolResultForLog(false, "Permission denied", { reason: "guard" }),
+		"ERROR (guard): Permission denied",
+	);
+	assert.equal(
+		formatAgentToolResultForLog(true, "", {
+			detail: "iterLimit=20, maxResponseTokens=4000",
+		}),
+		"ok -> iterLimit=20, maxResponseTokens=4000",
+	);
+});

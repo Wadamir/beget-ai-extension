@@ -26,6 +26,8 @@ import {
 	createBudgetIncreaseToolCall,
 	deniedToolResult,
 	estimateTokenIncrease,
+	formatAgentToolCallForLog,
+	formatAgentToolResultForLog,
 	isCacheableTool,
 	joinAnswerSections,
 	limitAgentMessages as limitAgentMessagesPure,
@@ -531,14 +533,25 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 
 		for (const call of result.toolCalls) {
+			const iterPrefix = `[agent] iter ${iteration + 1}/${iterationLimit}`;
 			if (options.signal.aborted) {
 				throw new DOMException("Aborted", "AbortError");
 			}
+			options.log(
+				`${iterPrefix} -> ${formatAgentToolCallForLog(call.function.name, call.function.arguments)}`,
+			);
 			let args: Record<string, unknown> = {};
 			try {
 				args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
 			} catch {
 				const content = "Invalid JSON arguments for tool call.";
+				options.log(
+					`${iterPrefix} <- ${call.function.name}: ${formatAgentToolResultForLog(
+						false,
+						"Invalid JSON arguments",
+						{ reason: "invalid_json" },
+					)}`,
+				);
 				options.onEvent({
 					type: "tool_result",
 					id: call.id,
@@ -570,6 +583,11 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				);
 				if (!allowed) {
 					const content = budgetGuardMessage(guardState);
+					options.log(
+						`${iterPrefix} <- request_budget_increase: ${formatAgentToolResultForLog(false, content, {
+							reason: "guard",
+						})}`,
+					);
 					options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
 					messages.push({ role: "tool", tool_call_id: call.id, content });
 					enforceMessageBudget();
@@ -583,6 +601,21 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			} catch (error) {
 				toolResult = toToolFailure(error);
 			}
+
+			const isBudgetApproved = call.function.name === BUDGET_INCREASE_TOOL_NAME && toolResult.ok;
+			options.log(
+				`${iterPrefix} <- ${call.function.name}: ${formatAgentToolResultForLog(
+					toolResult.ok,
+					toolResult.content,
+					{
+						cached: toolResult.cached,
+						reason: toolResult.ok ? undefined : (toolResult.reason ?? "failed"),
+						detail: isBudgetApproved
+							? `iterLimit=${iterationLimit}, maxResponseTokens=${responseTokenLimit ?? "default"}`
+							: undefined,
+					},
+				)}`,
+			);
 
 			const content = toolResult.cached ? `${toolResult.content}\n[cache hit]` : toolResult.content;
 			options.onEvent({

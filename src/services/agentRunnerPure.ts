@@ -1,5 +1,105 @@
 import { maskGitCredentials } from "../utils/contextSecurity";
 
+export interface ToolResultLogFlags {
+	cached?: boolean;
+	reason?: string;
+	detail?: string;
+}
+
+function formatLineRange(parsed: Record<string, unknown>): string {
+	const start = typeof parsed.startLine === "number" ? parsed.startLine : undefined;
+	const end = typeof parsed.endLine === "number" ? parsed.endLine : undefined;
+	if (start !== undefined && end !== undefined) {
+		return `:${start}-${end}`;
+	}
+	if (start !== undefined) {
+		return `:${start}-`;
+	}
+	if (end !== undefined) {
+		return `:-${end}`;
+	}
+	return "";
+}
+
+function formatReadFileCall(parsed: Record<string, unknown>): string {
+	const filePath = typeof parsed.path === "string" ? parsed.path : "";
+	return `read_file(${filePath || "."}${formatLineRange(parsed)})`;
+}
+
+function formatSearchTextCall(parsed: Record<string, unknown>): string {
+	const query = typeof parsed.query === "string" ? parsed.query : "";
+	const glob = typeof parsed.glob === "string" ? `, glob="${parsed.glob}"` : "";
+	return `search_text("${query}"${glob})`;
+}
+
+function formatProposeEditCall(parsed: Record<string, unknown>): string {
+	const filePath = typeof parsed.path === "string" ? parsed.path : "";
+	const contentLen =
+		typeof parsed.content === "string"
+			? parsed.content.length
+			: typeof parsed.newText === "string"
+				? parsed.newText.length
+				: 0;
+	return `propose_edit(${filePath}${formatLineRange(parsed)}, ${contentLen} chars)`;
+}
+
+function formatBudgetIncreaseCall(parsed: Record<string, unknown>): string {
+	const addIter = Number(parsed.additionalIterations) || 0;
+	const addTokens = Number(parsed.additionalResponseTokens) || 0;
+	return `request_budget_increase(+${addIter} iter, +${addTokens} tokens)`;
+}
+
+export function formatAgentToolCallForLog(toolName: string, rawArgs: string): string {
+	let parsed: Record<string, unknown>;
+	try {
+		const candidate = JSON.parse(rawArgs || "{}");
+		if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+			throw new Error("Expected JSON object");
+		}
+		parsed = candidate as Record<string, unknown>;
+	} catch {
+		if (toolName === "propose_edit") {
+			return `propose_edit(<invalid args, ${rawArgs.length} chars>)`;
+		}
+		const masked = maskGitCredentials((rawArgs || "").replace(/\s+/g, " ").trim()).slice(0, 80);
+		return `${toolName}(<invalid args: ${masked}>)`;
+	}
+
+	switch (toolName) {
+		case "read_file":
+			return formatReadFileCall(parsed);
+		case "search_text":
+			return formatSearchTextCall(parsed);
+		case "list_files":
+			return `list_files("${typeof parsed.glob === "string" ? parsed.glob : "**/*"}")`;
+		case "get_diagnostics":
+			return `get_diagnostics(${typeof parsed.path === "string" ? parsed.path : ""})`;
+		case "propose_edit":
+			return formatProposeEditCall(parsed);
+		case "request_budget_increase":
+			return formatBudgetIncreaseCall(parsed);
+		default:
+			return `${toolName}(${Object.keys(parsed).join(", ")})`;
+	}
+}
+
+export function formatAgentToolResultForLog(
+	ok: boolean,
+	content: string,
+	flags?: ToolResultLogFlags,
+): string {
+	if (flags?.detail) {
+		return `${ok ? "ok" : "ERROR"} -> ${flags.detail}`;
+	}
+	if (ok) {
+		const cacheSuffix = flags?.cached ? ", cache" : "";
+		return `ok (${content.length} chars${cacheSuffix})`;
+	}
+	const reasonPart = flags?.reason ? ` (${flags.reason})` : "";
+	const preview = maskGitCredentials((content || "").replace(/\s+/g, " ").trim()).slice(0, 120);
+	return `ERROR${reasonPart}: ${preview}`;
+}
+
 export interface AgentLimitToolCall {
 	id: string;
 	function: {
