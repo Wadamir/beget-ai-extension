@@ -59,9 +59,9 @@ export class ToolApprovalBroker {
 		reason: string,
 		diff: string,
 		sessionId: string,
+		toolName: "read_file" | "propose_edit",
 	): Promise<boolean> {
-		const toolName = "propose_edit";
-		const approvalKey = `${toolName}:${relPath}`;
+		const approvalKey = `path:${toolName}:${reason}:${relPath}`;
 		if (this.isSessionApproved(sessionId, approvalKey)) {
 			return true;
 		}

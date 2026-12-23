@@ -1384,8 +1384,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			log: (message) => this.output.logInfo(`[agent] ${message}`),
 			requestApproval: (call, toolArgs) =>
 				this.approvals.requestToolApproval(call, toolArgs, args.requestSessionId),
-			requestPathApproval: (relPath, reason, diff) =>
-				this.approvals.requestPathApproval(relPath, reason, diff, args.requestSessionId),
+			requestPathApproval: (relPath, reason, diff, toolName) =>
+				this.approvals.requestPathApproval(relPath, reason, diff, args.requestSessionId, toolName),
 			onEvent: (event) => {
 				if (this.sessions.activeSession?.id !== args.requestSessionId) {
 					return;

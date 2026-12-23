@@ -82,7 +82,12 @@ export interface AgentRunOptions {
 		call: ChatToolCall,
 		args: Record<string, unknown>,
 	) => Promise<AgentApprovalDecision>;
-	requestPathApproval: (relPath: string, reason: string, diff: string) => Promise<boolean>;
+	requestPathApproval: (
+		relPath: string,
+		reason: string,
+		diff: string,
+		toolName: "read_file" | "propose_edit",
+	) => Promise<boolean>;
 	onBudgetIncrease?: (
 		additionalIterations: number,
 		additionalTokens: number,

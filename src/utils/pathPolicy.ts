@@ -14,9 +14,11 @@ export function normalizePolicyPath(relPath: string): string {
 		.join("/");
 }
 
-const READ_DENIED_DIRS = new Set([".git", ".hg", ".svn"]);
+const READ_DENIED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", "out", "dist"]);
 
-const WRITE_PROTECTED_DIRS = [".vscode", ".github", ".devcontainer", ".githooks"];
+const READ_CONFIRM_DIRS = [".vscode", ".github", ".devcontainer", ".husky", ".githooks"];
+
+const WRITE_PROTECTED_DIRS = [".vscode", ".github", ".devcontainer", ".githooks", ".husky"];
 
 const WRITE_PROTECTED_BASENAMES = new Set([
 	"package.json",
@@ -26,6 +28,10 @@ const WRITE_PROTECTED_BASENAMES = new Set([
 	"makefile",
 	".gitignore",
 	".npmrc",
+	".gitmodules",
+	".yarnrc.yml",
+	"npm-shrinkwrap.json",
+	"tsconfig.json",
 ]);
 
 const WRITE_PROTECTED_EXTENSIONS = [".sh", ".ps1", ".bat", ".cmd"];
@@ -38,6 +44,10 @@ function isWorkspaceFile(name: string): boolean {
 	return /\.code-workspace$/i.test(name);
 }
 
+function isProtectedWriteConfig(name: string): boolean {
+	return /^tsconfig\..*\.json$/i.test(name) || /^.*\.config\.(?:js|ts|cjs|mjs)$/i.test(name);
+}
+
 export function classifyPath(relPath: string, mode: PathAccessMode): PathClassification {
 	const normalized = normalizePolicyPath(relPath);
 	if (!normalized) {
@@ -48,6 +58,9 @@ export function classifyPath(relPath: string, mode: PathAccessMode): PathClassif
 	if (mode === "read") {
 		if (segments.some((segment) => READ_DENIED_DIRS.has(segment))) {
 			return "deny";
+		}
+		if (segments.some((segment) => READ_CONFIRM_DIRS.includes(segment))) {
+			return "confirm";
 		}
 		return "allow";
 	}
@@ -63,6 +76,7 @@ export function classifyPath(relPath: string, mode: PathAccessMode): PathClassif
 		WRITE_PROTECTED_BASENAMES.has(basename) ||
 		isWorkspaceFile(basename) ||
 		isDockerfile(basename) ||
+		isProtectedWriteConfig(basename) ||
 		WRITE_PROTECTED_EXTENSIONS.some((extension) => basename.endsWith(extension))
 	) {
 		return "confirm";

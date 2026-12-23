@@ -400,12 +400,27 @@ test("path policy requires confirmation for protected writes", () => {
 	assert.equal(classifyPath("package-lock.json", "write"), "confirm");
 	assert.equal(classifyPath("scripts/deploy.sh", "write"), "confirm");
 	assert.equal(classifyPath("Dockerfile.prod", "write"), "confirm");
+	assert.equal(classifyPath("tsconfig.json", "write"), "confirm");
+	assert.equal(classifyPath("tsconfig.build.json", "write"), "confirm");
+	assert.equal(classifyPath("eslint.config.cjs", "write"), "confirm");
+	assert.equal(classifyPath(".husky/pre-commit", "write"), "confirm");
+	assert.equal(classifyPath(".yarnrc.yml", "write"), "confirm");
 });
 
-test("path policy keeps protected reads and normal writes separate", () => {
-	assert.equal(classifyPath(".vscode/settings.json", "read"), "allow");
+test("path policy protects sensitive reads and normal writes", () => {
+	assert.equal(classifyPath(".vscode/settings.json", "read"), "confirm");
+	assert.equal(classifyPath(".github/workflows/ci.yml", "read"), "confirm");
+	assert.equal(classifyPath(".husky/pre-commit", "read"), "confirm");
+	assert.equal(classifyPath(".githooks/pre-push", "read"), "confirm");
 	assert.equal(classifyPath("README.md", "write"), "allow");
 	assert.equal(classifyPath("src/index.ts", "read"), "allow");
+});
+
+test("path policy denies build and dependency directories", () => {
+	for (const relPath of ["node_modules/pkg/index.js", "out/extension.js", "dist/extension.js"]) {
+		assert.equal(classifyPath(relPath, "read"), "deny");
+		assert.equal(classifyPath(relPath, "write"), "deny");
+	}
 });
 
 test("path policy normalizes case and Windows path tricks", () => {

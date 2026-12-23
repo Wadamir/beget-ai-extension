@@ -51,6 +51,73 @@ test("ToolApprovalBroker remembers allow_all per session", async () => {
 	assert.equal(await otherSession, "deny");
 });
 
+test("ToolApprovalBroker separates read and write path approvals", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const readDecision = broker.requestPathApproval(
+		".vscode/settings.json",
+		"protected",
+		"",
+		"session-a",
+		"read_file",
+	);
+	assert.equal(posted.length, 1);
+	assert.equal(posted[0]?.type === "toolPermissionRequest" ? posted[0].name : "", "read_file");
+
+	const readRequestId = posted[0]?.type === "toolPermissionRequest" ? posted[0].requestId : "";
+	broker.resolveResponse(readRequestId, "allow_all");
+	assert.equal(await readDecision, true);
+
+	const writeDecision = broker.requestPathApproval(
+		".vscode/settings.json",
+		"protected",
+		"diff",
+		"session-a",
+		"propose_edit",
+	);
+	assert.equal(posted.length, 2);
+
+	const writeRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(writeRequestId, "deny");
+	assert.equal(await writeDecision, false);
+});
+
+test("ToolApprovalBroker separates write and read path approvals in reverse", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const writeDecision = broker.requestPathApproval(
+		".vscode/settings.json",
+		"protected",
+		"-old\n+new",
+		"session-a",
+		"propose_edit",
+	);
+	assert.equal(posted.length, 1);
+	const writeRequestId = posted[0]?.type === "toolPermissionRequest" ? posted[0].requestId : "";
+	assert.equal(posted[0]?.type === "toolPermissionRequest" ? posted[0].name : "", "propose_edit");
+	if (posted[0]?.type === "toolPermissionRequest") {
+		const args = JSON.parse(posted[0].arguments);
+		assert.equal(args.reason, "protected");
+		assert.equal(args.diff, "-old\n+new");
+	}
+	broker.resolveResponse(writeRequestId, "allow_all");
+	assert.equal(await writeDecision, true);
+
+	const readDecision = broker.requestPathApproval(
+		".vscode/settings.json",
+		"protected",
+		"",
+		"session-a",
+		"read_file",
+	);
+	assert.equal(posted.length, 2);
+	const readRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(readRequestId, "deny");
+	assert.equal(await readDecision, false);
+});
+
 test("ToolApprovalBroker resolves deny", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));
@@ -67,7 +134,13 @@ test("ToolApprovalBroker denies and clears all pending approvals", async () => {
 	const broker = new ToolApprovalBroker((message) => posted.push(message));
 
 	const first = broker.requestToolApproval(makeCall(), { path: "src/app.ts" }, "session-a");
-	const second = broker.requestPathApproval("src/other.ts", "Update file", "diff", "session-a");
+	const second = broker.requestPathApproval(
+		"src/other.ts",
+		"protected",
+		"diff",
+		"session-a",
+		"propose_edit",
+	);
 
 	broker.denyAllPending();
 

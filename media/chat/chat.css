@@ -583,6 +583,18 @@ button.secondary {
     overflow-wrap: anywhere;
 }
 
+.tool-permission-diff {
+    max-height: 220px;
+    overflow: auto;
+    margin: 6px 0 0;
+    padding: 6px;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-focusBorder));
+    border-radius: 5px;
+    background: var(--vscode-textCodeBlock-background);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .tool-permission-actions {
     display: flex;
     flex-wrap: wrap;

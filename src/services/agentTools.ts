@@ -50,7 +50,12 @@ export interface AgentToolExtra {
 	diffPreview: DiffPreviewProvider;
 	pendingEdits: PendingEditsStore;
 	onPendingEditsUpdated: () => void;
-	requestPathApproval: (relPath: string, reason: string, diff: string) => Promise<boolean>;
+	requestPathApproval: (
+		relPath: string,
+		reason: string,
+		diff: string,
+		toolName: "read_file" | "propose_edit",
+	) => Promise<boolean>;
 }
 
 export interface AgentToolResult {
@@ -69,7 +74,8 @@ export interface AgentToolResult {
 		| "permission_denied"
 		| "ambiguous"
 		| "text_not_found"
-		| "empty_old_text";
+		| "empty_old_text"
+		| "needsConfirm";
 }
 
 export interface AgentTool {
@@ -103,10 +109,6 @@ export async function resolveSafeUri(
 	if (initialClassification === "deny") {
 		return { ok: false, reason: "denied" };
 	}
-	if (initialClassification === "confirm" && mode === "write") {
-		const unresolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...relPath.split("/"));
-		return { ok: false, reason: "needsConfirm", uri: unresolvedUri, relPath };
-	}
 	let resolvedRelPath = relPath;
 	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
 	let exists = await pathExists(resolvedUri);
@@ -128,6 +130,7 @@ export async function resolveSafeUri(
 	if (resolvedClassification === "deny") {
 		return { ok: false, reason: "denied" };
 	}
+	let realPathNeedsConfirm = false;
 	if (resolvedUri.scheme === "file") {
 		try {
 			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
@@ -148,12 +151,7 @@ export async function resolveSafeUri(
 				return { ok: false, reason: "denied" };
 			}
 			if (realClassification === "confirm") {
-				return {
-					ok: false,
-					reason: "needsConfirm",
-					uri: resolvedUri,
-					relPath: resolvedRelPath,
-				};
+				realPathNeedsConfirm = true;
 			}
 		} catch {
 			return { ok: false, reason: "outside" };
@@ -165,7 +163,11 @@ export async function resolveSafeUri(
 	) {
 		return { ok: false, reason: "sensitive" };
 	}
-	if (resolvedClassification === "confirm") {
+	if (
+		initialClassification === "confirm" ||
+		resolvedClassification === "confirm" ||
+		realPathNeedsConfirm
+	) {
 		return { ok: false, reason: "needsConfirm", uri: resolvedUri, relPath: resolvedRelPath };
 	}
 	return {
@@ -180,7 +182,7 @@ function truncate(text: string, limit: number): string {
 }
 
 function accessDeniedResult(
-	reason: "outside" | "sensitive" | "denied" | "not_found",
+	reason: "outside" | "sensitive" | "denied" | "not_found" | "needsConfirm",
 	charsConsumed?: number,
 	resolvedRelPath?: string,
 ): AgentToolResult {
@@ -193,7 +195,9 @@ function accessDeniedResult(
 					? resolvedRelPath
 						? formatNotFoundPathHint(resolvedRelPath)
 						: "File not found: the path does not exist inside the workspace."
-					: "Access denied: this path is protected.";
+					: reason === "needsConfirm"
+						? "Access denied: this path requires confirmation."
+						: "Access denied: this path is protected.";
 	return { ok: false, content, charsConsumed, reason };
 }
 
@@ -236,17 +240,40 @@ const readFile: AgentTool = {
 		},
 	},
 	requiresApproval: false,
-	execute: async (args, context) => {
+	execute: async (args, context, extra) => {
 		const parsedPath = parsePathWithLineRange(typeof args.path === "string" ? args.path : "");
-		const resolved = await resolveSafeUri(parsedPath.path, context);
+		let resolved = await resolveSafeUri(parsedPath.path, context);
 		if (!resolved.ok) {
-			return resolved.reason === "needsConfirm"
-				? { ok: false, content: "Access denied: this path requires confirmation." }
-				: accessDeniedResult(
-						resolved.reason,
-						undefined,
-						resolved.reason === "not_found" ? resolved.relPath : undefined,
-					);
+			if (resolved.reason === "needsConfirm") {
+				const approved = await extra.requestPathApproval(
+					resolved.relPath ?? parsedPath.path,
+					"protected",
+					"",
+					"read_file",
+				);
+				if (!approved) {
+					return {
+						ok: false,
+						content: "The user denied read access to this path.",
+						reason: "permission_denied",
+					};
+				}
+				if (!resolved.uri || !resolved.relPath) {
+					return { ok: false, content: "The path is not available for reading." };
+				}
+				resolved = {
+					ok: true,
+					uri: resolved.uri,
+					relPath: resolved.relPath,
+				};
+			}
+			if (!resolved.ok) {
+				return accessDeniedResult(
+					resolved.reason,
+					undefined,
+					resolved.reason === "not_found" ? resolved.relPath : undefined,
+				);
+			}
 		}
 		const explicitStartLine =
 			typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
@@ -455,14 +482,17 @@ const getDiagnostics: AgentTool = {
 			: vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
+			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			if (
 				!safeExpected &&
-				vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !==
-					context.workspaceFolder.uri.toString()
+				(vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !==
+					context.workspaceFolder.uri.toString() ||
+					isSensitiveContextPath(relPath) ||
+					isIgnoredByGitIgnore(relPath, context.gitIgnoreRules) ||
+					classifyPath(relPath, "read") === "deny")
 			) {
 				continue;
 			}
-			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
 			const safeUri = await resolveSafeUri(relPath, context);
 			if (!safeUri.ok || (safeExpected?.ok && safeUri.relPath !== safeExpected.relPath)) {
 				continue;
@@ -641,7 +671,7 @@ const proposeEdit: AgentTool = {
 		const confirmMode = vscode.workspace
 			.getConfiguration("begetAi")
 			.get<"never" | "protected" | "always">("agent.confirmEdits", "protected");
-		const shouldConfirm = confirmMode === "always" || (confirmMode === "protected" && needsConfirm);
+		const shouldConfirm = needsConfirm || confirmMode === "always";
 		const openDocumentBeforeApproval = vscode.workspace.textDocuments.find(
 			(document) => document.uri.toString() === resolvedUri.toString(),
 		);
@@ -691,6 +721,7 @@ const proposeEdit: AgentTool = {
 				resolvedRelPath,
 				needsConfirm ? "protected" : "any",
 				diff,
+				"propose_edit",
 			);
 			if (!approved) {
 				return {

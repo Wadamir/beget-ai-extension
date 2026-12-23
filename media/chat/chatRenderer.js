@@ -487,6 +487,18 @@
                     budgetDetail = t("budgetIncreaseFallback", "Increase limits to complete the agent task");
                 }
                 detail.textContent = budgetDetail;
+            } else if (message.name === "propose_edit" || message.name === "read_file") {
+                let args = {};
+                try {
+                    args = JSON.parse(String(message.arguments || "{}"));
+                } catch {
+                    args = {};
+                }
+                let pathDetail = String(message.path || "");
+                if (typeof args.reason === "string" && args.reason.trim()) {
+                    pathDetail += `\nReason: ${args.reason.trim()}`;
+                }
+                detail.textContent = pathDetail;
             } else {
                 detail.textContent = String(message.path || "");
             }
@@ -505,7 +517,22 @@
             addButton(t("allowOnce", "Allow"), "allow");
             addButton(t("allowAll", "Allow all in this chat"), "allow_all");
             addButton(t("deny", "Deny"), "deny");
-            card.append(title, detail, actions);
+            card.append(title, detail);
+            if (message.name === "propose_edit" || message.name === "read_file") {
+                let args = {};
+                try {
+                    args = JSON.parse(String(message.arguments || "{}"));
+                } catch {
+                    args = {};
+                }
+                if (typeof args.diff === "string" && args.diff.trim()) {
+                    const diff = document.createElement("pre");
+                    diff.className = "tool-permission-diff";
+                    diff.textContent = args.diff;
+                    card.appendChild(diff);
+                }
+            }
+            card.append(actions);
             composerActionBar.appendChild(card);
             composerActionBar.hidden = false;
             scrollChatToBottom();
