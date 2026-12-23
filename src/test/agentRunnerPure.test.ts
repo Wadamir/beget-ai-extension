@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
+import * as agentRunnerPureModule from "../services/agentRunnerPure";
 import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
@@ -7,6 +12,44 @@ import {
 	formatAgentToolResultForLog,
 	MAX_ITERATIONS_CAP,
 } from "../services/agentRunnerPure";
+
+function loadRunAgentForTest(): (options: Record<string, unknown>) => Promise<{
+	answer: string;
+	transcript: unknown[];
+}> {
+	const source = fs.readFileSync(path.join(__dirname, "../services/agentRunner.js"), "utf8");
+	const module = { exports: {} as Record<string, unknown> };
+	const vscodeStub = {
+		l10n: { t: (text: string) => text },
+	};
+	const agentToolsStub = {
+		findAgentTool: (name: string) => ({
+			spec: { name, description: "", parameters: {} },
+			requiresApproval: false,
+			execute: async () => ({ ok: true, content: `${name} result` }),
+		}),
+		getAgentToolSpecs: () => [],
+		resolveSafeUri: async () => ({ ok: true, relPath: "src/test.ts" }),
+	};
+	const customRequire = (id: string): unknown => {
+		if (id === "vscode") return vscodeStub;
+		if (id === "fs") return fs;
+		if (id === "./agentTools") return agentToolsStub;
+		if (id === "./agentRunnerPure") return agentRunnerPureModule;
+		throw new Error(`Unexpected VM require: ${id}`);
+	};
+	vm.runInNewContext(source, {
+		module,
+		exports: module.exports,
+		require: customRequire,
+		console,
+		DOMException,
+	});
+	return module.exports.runAgent as (options: Record<string, unknown>) => Promise<{
+		answer: string;
+		transcript: unknown[];
+	}>;
+}
 
 test("budget increase respects the iteration cap", () => {
 	const at63 = applyBudgetIncrease({ iterationLimit: 63 }, 5, 2_000);
@@ -27,6 +70,135 @@ test("budget increase respects the iteration cap", () => {
 		}),
 		false,
 	);
+});
+
+test("runAgent exits through one tool-free final request when calls reach zero", async () => {
+	const runAgent = loadRunAgentForTest();
+	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-budget-test-"));
+	let chatCalls = 0;
+	let approvalCalls = 0;
+	const logs: string[] = [];
+	const service = {
+		chatWithTools: async (
+			_messages: unknown[],
+			options: { toolChoice?: "auto" | "none" },
+		) => {
+			chatCalls += 1;
+			if (options.toolChoice === "none") {
+				return { content: "Final answer", toolCalls: [], finishReason: "stop" };
+			}
+			return {
+				content: "",
+				toolCalls: Array.from({ length: 32 }, (_, index) => ({
+					id: `read-${index}`,
+					type: "function",
+					function: {
+						name: "read_file",
+						arguments: JSON.stringify({ path: `src/file-${index}.ts` }),
+					},
+				})),
+				finishReason: "tool_calls",
+			};
+		},
+	};
+
+	try {
+		const result = await runAgent({
+			service,
+			systemPrompt: "Test",
+			initialUserContent: "Run",
+			history: [],
+			workspaceFolder: { uri: { fsPath: workspacePath } },
+			gitIgnoreRules: [],
+			diffPreview: {},
+			pendingEdits: {},
+			signal: new AbortController().signal,
+			maxIterations: 15,
+			maxTokens: 4_000,
+			maxContextChars: 30_000,
+			maxReadChars: 100_000,
+			initialContextPaths: [],
+			log: (message: string) => logs.push(message),
+			onEvent: () => undefined,
+			requestApproval: async () => {
+				approvalCalls += 1;
+				return "deny";
+			},
+			requestPathApproval: async () => true,
+		});
+
+		assert.equal(result.answer, "Final answer");
+		assert.equal(chatCalls, 2);
+		assert.equal(approvalCalls, 1);
+		assert.equal(logs.includes("[agent] tool-call budget exhausted"), true);
+	} finally {
+		fs.rmSync(workspacePath, { recursive: true, force: true });
+	}
+});
+
+test("runAgent at the 64 iteration cap does not request approval", async () => {
+	const runAgent = loadRunAgentForTest();
+	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cap-test-"));
+	let chatCalls = 0;
+	let approvalCalls = 0;
+	const service = {
+		chatWithTools: async (
+			_messages: unknown[],
+			options: { toolChoice?: "auto" | "none" },
+		) => {
+			chatCalls += 1;
+			if (options.toolChoice === "none") {
+				return { content: "Final at cap", toolCalls: [], finishReason: "stop" };
+			}
+			return {
+				content: "",
+				toolCalls: [{
+					id: `noop-${chatCalls}`,
+					type: "function",
+					function: {
+						name: "request_budget_increase",
+						arguments: JSON.stringify({
+							additionalIterations: 1,
+							additionalResponseTokens: 500,
+						}),
+					},
+				}],
+				finishReason: "tool_calls",
+			};
+		},
+	};
+
+	try {
+		const result = await runAgent({
+			service,
+			systemPrompt: "Test",
+			initialUserContent: "Run",
+			history: [],
+			workspaceFolder: { uri: { fsPath: workspacePath } },
+			gitIgnoreRules: [],
+			diffPreview: {},
+			pendingEdits: {},
+			signal: new AbortController().signal,
+			maxIterations: 64,
+			maxTokens: 4_000,
+			maxContextChars: 30_000,
+			maxReadChars: 100_000,
+			initialContextPaths: [],
+			log: () => undefined,
+			onEvent: () => undefined,
+			requestApproval: async () => {
+				approvalCalls += 1;
+				return "deny";
+			},
+			requestPathApproval: async () => true,
+		});
+
+		assert.equal(result.answer, "Final at cap");
+		assert.equal(chatCalls, 65);
+		assert.equal(approvalCalls, 0);
+	} finally {
+		fs.rmSync(workspacePath, { recursive: true, force: true });
+	}
 });
 
 test("formatAgentToolCallForLog formats read file line ranges", () => {

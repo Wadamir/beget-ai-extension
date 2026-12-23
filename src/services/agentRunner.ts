@@ -107,6 +107,7 @@ const CONTINUE_PROMPT = "Continue exactly where you stopped without repeating.";
 const FINAL_SUMMARY_PROMPT =
 	"The iteration limit was reached. Summarize the collected results and provide a final answer without calling tools.";
 const ITERATION_LIMIT_REASON = "The agent reached the iteration limit while continuing the task.";
+const TOOL_CALL_LIMIT_REASON = "Reached the tool-call limit; requesting additional tool calls and iterations.";
 const TOKEN_LIMIT_REASON = "The response reached the token limit.";
 const TOKEN_LIMIT_ERROR_PATTERN = /maxTokens|max_tokens|token limit/i;
 const TOKEN_RETRY_BLOCKED_MESSAGE =
@@ -363,7 +364,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	};
 
 	// Last-chance iteration growth once the current limit is spent.
-	const tryEscalateIterations = async (): Promise<boolean> => {
+	const tryEscalateIterations = async (
+		reason = ITERATION_LIMIT_REASON,
+	): Promise<boolean> => {
 		if (!shouldOfferLimitEscalation({ limitEscalationUsed, budgetIncreaseDenied })) {
 			return false;
 		}
@@ -372,7 +375,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 		const decision = await requestBudgetApproval(
 			"budget",
-			ITERATION_LIMIT_REASON,
+			reason,
 			ESTIMATED_ESCALATION_ITERATIONS,
 			ESTIMATED_ESCALATION_TOKENS,
 		);
@@ -652,7 +655,11 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 		// Spends one iteration slot; the last slot tries to buy more budget first.
 		iteration += 1;
-		if (context.callsRemaining <= 0 && !(await tryEscalateIterations())) {
+		if (
+			context.callsRemaining <= 0 &&
+			!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))
+		) {
+			options.log("[agent] tool-call budget exhausted");
 			break;
 		}
 		if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
