@@ -655,12 +655,13 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 
 		// Spends one iteration slot; the last slot tries to buy more budget first.
 		iteration += 1;
-		if (
-			context.callsRemaining <= 0 &&
-			!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))
-		) {
-			options.log("[agent] tool-call budget exhausted");
-			break;
+		if (context.callsRemaining <= 0) {
+			options.log(
+				`[agent] tool-call budget exhausted (remaining=${context.callsRemaining}, iter=${iteration}/${iterationLimit})`,
+			);
+			if (!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))) {
+				break;
+			}
 		}
 		if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
 			break;

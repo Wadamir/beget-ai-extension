@@ -130,17 +130,23 @@ test("runAgent exits through one tool-free final request when calls reach zero",
 		assert.equal(result.answer, "Final answer");
 		assert.equal(chatCalls, 2);
 		assert.equal(approvalCalls, 1);
-		assert.equal(logs.includes("[agent] tool-call budget exhausted"), true);
+		assert.equal(
+			logs.some((message) =>
+				message.startsWith("[agent] tool-call budget exhausted (remaining="),
+			),
+			true,
+		);
 	} finally {
 		fs.rmSync(workspacePath, { recursive: true, force: true });
 	}
 });
 
-test("runAgent at the 64 iteration cap does not request approval", async () => {
+test("runAgent at the 64 iteration cap exits after 32 tool calls without approval", async () => {
 	const runAgent = loadRunAgentForTest();
 	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cap-test-"));
 	let chatCalls = 0;
 	let approvalCalls = 0;
+	const logs: string[] = [];
 	const service = {
 		chatWithTools: async (
 			_messages: unknown[],
@@ -152,17 +158,14 @@ test("runAgent at the 64 iteration cap does not request approval", async () => {
 			}
 			return {
 				content: "",
-				toolCalls: [{
-					id: `noop-${chatCalls}`,
+				toolCalls: Array.from({ length: 32 }, (_, index) => ({
+					id: `read-${index}`,
 					type: "function",
 					function: {
-						name: "request_budget_increase",
-						arguments: JSON.stringify({
-							additionalIterations: 1,
-							additionalResponseTokens: 500,
-						}),
+						name: "read_file",
+						arguments: JSON.stringify({ path: `src/file-${index}.ts` }),
 					},
-				}],
+				})),
 				finishReason: "tool_calls",
 			};
 		},
@@ -184,7 +187,7 @@ test("runAgent at the 64 iteration cap does not request approval", async () => {
 			maxContextChars: 30_000,
 			maxReadChars: 100_000,
 			initialContextPaths: [],
-			log: () => undefined,
+			log: (message: string) => logs.push(message),
 			onEvent: () => undefined,
 			requestApproval: async () => {
 				approvalCalls += 1;
@@ -194,8 +197,16 @@ test("runAgent at the 64 iteration cap does not request approval", async () => {
 		});
 
 		assert.equal(result.answer, "Final at cap");
-		assert.equal(chatCalls, 65);
+		assert.equal(chatCalls, 2);
 		assert.equal(approvalCalls, 0);
+		assert.equal(
+			logs.some((message) =>
+				message.includes("tool-call budget exhausted") &&
+				message.includes("remaining=0") &&
+				message.includes("iter=1/64"),
+			),
+			true,
+		);
 	} finally {
 		fs.rmSync(workspacePath, { recursive: true, force: true });
 	}
