@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
@@ -466,6 +475,54 @@ test("path policy recalculates protected targets for symlink-relative paths", ()
 	const source = readFileSync("src/services/agentTools.ts", "utf8");
 	assert.match(source, /isSensitiveContextPath\(realRel\)/);
 	assert.match(source, /isIgnoredByGitIgnore\(realRel,/);
+});
+
+test("list and search tools bind file discovery to the active workspace root", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	const listStart = source.indexOf('name: "list_files"');
+	const searchStart = source.indexOf('name: "search_text"');
+	assert.ok(listStart >= 0);
+	assert.ok(searchStart > listStart);
+	const listBlock = source.slice(listStart, searchStart);
+	const searchBlock = source.slice(searchStart, source.indexOf("const getDiagnostics", searchStart));
+	assert.match(listBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
+	assert.match(searchBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
+	assert.match(
+		listBlock,
+		/resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>/,
+	);
+	assert.match(
+		searchBlock,
+		/resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>/,
+	);
+	assert.match(searchBlock, /if \(charsRemaining <= 0\)/);
+	assert.match(searchBlock, /safeUri\.relPath/);
+	assert.match(searchBlock, /charsConsumed \+= hitLength/);
+	assert.doesNotMatch(listBlock, /files\.push\(relPath\)/);
+	assert.doesNotMatch(searchBlock, /openTextDocument\(uri\)/);
+});
+
+test("filesystem safety fixtures reject sensitive and external symlinks", () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-agent-tools-"));
+	const root = join(base, "root");
+	const external = join(base, "external");
+	try {
+		mkdirSync(root);
+		mkdirSync(external);
+		writeFileSync(join(root, ".env"), "SECRET=token");
+		writeFileSync(join(external, "outside.txt"), "outside");
+		symlinkSync(".env", join(root, "notes.txt"));
+		symlinkSync(external, join(root, "external-link"));
+
+		const sensitiveRealPath = realpathSync(join(root, "notes.txt"));
+		const externalRealPath = realpathSync(join(root, "external-link"));
+		assert.equal(sensitiveRealPath, realpathSync(join(root, ".env")));
+		assert.equal(externalRealPath, realpathSync(external));
+		assert.equal(sensitiveRealPath.startsWith(`${realpathSync(root)}/`), true);
+		assert.equal(externalRealPath.startsWith(`${realpathSync(root)}/`), false);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
 });
 
 test("approved edits use direct filesystem save instead of a dirty buffer", () => {

@@ -25,6 +25,7 @@ import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
 import {
 	applySearchReplaceText,
 	formatNotFoundPathHint,
+	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
 	parsePathWithLineRange,
 } from "../utils/chatContextPure";
@@ -338,28 +339,42 @@ const listFiles: AgentTool = {
 		const limit =
 			typeof args.limit === "number" ? Math.min(200, Math.max(1, Math.floor(args.limit))) : 100;
 		const uris = await vscode.workspace.findFiles(
-			typeof args.glob === "string" ? args.glob : "**/*",
+			new vscode.RelativePattern(
+				context.workspaceFolder,
+				typeof args.glob === "string" ? args.glob : "**/*",
+			),
 			EXCLUDED_WORKSPACE_GLOB,
 			limit * 4,
 		);
 		const dir =
 			typeof args.dir === "string" ? args.dir.replace(/\\/g, "/").replace(/\/$/, "") : undefined;
 		const files: string[] = [];
+		const seenFiles = new Set<string>();
+		const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>();
 		for (const uri of uris) {
 			if (context.signal.aborted) {
 				break;
 			}
-			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
-			if (dir && relPath !== dir && !relPath.startsWith(`${dir}/`)) {
+			if (uri.scheme !== "file") {
 				continue;
 			}
-			if (classifyPath(relPath, "read") === "deny") {
+			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+			let safeUri = resolvedCache.get(relPath);
+			if (!safeUri) {
+				safeUri = await resolveSafeUri(relPath, context, "read");
+				resolvedCache.set(relPath, safeUri);
+			}
+			if (!safeUri.ok) {
 				continue;
 			}
-			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+			if (dir && safeUri.relPath !== dir && !safeUri.relPath.startsWith(`${dir}/`)) {
 				continue;
 			}
-			files.push(relPath);
+			if (seenFiles.has(safeUri.relPath)) {
+				continue;
+			}
+			seenFiles.add(safeUri.relPath);
+			files.push(safeUri.relPath);
 			if (files.length >= limit) {
 				break;
 			}
@@ -409,39 +424,68 @@ const searchText: AgentTool = {
 				? Math.min(200, Math.max(1, Math.floor(args.maxResults)))
 				: 100;
 		const uris = await vscode.workspace.findFiles(
-			typeof args.glob === "string" ? args.glob : "**/*",
+			new vscode.RelativePattern(
+				context.workspaceFolder,
+				typeof args.glob === "string" ? args.glob : "**/*",
+			),
 			EXCLUDED_WORKSPACE_GLOB,
 			500,
 		);
 		const hits: string[] = [];
+		const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveSafeUri>>>();
+		let charsConsumed = 0;
+		let charsRemaining = context.charsRemaining;
 		for (const uri of uris) {
 			if (context.signal.aborted) {
 				break;
 			}
-			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
-			if (classifyPath(relPath, "read") === "deny") {
+			if (uri.scheme !== "file") {
 				continue;
 			}
-			if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, context.gitIgnoreRules)) {
+			if (charsRemaining <= 0) {
+				break;
+			}
+			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+			let safeUri = resolvedCache.get(relPath);
+			if (!safeUri) {
+				safeUri = await resolveSafeUri(relPath, context, "read");
+				resolvedCache.set(relPath, safeUri);
+			}
+			if (!safeUri.ok) {
 				continue;
 			}
-			const document = await openTextDocument(uri);
+			if (context.charsRemaining <= 0) {
+				break;
+			}
+			const document = await openTextDocument(safeUri.uri);
 			if (!document) {
 				continue;
 			}
 			for (let line = 0; line < document.lineCount && hits.length < maxResults; line += 1) {
+				if (charsRemaining <= 0) {
+					break;
+				}
 				const text = document.lineAt(line).text;
 				if (pattern.test(text)) {
-					hits.push(`${relPath}:${line + 1}: ${maskGitCredentials(text).slice(0, 200)}`);
+					const hit = `${safeUri.relPath}:${line + 1}: ${maskGitCredentials(text).slice(0, 200)}`;
+					const hitLength = hit.length + (hits.length > 0 ? 1 : 0);
+					if (hitLength > charsRemaining) {
+						break;
+					}
+					hits.push(hit);
+					charsConsumed += hitLength;
+					charsRemaining -= hitLength;
 				}
 			}
 			if (hits.length >= maxResults) {
 				break;
 			}
 		}
+		const limited = truncateToolText(hits.length ? hits.join("\n") : "No matches found.", 8_000);
 		return {
 			ok: true,
-			...truncateToolText(hits.length ? hits.join("\n") : "No matches found.", 8_000),
+			...limited,
+			charsConsumed: Math.min(charsConsumed, limited.charsConsumed),
 		};
 	},
 };
