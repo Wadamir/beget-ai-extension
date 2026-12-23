@@ -527,7 +527,7 @@
         postMessage({ type: MESSAGE_TYPES.setMaxAgentIterations, scope: "session" });
     });
     const lifecycleController = new AbortController();
-    window.addEventListener("blur", () => clearSessionSearchTimer(), {
+    window.addEventListener("blur", () => sessionsApi.clearSessionSearchTimer(), {
         signal: lifecycleController.signal,
     });
     window.addEventListener(
@@ -541,7 +541,7 @@
     window.addEventListener(
         "pagehide",
         () => {
-            clearSessionSearchTimer();
+            sessionsApi.clearSessionSearchTimer();
             if (pendingModelTimer) clearTimeout(pendingModelTimer);
             if (pendingReasoningTimer) clearTimeout(pendingReasoningTimer);
             pendingModelTimer = null;
@@ -567,7 +567,7 @@
         "visibilitychange",
         () => {
             if (document.hidden) {
-                clearSessionSearchTimer();
+                sessionsApi.clearSessionSearchTimer();
                 if (resizeQuestionFrame !== null) {
                     cancelAnimationFrame(resizeQuestionFrame);
                     resizeQuestionFrame = null;
@@ -1243,7 +1243,7 @@
             renderPendingEdits(message);
         }
         if (message.type === "hydrate") {
-            clearSessionSearchTimer();
+            sessionsApi.clearSessionSearchTimer();
             sessionSearch.value = "";
             if (Array.isArray(message.models)) {
                 state.models = message.models.filter((model) => model && typeof model === "object");
