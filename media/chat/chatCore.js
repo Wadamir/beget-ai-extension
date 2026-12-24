@@ -14,9 +14,37 @@
         rawSearchDebounce && rawSearchDebounce.trim() !== "" ? Number(rawSearchDebounce) : Number.NaN;
     const SEARCH_DEBOUNCE_MS =
         Number.isInteger(parsedSearchDebounce) && parsedSearchDebounce >= 0
-        ? parsedSearchDebounce
-        : 150;
+            ? parsedSearchDebounce
+            : 150;
     const COPY_FEEDBACK_MS = 1500;
+    // Agent step presentation limits, mirrored from src/config/limits.ts through
+    // data-* attributes. They only bound what the chat bubble renders.
+    function readAgentStepLimitAttribute(name, fallback, placeholder) {
+        const raw = document.body.getAttribute(name);
+        if (!raw || raw === placeholder) {
+            console.error(`[beget-ai] Missing or unresolved ${name} placeholder`);
+            return fallback;
+        }
+        const parsed = Number.parseInt(raw, 10);
+        return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+    }
+    const AGENT_STEP_ARGS_MAX_CHARS = readAgentStepLimitAttribute(
+        "data-agent-step-args-max-chars",
+        2000,
+        "{{AGENT_STEP_ARGS_MAX_CHARS}}",
+    );
+    const AGENT_STEP_RESULT_MAX_CHARS = readAgentStepLimitAttribute(
+        "data-agent-step-result-max-chars",
+        4000,
+        "{{AGENT_STEP_RESULT_MAX_CHARS}}",
+    );
+    // Total budget for the live step list, falling back to a multiple of the
+    // per-step result limit when the placeholder is unavailable.
+    const AGENT_STEPS_TOTAL_MAX_CHARS = readAgentStepLimitAttribute(
+        "data-agent-steps-total-max-chars",
+        AGENT_STEP_RESULT_MAX_CHARS * 4,
+        "{{AGENT_STEPS_TOTAL_MAX_CHARS}}",
+    );
     const MAX_VISIBLE_LINES = 11;
     const ALLOWED_REASONING_EFFORTS = ["auto", "low", "medium", "high"];
     const MIN_FONT_SIZE = 10;
@@ -213,6 +241,9 @@
         constants: {
             SCROLL_NEAR_BOTTOM_PX,
             SEARCH_DEBOUNCE_MS,
+            AGENT_STEP_ARGS_MAX_CHARS,
+            AGENT_STEP_RESULT_MAX_CHARS,
+            AGENT_STEPS_TOTAL_MAX_CHARS,
             COPY_FEEDBACK_MS,
             MAX_VISIBLE_LINES,
             ALLOWED_REASONING_EFFORTS,

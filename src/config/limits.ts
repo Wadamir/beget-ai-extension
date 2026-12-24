@@ -68,6 +68,29 @@ export const DEFAULT_TOOL_CALL_BUDGET = 32;
 export const TOOL_CALLS_PER_ITERATION = 2;
 
 // ---------------------------------------------------------------------------
+// Agent step presentation limits (collapsible <details class="agent-steps">)
+// Used by: ui/chat/chatView.ts (step collection and truncation before posting
+// a webview `agentTool` event), ui/chat/chatHtmlBuilder.ts (template
+// placeholders) and media/chat/chatCore.js (webview constants with a safe
+// fallback). They bound what the chat bubble shows, not what the tool itself
+// receives: the full tool payload is unaffected.
+// ---------------------------------------------------------------------------
+export const AGENT_STEP_ARGS_MAX_CHARS = 2_000;
+export const AGENT_STEP_RESULT_MAX_CHARS = 4_000;
+// Total budget for the live step list in the webview: the list is re-rendered on
+// every tool event, so the accumulated payload is bounded as well; the oldest
+// steps are dropped first while the pending step is always kept.
+export const AGENT_STEPS_TOTAL_MAX_CHARS = 16_000;
+// Storage budget for the step list persisted with the assistant message.
+// The session keeps every step (name, status, timing), but payloads are shortened
+// on save: with DEFAULT_MAX_MESSAGES_PER_SESSION messages x DEFAULT_TOOL_CALL_BUDGET
+// steps the unbounded payloads would otherwise push the saved state towards
+// MAX_MAX_CHAT_HISTORY_CHARS and evict real history. Used by:
+// utils/chatMetadataPure.ts (trimAgentStepsForStorage) and chat/sessionStore.ts.
+export const AGENT_STEP_PERSISTED_FIELD_MAX_CHARS = 1_000;
+export const AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS = 8_000;
+
+// ---------------------------------------------------------------------------
 // Response token limits (setting `begetAi.maxTokens`)
 // Used by: config/settings.ts (getMaxTokens clamp), commands/manageModels.ts
 // (validation), ui/chat/chatHtmlBuilder.ts (webview payload),

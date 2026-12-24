@@ -31,6 +31,8 @@ import {
 	truncateTextByTokens,
 	migrateLegacyContextTokens,
 	normalizeAgentIterations,
+	truncateStepPayloadText,
+	STEP_PAYLOAD_TRUNCATION_MARKER,
 	formatReviewSourceSummary,
 	formatReviewAnalysisInstruction,
 	extractCodeFromAnswer,
@@ -107,6 +109,11 @@ import {
 	DEFAULT_TIMEOUT_SECONDS,
 	MIN_TIMEOUT_SECONDS,
 	MAX_TIMEOUT_SECONDS,
+	AGENT_STEPS_TOTAL_MAX_CHARS,
+	AGENT_STEP_ARGS_MAX_CHARS,
+	AGENT_STEP_RESULT_MAX_CHARS,
+	AGENT_STEP_PERSISTED_FIELD_MAX_CHARS,
+	AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS,
 } from "../config/limits";
 
 test("ChatWebviewBridge safely handles unattached and detached views", async () => {
@@ -799,8 +806,7 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 			},
 			workspace: {
 				findFiles: async () => listedUris,
-				asRelativePath: (uri: { fsPath: string }) =>
-					relative(root, uri.fsPath).replace(/\\/g, "/"),
+				asRelativePath: (uri: { fsPath: string }) => relative(root, uri.fsPath).replace(/\\/g, "/"),
 				fs: {},
 			},
 			FileType: { Directory: 2, File: 1 },
@@ -2263,4 +2269,459 @@ test("source files do not reintroduce duplicated limit literals", () => {
 	walk(srcRoot, [".ts"]);
 	walk(mediaRoot, [".js"]);
 	assert.deepEqual(violations, []);
+});
+
+test("agent step localization keys exist and the renderer wires the step list", () => {
+	for (const key of [
+		"agentSteps",
+		"agentStepArgs",
+		"agentStepResult",
+		"agentStepRunning",
+		"agentStepOk",
+		"agentStepError",
+	] as const) {
+		assert.ok(ruTranslations[key]?.trim());
+		assert.ok(enTranslations[key]?.trim());
+	}
+	assert.equal(ruTranslations.agentSteps, "Шаги агента");
+	assert.equal(enTranslations.agentSteps, "Agent steps");
+
+	// Tool names are implementation details: the step header leads with a
+	// localized action title and keeps the raw name as a secondary label.
+	for (const key of [
+		"toolReadFile",
+		"toolProposeEdit",
+		"toolGetDiagnostics",
+		"toolListFiles",
+		"toolSearchText",
+		"toolRequestBudgetIncrease",
+		"toolHintWorkspace",
+	] as const) {
+		assert.ok(ruTranslations[key]?.trim());
+		assert.ok(enTranslations[key]?.trim());
+	}
+
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(rendererSource, /function renderAgentSteps\(metadata\)/);
+	assert.match(rendererSource, /const AGENT_TOOL_LABELS = \{/);
+	assert.match(rendererSource, /read_file: \["toolReadFile", "Reading file"\]/);
+	assert.match(rendererSource, /propose_edit: \["toolProposeEdit", "Editing file"\]/);
+	assert.match(rendererSource, /get_diagnostics: \["toolGetDiagnostics", "Checking diagnostics"\]/);
+	assert.match(rendererSource, /function resolveToolLabel\(toolName\)/);
+	assert.match(rendererSource, /name\.textContent = tool\.label;/);
+	assert.match(rendererSource, /className = "agent-step-tool"/);
+	assert.match(rendererSource, /className = "agent-steps"/);
+	assert.match(rendererSource, /renderAgentSteps\(metadata\)/);
+	assert.match(rendererSource, /renderAgentSteps,/);
+
+	// In an assistant bubble the step list comes before the answer text, matching
+	// the slot order of the streaming bubble (status, thinking, steps, text).
+	assert.match(
+		rendererSource,
+		/const agentSteps = renderAgentSteps\(metadata\);[\s\S]*?bubble\.appendChild\(agentSteps\);[\s\S]*?const codePattern = /,
+	);
+	// Exactly one insertion point for the steps of an assistant message.
+	assert.equal(rendererSource.match(/bubble\.appendChild\(agentSteps\);/g)?.length, 1);
+
+	// Every finished step shows how long the tool call took; the duration is
+	// derived from startedAt/finishedAt and reuses the existing formatDuration.
+	assert.match(rendererSource, /className = "agent-step-duration"/);
+	assert.match(rendererSource, /duration\.textContent = formatDuration\(finishedAt - startedAt\);/);
+	assert.match(
+		rendererSource,
+		/Number\.isFinite\(startedAt\) && Number\.isFinite\(finishedAt\) && finishedAt >= startedAt/,
+	);
+
+	// Collapsed headers expose a short hint taken from the tool arguments, so a
+	// step stays identified without opening the payload blocks.
+	assert.match(rendererSource, /function extractStepHint\(args\)/);
+	assert.match(rendererSource, /const AGENT_STEP_HINT_MAX_CHARS = 80;/);
+	assert.match(rendererSource, /className = "agent-step-hint"/);
+	assert.match(rendererSource, /hint\.textContent = hintText;/);
+	// The hint is derived from whitelisted argument keys and never from markup.
+	assert.match(rendererSource, /for \(const key of AGENT_STEP_HINT_KEYS\)/);
+	assert.match(rendererSource, /return shortenStepHint\(text\.split\(\/\\r\?\\n\/, 1\)\[0\]\);/);
+	assert.doesNotMatch(rendererSource, /hint\.innerHTML/);
+
+	// The summary shows the run aggregates: total count always, failed and
+	// running counts only when they exist.
+	assert.ok(ruTranslations.agentStepsFailed?.trim());
+	assert.ok(enTranslations.agentStepsFailed?.trim());
+	assert.ok(ruTranslations.agentStepsRunning?.trim());
+	assert.ok(enTranslations.agentStepsRunning?.trim());
+	assert.match(rendererSource, /function createAgentStepsSummary\(steps\)/);
+	assert.match(rendererSource, /className = "agent-steps-failed"/);
+	assert.match(rendererSource, /className = "agent-steps-running"/);
+	assert.match(rendererSource, /if \(step\?\.status === "error"\) failed \+= 1;/);
+	assert.match(rendererSource, /summary\.appendChild\(createAgentStepsSummary\(steps\)\);/);
+	assert.doesNotMatch(rendererSource, /summary\.innerHTML/);
+
+	const cssSource = readFileSync("media/chat/chat.css", "utf8");
+	assert.match(cssSource, /\.agent-steps-summary \{/);
+	assert.match(cssSource, /\.agent-step-title \{/);
+	assert.match(cssSource, /\.agent-step-hint \{/);
+	assert.match(cssSource, /\.agent-steps \{/);
+	assert.match(cssSource, /\.agent-step-payload\s*>\s*pre \{/);
+	assert.match(cssSource, /\.agent-step-duration \{/);
+
+	// Only the newest steps are rendered up front; the older ones sit behind a
+	// single "show earlier steps" button with the exact hidden count.
+	assert.ok(ruTranslations.agentStepsShowMore?.trim());
+	assert.ok(enTranslations.agentStepsShowMore?.trim());
+	assert.match(rendererSource, /const AGENT_STEPS_VISIBLE_MAX = 20;/);
+	assert.match(rendererSource, /function createStepRow\(step\)/);
+	assert.match(rendererSource, /for \(const step of steps\.slice\(hiddenCount\)\)/);
+	assert.match(rendererSource, /className = "agent-steps-more"/);
+	assert.match(rendererSource, /agentStepsShowMore/);
+	assert.match(rendererSource, /list\.insertBefore\(fragment, list\.firstChild\);/);
+	assert.match(rendererSource, /more\.remove\(\);/);
+	assert.doesNotMatch(rendererSource, /more\.innerHTML/);
+	assert.match(cssSource, /\.agent-steps-more \{/);
+
+	// Step payloads are copyable, and copying must not toggle the collapsible
+	// block: the copy button stops both the click and the default summary action.
+	assert.match(
+		rendererSource,
+		/function createStepPayload\(titleKey, fallback, text, copyLabelKey, copyFallbackLabel\)/,
+	);
+	assert.match(rendererSource, /createCopyButton\(text, copyLabelKey, copyFallbackLabel\)/);
+	assert.match(rendererSource, /copy\.addEventListener\("click", \(event\) => \{/);
+	assert.match(rendererSource, /event\.preventDefault\(\);\n\s*event\.stopPropagation\(\);/);
+	assert.match(rendererSource, /"agentStepCopyArgs", "Copy arguments"/);
+	assert.match(rendererSource, /"agentStepCopyResult", "Copy result"/);
+	assert.ok(ruTranslations.agentStepCopyArgs?.trim());
+	assert.ok(enTranslations.agentStepCopyArgs?.trim());
+	assert.ok(ruTranslations.agentStepCopyResult?.trim());
+	assert.ok(enTranslations.agentStepCopyResult?.trim());
+	assert.match(cssSource, /\.agent-step-payload\s*>\s*summary \{/);
+	assert.match(cssSource, /\.agent-step-payload\s*>\s*summary \.copy-btn \{/);
+
+	// Steps collapse individually: the row itself is a <details> whose summary is
+	// the header, and only running or failed steps start expanded.
+	assert.match(rendererSource, /const row = document\.createElement\("details"\);/);
+	assert.match(rendererSource, /row\.open = status !== "ok";/);
+	assert.match(rendererSource, /const header = document\.createElement\("summary"\);/);
+	assert.match(cssSource, /\.agent-step>summary \{/);
+	assert.match(cssSource, /\.agent-step>summary::before \{/);
+	assert.match(cssSource, /\.agent-step\[open\]>summary::before \{/);
+	// Status is conveyed by an icon plus the localized label; the icon is purely
+	// decorative and never built from markup.
+	assert.match(rendererSource, /const AGENT_STEP_STATUS_ICONS = \{/);
+	assert.match(rendererSource, /className = "agent-step-status-icon"/);
+	assert.match(rendererSource, /statusIcon\.setAttribute\("aria-hidden", "true"\);/);
+	assert.match(rendererSource, /statusLabel\.append\(statusIcon, statusText\);/);
+	assert.doesNotMatch(rendererSource, /statusIcon\.innerHTML/);
+
+	// The live step list is bounded by a total character budget mirrored through
+	// the webview template payload.
+	assert.equal(AGENT_STEPS_TOTAL_MAX_CHARS, 16_000);
+	const htmlSource = readFileSync("media/chat/chat.html", "utf8");
+	assert.match(htmlSource, /data-agent-steps-total-max-chars="\{\{AGENT_STEPS_TOTAL_MAX_CHARS\}\}"/);
+	const builderSource = readFileSync("src/ui/chat/chatHtmlBuilder.ts", "utf8");
+	assert.match(builderSource, /\{\{AGENT_STEPS_TOTAL_MAX_CHARS\}\}/);
+	const coreSource = readFileSync("media/chat/chatCore.js", "utf8");
+	assert.match(coreSource, /AGENT_STEPS_TOTAL_MAX_CHARS/);
+	const chatSource = readFileSync("media/chat/chat.js", "utf8");
+	assert.match(chatSource, /function trimLiveAgentSteps\(keepId\)/);
+	assert.match(chatSource, /AGENT_STEPS_TOTAL_MAX_CHARS/);
+
+	// The transient status line must be reset together with the live step list,
+	// otherwise a stale label survives the request that produced it.
+	assert.match(chatSource, /function clearAgentStatus\(\)/);
+	assert.match(chatSource, /function getAgentStatusElement\(\)/);
+	assert.match(
+		chatSource,
+		/function resetLiveAgentSteps\(\) \{[\s\S]*?clearAgentStatus\(\);[\s\S]*?\}/,
+	);
+	// Both branches of the loading event drop the transient run UI, so neither a
+	// cancelled nor a finished request leaves a stale live step list behind.
+	assert.match(
+		chatSource,
+		/message\.type === "loading"\) \{[\s\S]{0,400}?stopLoadingIndicator\(\);[\s\S]{0,400}?resetLiveAgentSteps\(\);/,
+	);
+	assert.doesNotMatch(chatSource, /agentStatusElement\.textContent/);
+});
+
+test("persisted agent step budget is defined once and applied on save", () => {
+	// The storage budget is independent from the webview (presentation) budget:
+	// the session keeps every step but shortens payloads.
+	assert.equal(AGENT_STEP_PERSISTED_FIELD_MAX_CHARS, 1_000);
+	assert.equal(AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS, 8_000);
+	assert.ok(AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS < AGENT_STEPS_TOTAL_MAX_CHARS);
+
+	const metadataSource = readFileSync("src/utils/chatMetadataPure.ts", "utf8");
+	assert.match(metadataSource, /export function trimAgentStepsForStorage\(/);
+	assert.match(
+		metadataSource,
+		/if \(options\.agentSteps\?\.length\) \{[\s\S]*?metadata\.agentSteps = trimAgentStepsForStorage\(options\.agentSteps\);/,
+	);
+
+	// Legacy sessions are normalized on append and on copy as well.
+	const storeSource = readFileSync("src/chat/sessionStore.ts", "utf8");
+	assert.match(storeSource, /private normalizeMetadata\(/);
+	assert.match(storeSource, /copy\.agentSteps = trimAgentStepsForStorage\(copy\.agentSteps\);/);
+	// The declaration plus the append and copy call sites must all be present.
+	const normalizeCallSites = storeSource.match(/normalizeMetadata\(/g)?.length ?? 0;
+	assert.ok(
+		normalizeCallSites >= 3,
+		`expected >= 3 normalizeMetadata usages, got ${normalizeCallSites}`,
+	);
+
+	// The live webview payload must stay independent from the stored copy, so the
+	// chat view posts the full snapshot while the session stores the trimmed one.
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(viewSource, /const liveAgentSteps = agentStepTracker\.snapshot\(\);/);
+	assert.match(viewSource, /metadata: liveAgentSteps\.length/);
+});
+
+test("cancelled agent runs keep their collected steps in the history", () => {
+	const storeSource = readFileSync("src/chat/sessionStore.ts", "utf8");
+	// The cancellation marker accepts the executed steps and re-applies the budget.
+	assert.match(
+		storeSource,
+		/markLastMessageCancelled\(\s*sessionId: string,\s*role: ChatMessage\["role"\],\s*agentSteps\?: readonly AgentStep\[\],?\s*\)/,
+	);
+	assert.match(
+		storeSource,
+		/if \(agentSteps\?\.length\) \{[\s\S]*?message\.metadata\.agentSteps = trimAgentStepsForStorage\(agentSteps\);/,
+	);
+
+	// The tracker lives outside the try block so the catch path can read it.
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(
+		viewSource,
+		/let userMessageAdded = false;[\s\S]*?const agentStepTracker = new AgentStepTracker\(\);[\s\S]*?try \{/,
+	);
+	assert.match(
+		viewSource,
+		// Whitespace-tolerant: the call may be inlined or wrapped by Prettier, and a
+		// trailing comma is added only in the wrapped form.
+		/markLastMessageCancelled\(\s*requestSessionId,\s*"user",\s*agentStepTracker\.snapshot\(\),?\s*\);/,
+	);
+	// A cancellation before the user message was persisted must not attach the steps
+	// to a foreign message; the dropped payload is logged instead.
+	assert.match(
+		viewSource,
+		/if \(userMessageAdded\) \{[\s\S]*?markLastMessageCancelled\([\s\S]*?\} else \{[\s\S]*?Dropped \$\{droppedSteps\.length\} agent step\(s\)/,
+	);
+	// The cancelled transcript is re-hydrated for the active session, so the steps
+	// of the interrupted run are rendered from the stored metadata.
+	// Anchored without a character budget: the `postSessionSummaries()` call that
+	// precedes the cancel branch must be the one directly followed by the
+	// `isActiveRequestSession` guard, comments in between are tolerated.
+	assert.match(
+		viewSource,
+		/this\.postSessionSummaries\(\);\s*if \(isActiveRequestSession\) \{\s*(?:\/\/[^\n]*\n\s*)*this\.postHydratedState\(\);\s*\}\s*return;/,
+	);
+	// Exactly one tracker per request: no shadowing declaration inside the try block.
+	assert.equal(viewSource.match(/new AgentStepTracker\(\)/g)?.length, 1);
+
+	// The renderer shows the steps of a non-assistant (cancelled) message too.
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(
+		rendererSource,
+		/const cancelledSteps = renderAgentSteps\(metadata\);[\s\S]*?if \(cancelledSteps\) bubble\.appendChild\(cancelledSteps\);/,
+	);
+});
+
+test("a tool step is reported once and transient run UI never outlives the request", () => {
+	const chatSource = readFileSync("media/chat/chat.js", "utf8");
+
+	// The live step list renders the call and its state, so the agentTool handler
+	// must not duplicate the same call in the status line.
+	const agentToolHandler = chatSource.match(
+		/if \(message\.type === "agentTool"\) \{[\s\S]*?\n {8}\}/,
+	)?.[0];
+	assert.ok(agentToolHandler, "expected an agentTool handler");
+	assert.match(agentToolHandler, /appendLiveAgentStep\(message\);/);
+	assert.doesNotMatch(agentToolHandler, /getAgentStatusElement\(\)/);
+
+	// The status line is re-anchored into the status slot of the streaming bubble,
+	// with the transcript as the only fallback.
+	assert.match(chatSource, /if \(!agentStatusElement\.isConnected\)/);
+	assert.match(
+		chatSource,
+		/const slot = rendererApi\.getStreamingSlot\("agent-status-slot"\);[\s\S]*?slot\.replaceChildren\(agentStatusElement\);[\s\S]*?messages\.appendChild\(agentStatusElement\);/,
+	);
+	// The renderer builds a fresh list element per tool event, so the collapsed
+	// state is carried over from the previous list; only the first list of a run
+	// is expanded automatically.
+	assert.match(
+		chatSource,
+		/if \(liveAgentStepsElement\) \{\s*details\.open = liveAgentStepsElement\.open;\s*\} else \{\s*details\.open = true;\s*\}/,
+	);
+	// The live step list is rendered into the steps slot of the same bubble.
+	assert.match(chatSource, /function anchorLiveAgentSteps\(details\)/);
+	assert.match(
+		chatSource,
+		/const slot = rendererApi\.getStreamingSlot\("agent-steps-slot"\);[\s\S]*?slot\.replaceChildren\(details\);/,
+	);
+	// The slots are created together with the streaming bubble and the already
+	// created transient run UI is moved into them right away.
+	const rendererSlotSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(rendererSlotSource, /function getStreamingSlot\(name\)/);
+	assert.match(
+		rendererSlotSource,
+		/bubble\.innerHTML =\s*`<div class="agent-status-slot"><\/div>` \+/,
+	);
+	assert.match(
+		rendererSlotSource,
+		/onStreamingAssistantCreated\(\);[\s\S]*?scrollChatToBottom\(\);/,
+	);
+	assert.match(chatSource, /onStreamingAssistantCreated: reanchorLiveRunUi,/);
+	// The old transcript-level anchoring is gone.
+	assert.doesNotMatch(chatSource, /liveAgentStepsElement\.before\(agentStatusElement\);/);
+
+	// A reference to a streaming bubble that the transcript no longer contains
+	// (hydration, session switch, removed row) must be dropped, otherwise the
+	// chunks and the transient run UI are written into a detached node.
+	assert.match(
+		rendererSlotSource,
+		/function dropDetachedStreamingAssistant\(\) \{\s*if \(streamingAssistantRow && !streamingAssistantRow\.isConnected\) \{\s*streamingAssistantRow = null;/,
+	);
+	assert.match(
+		rendererSlotSource,
+		/function getStreamingSlot\(name\) \{\s*[\s\S]*?dropDetachedStreamingAssistant\(\);/,
+	);
+	assert.match(
+		rendererSlotSource,
+		/function updateStreamingAssistantChunk\(message\) \{\s*dropDetachedStreamingAssistant\(\);/,
+	);
+	// A lazily created slot is placed at its canonical position instead of being
+	// appended after the answer text: order is status, thinking, steps, text.
+	assert.match(
+		rendererSlotSource,
+		/const STREAMING_SLOT_ORDER = \["agent-status-slot", "thinking-container", "agent-steps-slot", "stream-text"\];/,
+	);
+	assert.match(
+		rendererSlotSource,
+		/function insertStreamingSlot\(bubble, slot\) \{[\s\S]*?const nextSibling = Array\.from\(bubble\.children\)\.find\(\(child\) => \{[\s\S]*?bubble\.insertBefore\(slot, nextSibling\);/,
+	);
+	assert.match(
+		rendererSlotSource,
+		/insertStreamingSlot\(bubble, slot\);\s*\n\s*\}\s*\n\s*return slot;/,
+	);
+	// The old "append after the text" placement is gone.
+	assert.doesNotMatch(rendererSlotSource, /bubble\.insertBefore\(slot, textElement\);/);
+	// Hydration rebuilds the transcript and clears the stale streaming bubble first.
+	assert.match(
+		chatSource,
+		/resetLiveAgentSteps\(\);\s*(?:\/\/[^\n]*\n\s*)*rendererApi\.clearStreamingAssistant\(\);\s*messages\.replaceChildren\(\);/,
+	);
+
+	// A failed request clears the live run UI and the partially streamed bubble
+	// before the error bubble is added.
+	assert.match(
+		chatSource,
+		/if \(message\.type === "error"\) \{[\s\S]*?resetLiveAgentSteps\(\);[\s\S]*?rendererApi\.clearStreamingAssistant\(\);[\s\S]*?rendererApi\.addMessage\("assistant", message\.text, true\);/,
+	);
+});
+
+test("the streaming bubble factory cannot re-enter itself", () => {
+	const chatSource = readFileSync("media/chat/chat.js", "utf8");
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+
+	// A single factory builds the streaming row and its slots.
+	assert.equal(rendererSource.match(/function createStreamingAssistantRow\(\)/g)?.length, 1);
+	// The chunk path reuses that factory instead of assembling the bubble inline.
+	assert.match(
+		rendererSource,
+		/function updateStreamingAssistantChunk\(message\) \{\s*dropDetachedStreamingAssistant\(\);\s*if \(!streamingAssistantRow\) createStreamingAssistantRow\(\);/,
+	);
+
+	// The callback fired from inside the factory needs a lookup that never
+	// creates a bubble, otherwise slot access re-enters the factory forever.
+	assert.match(rendererSource, /getExistingStreamingSlot,/);
+	const existingSlotFn = rendererSource.match(
+		/function getExistingStreamingSlot\(name\) \{[\s\S]*?\n {8}\}/,
+	)?.[0];
+	assert.ok(existingSlotFn, "expected getExistingStreamingSlot");
+	assert.doesNotMatch(existingSlotFn, /createStreamingAssistantRow/);
+	assert.match(existingSlotFn, /if \(!streamingAssistantRow\) return null;/);
+
+	const reanchorFn = chatSource.match(/function reanchorLiveRunUi\(\) \{[\s\S]*?\n {4}\}/)?.[0];
+	assert.ok(reanchorFn, "expected reanchorLiveRunUi");
+	assert.match(reanchorFn, /rendererApi\.getExistingStreamingSlot\("agent-status-slot"\)/);
+	assert.match(reanchorFn, /rendererApi\.getExistingStreamingSlot\("agent-steps-slot"\)/);
+	// getStreamingSlot() implicitly creates the bubble, so it must not be used here.
+	assert.doesNotMatch(reanchorFn, /rendererApi\.getStreamingSlot\(/);
+});
+
+test("agent step payloads stay identical when truncated twice", () => {
+	// The host bounds every payload before posting it to the webview and the
+	// webview bounds it again on receipt. The marker is part of the character
+	// budget and the cut uses code points, so the second pass is a no-op and the
+	// marker is never appended twice.
+	assert.equal(STEP_PAYLOAD_TRUNCATION_MARKER, "\n[truncated]");
+
+	const longArgs = "x".repeat(AGENT_STEP_ARGS_MAX_CHARS * 2);
+	const argsOnce = truncateStepPayloadText(longArgs, AGENT_STEP_ARGS_MAX_CHARS);
+	assert.ok(argsOnce.endsWith(STEP_PAYLOAD_TRUNCATION_MARKER));
+	assert.ok(Array.from(argsOnce).length <= AGENT_STEP_ARGS_MAX_CHARS);
+	assert.equal(argsOnce.match(/\[truncated\]/g)?.length, 1);
+	// Re-applying the same limit produces the exact same string.
+	assert.equal(truncateStepPayloadText(argsOnce, AGENT_STEP_ARGS_MAX_CHARS), argsOnce);
+
+	// Payloads that fit are passed through untouched.
+	const shortArgs = '{"path":"src/ui/chat/chatView.ts"}';
+	assert.equal(truncateStepPayloadText(shortArgs, AGENT_STEP_ARGS_MAX_CHARS), shortArgs);
+	assert.equal(
+		truncateStepPayloadText(shortArgs, AGENT_STEP_ARGS_MAX_CHARS).includes("[truncated]"),
+		false,
+	);
+
+	// The result limit is independent from the args limit and is idempotent too.
+	const longResult = "y".repeat(AGENT_STEP_RESULT_MAX_CHARS + 10);
+	const resultOnce = truncateStepPayloadText(longResult, AGENT_STEP_RESULT_MAX_CHARS);
+	assert.ok(resultOnce.endsWith(STEP_PAYLOAD_TRUNCATION_MARKER));
+	assert.ok(Array.from(resultOnce).length <= AGENT_STEP_RESULT_MAX_CHARS);
+	assert.equal(truncateStepPayloadText(resultOnce, AGENT_STEP_RESULT_MAX_CHARS), resultOnce);
+	assert.equal(
+		truncateStepPayloadText(resultOnce, AGENT_STEP_RESULT_MAX_CHARS).match(/\[truncated\]/g)?.length,
+		1,
+	);
+
+	// Multi-byte payloads are cut by code points: the budget holds and no lone
+	// surrogate is produced, so re-truncating cannot change the string.
+	const emojiPayload = "🙂".repeat(AGENT_STEP_ARGS_MAX_CHARS);
+	const emojiOnce = truncateStepPayloadText(emojiPayload, AGENT_STEP_ARGS_MAX_CHARS);
+	assert.ok(Array.from(emojiOnce).length <= AGENT_STEP_ARGS_MAX_CHARS);
+	assert.doesNotMatch(emojiOnce, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+	assert.doesNotMatch(emojiOnce, /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+	assert.equal(truncateStepPayloadText(emojiOnce, AGENT_STEP_ARGS_MAX_CHARS), emojiOnce);
+
+	// The webview mirrors the helper and the host does not keep a second copy.
+	const chatSource = readFileSync("media/chat/chat.js", "utf8");
+	const webviewHelper = chatSource.match(
+		/function truncateLiveStepText\(text, maxChars\) \{[\s\S]*?\n {4}\}/,
+	)?.[0];
+	assert.ok(webviewHelper, "expected a truncateLiveStepText helper");
+	assert.match(webviewHelper, /const characters = Array\.from\(text\);/);
+	assert.match(webviewHelper, /if \(characters\.length <= maxChars\) return text;/);
+	assert.match(webviewHelper, /const marker = "\\n\[truncated\]";/);
+	assert.match(webviewHelper, /maxChars - marker\.length/);
+
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(viewSource, /truncateStepPayloadText/);
+	assert.doesNotMatch(viewSource, /function truncateStepText\(/);
+
+	// The webview helper behaves exactly like the host one, so the payload that
+	// arrives already bounded is rendered unchanged.
+	const webviewTruncate = vm.runInNewContext(`${webviewHelper}\ntruncateLiveStepText;`, {}) as (
+		text: string,
+		maxChars: number,
+	) => string;
+	assert.equal(webviewTruncate(argsOnce, AGENT_STEP_ARGS_MAX_CHARS), argsOnce);
+	assert.equal(webviewTruncate(shortArgs, AGENT_STEP_ARGS_MAX_CHARS), shortArgs);
+	assert.equal(webviewTruncate(resultOnce, AGENT_STEP_RESULT_MAX_CHARS), resultOnce);
+	assert.equal(webviewTruncate(emojiOnce, AGENT_STEP_ARGS_MAX_CHARS), emojiOnce);
+	// A host -> webview -> host round trip stays stable and keeps one marker.
+	const roundTrip = truncateStepPayloadText(
+		webviewTruncate(longArgs, AGENT_STEP_ARGS_MAX_CHARS),
+		AGENT_STEP_ARGS_MAX_CHARS,
+	);
+	assert.equal(roundTrip.match(/\[truncated\]/g)?.length, 1);
+	assert.equal(webviewTruncate(roundTrip, AGENT_STEP_ARGS_MAX_CHARS), roundTrip);
+	// Non-string payloads never leak "undefined" into the step list.
+	assert.equal(webviewTruncate(undefined as unknown as string, 10), "");
 });

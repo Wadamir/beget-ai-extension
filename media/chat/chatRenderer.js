@@ -16,7 +16,7 @@
             discardAllEditsBtn,
             composerActionBar,
         } = elements;
-        const { scrollToBottomIfNear, scrollChatToBottom } = callbacks;
+        const { scrollToBottomIfNear, scrollChatToBottom, onStreamingAssistantCreated } = callbacks;
 
         let lastPendingEditsStats = { filesCount: 0, addedLines: 0, removedLines: 0 };
         let streamingAssistantRow = null;
@@ -335,6 +335,257 @@
             }
         }
 
+        // Collapsed step headers stay readable because a short hint is pulled out
+        // of the raw tool arguments (file path, query, glob, command).
+        const AGENT_STEP_HINT_MAX_CHARS = 80;
+        const AGENT_STEP_HINT_KEYS = [
+            "path",
+            "relPath",
+            "file",
+            "targetFile",
+            "glob",
+            "pattern",
+            "query",
+            "url",
+            "command",
+        ];
+
+        function shortenStepHint(value) {
+            const text = String(value || "").trim();
+            if (text.length <= AGENT_STEP_HINT_MAX_CHARS) return text;
+            return `${text.slice(0, AGENT_STEP_HINT_MAX_CHARS - 1)}…`;
+        }
+
+        // Whitelisted argument keys win; anything else falls back to the first
+        // line of the raw payload, which covers non JSON tool arguments.
+        function extractStepHint(args) {
+            const text = typeof args === "string" ? args.trim() : "";
+            if (!text) return "";
+            try {
+                const parsed = JSON.parse(text);
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    for (const key of AGENT_STEP_HINT_KEYS) {
+                        const candidate = parsed[key];
+                        if (typeof candidate === "string" && candidate.trim()) {
+                            return shortenStepHint(candidate);
+                        }
+                    }
+                    // Structured arguments without a known target (for example a
+                    // project-wide get_diagnostics) have no useful hint: rendering
+                    // the raw JSON would only add noise to the collapsed header.
+                    return "";
+                }
+            } catch {
+                // Not JSON: the first line of the payload is the best hint.
+            }
+            return shortenStepHint(text.split(/\r?\n/, 1)[0]);
+        }
+
+        // Only the newest steps are expanded by default: long transcripts stay
+        // readable and the older steps remain one click away.
+        const AGENT_STEPS_VISIBLE_MAX = 20;
+
+        // Human readable titles for the tools the agent uses: the raw tool name is
+        // an implementation detail, so the header leads with a localized action.
+        const AGENT_TOOL_LABELS = {
+            read_file: ["toolReadFile", "Reading file"],
+            propose_edit: ["toolProposeEdit", "Editing file"],
+            get_diagnostics: ["toolGetDiagnostics", "Checking diagnostics"],
+            list_files: ["toolListFiles", "Listing files"],
+            search_text: ["toolSearchText", "Searching text"],
+            request_budget_increase: ["toolRequestBudgetIncrease", "Requesting budget"],
+        };
+
+        function resolveToolLabel(toolName) {
+            const name = String(toolName || "");
+            const keys = AGENT_TOOL_LABELS[name];
+            if (!keys) return { label: name, localized: false };
+            return { label: t(...keys), localized: true };
+        }
+
+        const AGENT_STEP_STATUS_KEYS = {
+            running: ["agentStepRunning", "Running"],
+            ok: ["agentStepOk", "Done"],
+            error: ["agentStepError", "Failed"],
+        };
+
+        const AGENT_STEP_STATUS_ICONS = {
+            running: "…",
+            ok: "✓",
+            error: "✗",
+        };
+
+        function createStepRow(step) {
+            if (!step || typeof step !== "object") return null;
+            const status = step.status === "ok" || step.status === "error" ? step.status : "running";
+            // Every step is a collapsible block: only the ones that still matter
+            // (running or failed) start expanded, finished steps stay compact.
+            const row = document.createElement("details");
+            row.className = `agent-step ${status}`;
+            row.open = status !== "ok";
+            const header = document.createElement("summary");
+            header.className = "agent-step-header";
+            const title = document.createElement("span");
+            title.className = "agent-step-title";
+            const tool = resolveToolLabel(step.name);
+            const name = document.createElement("span");
+            name.className = "agent-step-name";
+            name.textContent = tool.label;
+            title.appendChild(name);
+            // The raw tool name stays visible for localized titles, so the step can
+            // still be matched against logs without switching the language.
+            if (tool.localized) {
+                const toolName = document.createElement("span");
+                toolName.className = "agent-step-tool";
+                toolName.textContent = String(step.name || "");
+                title.appendChild(toolName);
+            }
+            // Text only: the hint comes from tool arguments, never from markup.
+            let hintText = extractStepHint(step.args);
+            // A diagnostics run without a path checks the whole project, so the
+            // collapsed header says so instead of staying empty.
+            if (!hintText && String(step.name || "") === "get_diagnostics") {
+                hintText = t("toolHintWorkspace", "whole project");
+            }
+            if (hintText) {
+                const hint = document.createElement("span");
+                hint.className = "agent-step-hint";
+                hint.textContent = hintText;
+                hint.title = hintText;
+                title.appendChild(hint);
+            }
+            const statusLabel = document.createElement("span");
+            statusLabel.className = "agent-step-status";
+            // The icon is decorative: the localized label keeps the meaning and
+            // the icon is hidden from assistive technology.
+            const statusIcon = document.createElement("span");
+            statusIcon.className = "agent-step-status-icon";
+            statusIcon.setAttribute("aria-hidden", "true");
+            statusIcon.textContent = AGENT_STEP_STATUS_ICONS[status];
+            const statusText = document.createElement("span");
+            statusText.className = "agent-step-status-text";
+            statusText.textContent = t(...AGENT_STEP_STATUS_KEYS[status]);
+            statusLabel.append(statusIcon, statusText);
+            const meta = document.createElement("span");
+            meta.className = "agent-step-meta";
+            // Duration is rendered only for finished steps: a running one has no
+            // finishedAt yet, and a missing pair must not show a bogus 0 s.
+            const startedAt = Number(step.startedAt);
+            const finishedAt = Number(step.finishedAt);
+            if (Number.isFinite(startedAt) && Number.isFinite(finishedAt) && finishedAt >= startedAt) {
+                const duration = document.createElement("span");
+                duration.className = "agent-step-duration";
+                duration.textContent = formatDuration(finishedAt - startedAt);
+                meta.appendChild(duration);
+            }
+            meta.appendChild(statusLabel);
+            header.append(title, meta);
+            row.appendChild(header);
+            const args = typeof step.args === "string" ? step.args.trim() : "";
+            if (args) {
+                row.appendChild(
+                    createStepPayload("agentStepArgs", "Arguments", args, "agentStepCopyArgs", "Copy arguments"),
+                );
+            }
+            const result = typeof step.result === "string" ? step.result.trim() : "";
+            if (result) {
+                row.appendChild(
+                    createStepPayload("agentStepResult", "Result", result, "agentStepCopyResult", "Copy result"),
+                );
+            }
+            return row;
+        }
+
+        // The summary carries the aggregates of the run: the total count is
+        // always visible, while failed and still running steps only appear when
+        // they exist, so a clean run stays a single short label.
+        function createAgentStepsSummary(steps) {
+            const container = document.createElement("span");
+            container.className = "agent-steps-summary";
+            const total = document.createElement("span");
+            total.className = "agent-steps-count";
+            total.textContent = `${t("agentSteps", "Agent steps")}: ${steps.length}`;
+            container.appendChild(total);
+            let failed = 0;
+            let running = 0;
+            for (const step of steps) {
+                if (step?.status === "error") failed += 1;
+                else if (step?.status !== "ok") running += 1;
+            }
+            if (failed > 0) {
+                const failedLabel = document.createElement("span");
+                failedLabel.className = "agent-steps-failed";
+                failedLabel.textContent = `${t("agentStepsFailed", "Failed")}: ${failed}`;
+                container.appendChild(failedLabel);
+            }
+            if (running > 0) {
+                const runningLabel = document.createElement("span");
+                runningLabel.className = "agent-steps-running";
+                runningLabel.textContent = `${t("agentStepsRunning", "Running")}: ${running}`;
+                container.appendChild(runningLabel);
+            }
+            return container;
+        }
+
+        // Renders the collapsible agent step list stored in message metadata.
+        function renderAgentSteps(metadata) {
+            const steps = Array.isArray(metadata?.agentSteps) ? metadata.agentSteps : [];
+            if (steps.length === 0) return null;
+            const details = document.createElement("details");
+            details.className = "agent-steps";
+            const summary = document.createElement("summary");
+            summary.appendChild(createAgentStepsSummary(steps));
+            details.appendChild(summary);
+            const list = document.createElement("div");
+            list.className = "agent-steps-list";
+            // The oldest steps are folded behind a button, so a long run does not
+            // push the answer out of view.
+            const hiddenCount = Math.max(0, steps.length - AGENT_STEPS_VISIBLE_MAX);
+            for (const step of steps.slice(hiddenCount)) {
+                const row = createStepRow(step);
+                if (row) list.appendChild(row);
+            }
+            if (hiddenCount > 0) {
+                const more = document.createElement("button");
+                more.type = "button";
+                more.className = "agent-steps-more";
+                more.textContent = `${t("agentStepsShowMore", "Show earlier steps")} (${hiddenCount})`;
+                more.addEventListener("click", () => {
+                    const fragment = document.createDocumentFragment();
+                    for (const step of steps.slice(0, hiddenCount)) {
+                        const row = createStepRow(step);
+                        if (row) fragment.appendChild(row);
+                    }
+                    list.insertBefore(fragment, list.firstChild);
+                    more.remove();
+                });
+                list.appendChild(more);
+            }
+            details.appendChild(list);
+            return details;
+        }
+
+        function createStepPayload(titleKey, fallback, text, copyLabelKey, copyFallbackLabel) {
+            const payload = document.createElement("details");
+            payload.className = "agent-step-payload";
+            const summary = document.createElement("summary");
+            summary.className = "agent-step-payload-summary";
+            const label = document.createElement("span");
+            label.className = "agent-step-payload-title";
+            label.textContent = t(titleKey, fallback);
+            const copy = createCopyButton(text, copyLabelKey, copyFallbackLabel);
+            // The copy action must not toggle the collapsible payload block.
+            copy.addEventListener("click", (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            summary.append(label, copy);
+            const pre = document.createElement("pre");
+            pre.textContent = text;
+            payload.append(summary, pre);
+            return payload;
+        }
+
         function addMessage(role, text, error, metadata) {
             const block = document.createElement("div");
             block.className = "message-row " + (error ? "error" : role);
@@ -344,10 +595,18 @@
             if (role === "user" || error) bubble.appendChild(createMeta(formatTime(metadata?.timestamp)));
             if (role !== "assistant" || error) {
                 bubble.appendChild(document.createTextNode(text));
+                // A cancelled user message keeps the steps of the interrupted run.
+                const cancelledSteps = renderAgentSteps(metadata);
+                if (cancelledSteps) bubble.appendChild(cancelledSteps);
                 messages.appendChild(block);
                 scrollToBottomIfNear();
                 return;
             }
+            // The stored step list is placed before the answer text: the tool
+            // trail is read first and the prose it produced follows below, which
+            // matches the slot order of the streaming bubble.
+            const agentSteps = renderAgentSteps(metadata);
+            if (agentSteps) bubble.appendChild(agentSteps);
             const codePattern = /(```|~~~)[^\r\n]*\r?\n([\s\S]*?)\r?\n\1/g;
             let lastIndex = 0;
             let match;
@@ -404,17 +663,104 @@
             }
         }
 
-        function updateStreamingAssistantChunk(message) {
-            if (!streamingAssistantRow) {
-                streamingAssistantRow = document.createElement("div");
-                streamingAssistantRow.className = "message-row assistant";
-                const bubble = document.createElement("div");
-                bubble.className = "message assistant";
-                bubble.innerHTML = `<div class="thinking-container"></div><div class="stream-text"></div>`;
-                streamingAssistantRow.appendChild(bubble);
-                messages.appendChild(streamingAssistantRow);
-                scrollChatToBottom();
+        // Slots of the transient run UI inside the streaming assistant bubble: the
+        // status line and the live step list belong to the bubble instead of
+        // floating in the transcript.
+        const STREAMING_SLOT_NAMES = ["agent-status-slot", "agent-steps-slot"];
+
+        // Canonical top-to-bottom order inside the streaming bubble: run status,
+        // thinking block, live steps, answer text.
+        const STREAMING_SLOT_ORDER = ["agent-status-slot", "thinking-container", "agent-steps-slot", "stream-text"];
+
+        function streamingSlotOrder(element) {
+            for (const name of String(element.className || "").split(/\s+/)) {
+                const index = STREAMING_SLOT_ORDER.indexOf(name);
+                if (index !== -1) return index;
             }
+            return -1;
+        }
+
+        // A slot created lazily must land exactly at its canonical place: appending
+        // it (or inserting it before the answer text only) would put the run status
+        // below the thinking block and the live steps.
+        function insertStreamingSlot(bubble, slot) {
+            const slotOrder = streamingSlotOrder(slot);
+            if (slotOrder === -1) {
+                bubble.appendChild(slot);
+                return;
+            }
+            const nextSibling = Array.from(bubble.children).find((child) => {
+                const childOrder = streamingSlotOrder(child);
+                return childOrder > slotOrder;
+            });
+            if (nextSibling) {
+                bubble.insertBefore(slot, nextSibling);
+            } else {
+                bubble.appendChild(slot);
+            }
+        }
+
+        // The transcript can be re-rendered (hydration, session switch) or the row
+        // removed (failed request) while the reference to the streaming row is
+        // still alive. A detached row must be forgotten, otherwise chunks and the
+        // transient run UI are written into a node that is no longer displayed.
+        function dropDetachedStreamingAssistant() {
+            if (streamingAssistantRow && !streamingAssistantRow.isConnected) {
+                streamingAssistantRow = null;
+            }
+        }
+
+        // The bubble is created on demand: both the chunk path and the transient run
+        // UI need its slots, and a run can report a tool call before the first chunk.
+        function createStreamingAssistantRow() {
+            streamingAssistantRow = document.createElement("div");
+            streamingAssistantRow.className = "message-row assistant";
+            const bubble = document.createElement("div");
+            bubble.className = "message assistant";
+            bubble.innerHTML =
+                `<div class="agent-status-slot"></div>` +
+                `<div class="thinking-container"></div>` +
+                `<div class="agent-steps-slot"></div>` +
+                `<div class="stream-text"></div>`;
+            streamingAssistantRow.appendChild(bubble);
+            messages.appendChild(streamingAssistantRow);
+            // The slots exist only now, so the already created transient run UI
+            // (if any) is re-anchored into the fresh bubble.
+            if (typeof onStreamingAssistantCreated === "function") onStreamingAssistantCreated();
+            scrollChatToBottom();
+        }
+
+        // Lookup only: never creates a bubble. Used by callbacks that run while the
+        // bubble is being created — creating the row there would recurse.
+        function getExistingStreamingSlot(name) {
+            if (!STREAMING_SLOT_NAMES.includes(name)) return null;
+            if (!streamingAssistantRow) return null;
+            const bubble = streamingAssistantRow.querySelector(".message.assistant");
+            if (!bubble) return null;
+            return bubble.querySelector(`.${name}`);
+        }
+
+        function getStreamingSlot(name) {
+            if (!STREAMING_SLOT_NAMES.includes(name)) return null;
+            dropDetachedStreamingAssistant();
+            if (!streamingAssistantRow) createStreamingAssistantRow();
+            if (!streamingAssistantRow) return null;
+            const bubble = streamingAssistantRow.querySelector(".message.assistant");
+            if (!bubble) return null;
+            let slot = bubble.querySelector(`.${name}`);
+            if (!slot) {
+                slot = document.createElement("div");
+                slot.className = name;
+                // Keep the canonical order even when a slot is created lazily:
+                // status and live steps stay above the answer text.
+                insertStreamingSlot(bubble, slot);
+            }
+            return slot;
+        }
+
+        function updateStreamingAssistantChunk(message) {
+            dropDetachedStreamingAssistant();
+            if (!streamingAssistantRow) createStreamingAssistantRow();
             const container = streamingAssistantRow.querySelector(".thinking-container");
             const textEl = streamingAssistantRow.querySelector(".stream-text");
             const reasoningText = (message.reasoning || "").trim();
@@ -584,6 +930,9 @@
             createCopyButton,
             appendInlineMarkdown,
             renderMarkdownProse,
+            renderAgentSteps,
+            getStreamingSlot,
+            getExistingStreamingSlot,
             updateStreamingAssistant: updateStreamingAssistantChunk,
             clearStreamingAssistant,
             renderToolPermissionCard: appendToolPermissionCard,

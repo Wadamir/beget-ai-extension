@@ -44,6 +44,7 @@ import {
 	normalizeChatRules,
 	parseSlashCommand,
 	truncateTextByTokens,
+	truncateStepPayloadText,
 	estimateTextTokens,
 	formatReviewAnalysisInstruction,
 	ReviewSource,
@@ -68,7 +69,7 @@ import {
 import { classifyPath } from "../../utils/pathPolicy";
 import { toPosixPath } from "../../utils/paths";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
-import type { ChatMode } from "../../chat/chatTypes";
+import type { AgentStep, ChatMode } from "../../chat/chatTypes";
 import { ChatSessionSummary, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
 import { PendingEditsStore } from "../../agent/pendingEdits";
 import { SessionPendingEditsStore } from "../../agent/pendingEditsPure";
@@ -83,6 +84,9 @@ import {
 	SELECTION_DEBOUNCE_MS,
 	ATTACHMENT_SCAN_LIMIT,
 	MAX_GITIGNORE_FILES,
+	AGENT_STEP_ARGS_MAX_CHARS,
+	AGENT_STEP_RESULT_MAX_CHARS,
+	DEFAULT_TOOL_CALL_BUDGET,
 } from "../../config/limits";
 
 export interface ChatRequest {
@@ -101,6 +105,53 @@ const BEGET_AI_CONFIG_SECTION = "begetAi";
 
 function makeAttachmentId(kind: "file" | "folder", uri: vscode.Uri): string {
 	return `${kind}:${uri.toString()}`;
+}
+
+/**
+ * Compact accumulator for the collapsible agent step list.
+ *
+ * Keeps one entry per tool call id (insertion order is the execution order),
+ * bounds the payloads by AGENT_STEP_ARGS_MAX_CHARS / AGENT_STEP_RESULT_MAX_CHARS
+ * and drops calls beyond DEFAULT_TOOL_CALL_BUDGET. The same step objects feed the
+ * live webview events and the persisted assistant message metadata.
+ */
+class AgentStepTracker {
+	private readonly steps = new Map<string, AgentStep>();
+
+	onToolCall(id: string, name: string, args: string): AgentStep | undefined {
+		if (this.steps.size >= DEFAULT_TOOL_CALL_BUDGET) {
+			return undefined;
+		}
+		const existing = this.steps.get(id);
+		const step: AgentStep = {
+			id,
+			name,
+			args: truncateStepPayloadText(args, AGENT_STEP_ARGS_MAX_CHARS),
+			status: "running",
+			startedAt: existing?.startedAt ?? Date.now(),
+		};
+		this.steps.set(id, step);
+		return step;
+	}
+
+	onToolResult(id: string, ok: boolean, content: string): AgentStep | undefined {
+		const existing = this.steps.get(id);
+		if (!existing) {
+			return undefined;
+		}
+		const step: AgentStep = {
+			...existing,
+			status: ok ? "ok" : "error",
+			result: truncateStepPayloadText(content, AGENT_STEP_RESULT_MAX_CHARS),
+			finishedAt: Date.now(),
+		};
+		this.steps.set(id, step);
+		return step;
+	}
+
+	snapshot(): AgentStep[] {
+		return [...this.steps.values()].map((step) => ({ ...step }));
+	}
 }
 
 export { ChatWebviewMessage, parseChatWebviewMessage };
@@ -890,6 +941,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 
 		const requestStartedAt = Date.now();
 		let userMessageAdded = false;
+		// Declared outside the try block so the catch path can still persist the
+		// steps of an interrupted agent run.
+		const agentStepTracker = new AgentStepTracker();
 		try {
 			let config = await loadEnvironment(this.context);
 			if (requestController.signal.aborted) {
@@ -1011,6 +1065,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					mode: request.mode,
 					loadFullActiveFileForReview,
 					contextTruncated,
+					agentStepTracker,
 				});
 				answer = result.answer;
 				agentUsage = result.usage;
@@ -1059,6 +1114,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const modelMeta = getModels().find((model) => model.code === config.model);
 			const runEdits = this.getPendingEdits(requestSessionId);
 			const totals = request.mode === "agent" ? runEdits.getTotals() : undefined;
+			const liveAgentSteps = agentStepTracker.snapshot();
 			const assistantMetadata = buildAssistantMetadata({
 				now: new Date(),
 				durationMilliseconds,
@@ -1085,6 +1141,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						}
 					: undefined,
 				readFiles: agentReadFiles,
+				// The persisted copy is trimmed by buildAssistantMetadata (storage budget),
+				// the live webview event below keeps the full step payloads.
+				agentSteps: liveAgentSteps,
 			});
 			this.sessions.appendMessage(requestSessionId, {
 				role: "assistant",
@@ -1100,7 +1159,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					role: "assistant",
 					text: answer,
 					loading: false,
-					metadata: assistantMetadata,
+					metadata: liveAgentSteps.length
+						? { ...assistantMetadata, agentSteps: liveAgentSteps }
+						: assistantMetadata,
 				});
 			}
 			this.output.logInfo(
@@ -1120,8 +1181,27 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				requestController.signal.aborted ||
 				(error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError"))
 			) {
-				this.sessions.markLastMessageCancelled(requestSessionId, "user");
+				// Steps executed before the cancellation are kept in the history, but only
+				// when the user message they belong to was persisted; otherwise the marker
+				// would land on a foreign (previous) message.
+				if (userMessageAdded) {
+					this.sessions.markLastMessageCancelled(requestSessionId, "user", agentStepTracker.snapshot());
+				} else {
+					const droppedSteps = agentStepTracker.snapshot();
+					if (droppedSteps.length > 0) {
+						this.output.logInfo(
+							`Dropped ${droppedSteps.length} agent step(s): the request was cancelled before ` +
+								`the user message was persisted (session ${requestSessionId}).`,
+						);
+					}
+				}
 				this.postSessionSummaries();
+				if (isActiveRequestSession) {
+					// The webview dropped its live run UI on `loading: false`, so the
+					// transcript is re-hydrated to show the steps of the interrupted run
+					// from the persisted message metadata instead of an empty bubble.
+					this.postHydratedState();
+				}
 				return;
 			}
 			if (userMessageAdded) {
@@ -1408,6 +1488,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		mode: "agent" | "agent-readonly";
 		loadFullActiveFileForReview: boolean;
 		contextTruncated: boolean;
+		agentStepTracker: AgentStepTracker;
 	}): Promise<{
 		answer: string;
 		usage?: ReturnType<BegetAiService["getLastUsage"]>;
@@ -1460,6 +1541,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			requestPathApproval: (relPath, reason, diff, toolName) =>
 				this.approvals.requestPathApproval(relPath, reason, diff, args.requestSessionId, toolName),
 			onEvent: (event) => {
+				// Steps are recorded before the active-session guard so a background run
+				// still persists its step list with the assistant message.
+				if (event.type === "tool_call") {
+					args.agentStepTracker.onToolCall(event.id, event.name, event.args);
+				} else if (event.type === "tool_result") {
+					args.agentStepTracker.onToolResult(event.id, event.ok, event.content);
+				}
 				if (this.sessions.activeSession?.id !== args.requestSessionId) {
 					return;
 				}
@@ -1480,7 +1568,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						phase: "call",
 						id: event.id,
 						name: event.name,
-						args: truncateTextByTokens(event.args, 120),
+						args: truncateStepPayloadText(event.args, AGENT_STEP_ARGS_MAX_CHARS),
 					});
 				} else if (event.type === "tool_result") {
 					this.bridge.post({
@@ -1488,7 +1576,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 						phase: "result",
 						id: event.id,
 						ok: event.ok,
-						content: truncateTextByTokens(event.content, 200),
+						content: truncateStepPayloadText(event.content, AGENT_STEP_RESULT_MAX_CHARS),
 					});
 				} else if (event.type === "permission_denied") {
 					this.bridge.post({

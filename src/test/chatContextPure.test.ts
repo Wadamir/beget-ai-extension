@@ -16,7 +16,15 @@ import {
 	parsePathWithLineRange,
 	resolveEditorContextTarget,
 } from "../utils/chatContextPure";
-import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
+import {
+	buildAssistantMetadata,
+	calculateRequestCostRoubles,
+	trimAgentStepsForStorage,
+} from "../utils/chatMetadataPure";
+import {
+	AGENT_STEP_PERSISTED_FIELD_MAX_CHARS,
+	AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS,
+} from "../config/limits";
 import { stripRelativePrefix, toPosixPath } from "../utils/paths";
 import {
 	AGENT_READONLY_SYSTEM_PROMPT,
@@ -276,6 +284,73 @@ test("buildAssistantMetadata assembles cost, edits and read files", () => {
 	assert.equal(metadata.duration, "1.25 s");
 	assert.equal(metadata.editedFiles?.filesCount, 1);
 	assert.deepEqual(metadata.readFiles, ["src/a.ts"]);
+});
+
+test("buildAssistantMetadata keeps agent steps for both agent modes and bounds the stored payload", () => {
+	const longPayload = "x".repeat(AGENT_STEP_PERSISTED_FIELD_MAX_CHARS * 2);
+	const steps = [
+		{
+			id: "call-1",
+			name: "read_file",
+			args: longPayload,
+			result: longPayload,
+			status: "ok" as const,
+			startedAt: 1,
+			finishedAt: 2,
+		},
+		{
+			id: "call-2",
+			name: "search_text",
+			args: longPayload,
+			result: longPayload,
+			status: "ok" as const,
+			startedAt: 3,
+			finishedAt: 4,
+		},
+	];
+
+	const trimmed = trimAgentStepsForStorage(steps);
+	assert.equal(trimmed.length, 2);
+	// Single fields are capped first.
+	assert.equal(trimmed[0]?.args?.length, AGENT_STEP_PERSISTED_FIELD_MAX_CHARS);
+	// The whole list is capped afterwards, oldest payloads are dropped but the
+	// step identity, status and timing survive.
+	const stored = trimmed.reduce(
+		(sum, step) => sum + (step.args?.length ?? 0) + (step.result?.length ?? 0),
+		0,
+	);
+	assert.ok(stored <= AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS);
+	assert.equal(trimmed[0]?.name, "read_file");
+	assert.equal(trimmed[0]?.status, "ok");
+	// The source steps are never mutated.
+	assert.equal(steps[0]?.result, longPayload);
+
+	for (const mode of ["agent", "agent-readonly"] as const) {
+		const metadata = buildAssistantMetadata({
+			now: new Date("2026-01-02T03:04:05.000Z"),
+			durationMilliseconds: 10,
+			mode,
+			modelName: "DeepSeek",
+			modelCode: "deepseek",
+			priceNotSetLabel: "Price not set",
+			durationLabel: "0.01 s",
+			agentSteps: steps,
+		});
+		assert.equal(metadata.agentSteps?.length, 2);
+		assert.equal(metadata.agentSteps?.[0]?.result?.length, AGENT_STEP_PERSISTED_FIELD_MAX_CHARS);
+	}
+
+	const withoutSteps = buildAssistantMetadata({
+		now: new Date("2026-01-02T03:04:05.000Z"),
+		durationMilliseconds: 10,
+		mode: "agent",
+		modelName: "DeepSeek",
+		modelCode: "deepseek",
+		priceNotSetLabel: "Price not set",
+		durationLabel: "0.01 s",
+		agentSteps: [],
+	});
+	assert.equal("agentSteps" in withoutSteps, false);
 });
 
 test("calculateRequestCostRoubles handles missing or invalid pricing", () => {

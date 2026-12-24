@@ -9,8 +9,11 @@
  * No VS Code APIs are used here, which keeps the module trivially testable.
  */
 
-import type { ChatMode } from "../chat/chatTypes";
-import type { ChatMessageMetadata } from "../chat/chatTypes";
+import type { AgentStep, ChatMode, ChatMessageMetadata } from "../chat/chatTypes";
+import {
+	AGENT_STEP_PERSISTED_FIELD_MAX_CHARS,
+	AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS,
+} from "../config/limits";
 
 export interface RequestUsage {
 	readonly promptTokens: number;
@@ -48,6 +51,8 @@ export interface AssistantMetadataOptions {
 		readonly files: readonly PendingEditedFile[];
 	};
 	readonly readFiles?: readonly string[];
+	/** Collected tool steps of the agent run (both agent and agent-readonly modes). */
+	readonly agentSteps?: readonly AgentStep[];
 }
 
 function formatRoubles(value: number): string {
@@ -102,6 +107,65 @@ export function calculateRequestCostRoubles(
 	return Number.isFinite(cost) ? cost : undefined;
 }
 
+function truncateCodePoints(value: string, limit: number): string {
+	const points = Array.from(value);
+	return points.length > limit ? points.slice(0, limit).join("") : value;
+}
+
+function stepPayloadLength(step: AgentStep): number {
+	return (step.args?.length ?? 0) + (step.result?.length ?? 0);
+}
+
+/**
+ * Bounds the tool steps that are written to the chat state.
+ *
+ * The live webview event keeps the full (already bounded) payloads, while the
+ * persisted copy is shortened twice: every `args`/`result` is capped by
+ * AGENT_STEP_PERSISTED_FIELD_MAX_CHARS and the whole list by
+ * AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS. When the total budget is exceeded the
+ * oldest steps lose their payloads first (results before arguments), but keep
+ * name, status and timing, so the step list still renders in the history.
+ */
+export function trimAgentStepsForStorage(steps: readonly AgentStep[]): AgentStep[] {
+	const trimmed = steps.map((step) => {
+		const copy: AgentStep = { ...step };
+		if (typeof copy.args === "string") {
+			copy.args = truncateCodePoints(copy.args, AGENT_STEP_PERSISTED_FIELD_MAX_CHARS);
+		}
+		if (typeof copy.result === "string") {
+			copy.result = truncateCodePoints(copy.result, AGENT_STEP_PERSISTED_FIELD_MAX_CHARS);
+		}
+		return copy;
+	});
+
+	let total = trimmed.reduce((sum, step) => sum + stepPayloadLength(step), 0);
+	for (
+		let index = 0;
+		index < trimmed.length && total > AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS;
+		index += 1
+	) {
+		const step = trimmed[index];
+		if (!step || step.result === undefined) {
+			continue;
+		}
+		total -= step.result.length;
+		trimmed[index] = { ...step, result: undefined };
+	}
+	for (
+		let index = 0;
+		index < trimmed.length && total > AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS;
+		index += 1
+	) {
+		const step = trimmed[index];
+		if (!step || step.args === undefined) {
+			continue;
+		}
+		total -= step.args.length;
+		trimmed[index] = { ...step, args: undefined };
+	}
+	return trimmed;
+}
+
 export function buildAssistantMetadata(options: AssistantMetadataOptions): ChatMessageMetadata {
 	const cost = calculateRequestCostRoubles(options.usage, options.pricing);
 	const metadata: ChatMessageMetadata = {
@@ -125,6 +189,10 @@ export function buildAssistantMetadata(options: AssistantMetadataOptions): ChatM
 	}
 	if (options.mode === "agent" && options.readFiles?.length) {
 		metadata.readFiles = [...options.readFiles];
+	}
+	// Steps are collected for agent and agent-readonly runs, so the mode is not checked here.
+	if (options.agentSteps?.length) {
+		metadata.agentSteps = trimAgentStepsForStorage(options.agentSteps);
 	}
 	return metadata;
 }

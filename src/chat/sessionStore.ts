@@ -8,7 +8,8 @@ import {
 	getMaxMessageChars,
 	getMaxMessagesPerSession,
 } from "../config/settings";
-import type { ChatMessageMetadata } from "./chatTypes";
+import type { AgentStep, ChatMessageMetadata } from "./chatTypes";
+import { trimAgentStepsForStorage } from "../utils/chatMetadataPure";
 import {
 	MAX_AGENT_ITERATIONS_SETTING,
 	MIN_AGENT_ITERATIONS,
@@ -209,7 +210,7 @@ export class SessionStore implements vscode.Disposable {
 			...message,
 			content: this.truncateCodePoints(message.content, this.maxMessageChars),
 			createdAt: typeof message.createdAt === "number" ? message.createdAt : Date.now(),
-			metadata: message.metadata ? { ...message.metadata } : undefined,
+			metadata: this.normalizeMetadata(message.metadata),
 			context: message.context ? { ...message.context } : undefined,
 		};
 		session.messages.push(normalizedMessage);
@@ -243,7 +244,11 @@ export class SessionStore implements vscode.Disposable {
 		}
 	}
 
-	markLastMessageCancelled(sessionId: string, role: ChatMessage["role"]): void {
+	markLastMessageCancelled(
+		sessionId: string,
+		role: ChatMessage["role"],
+		agentSteps?: readonly AgentStep[],
+	): void {
 		if (this.disposed) {
 			return;
 		}
@@ -253,6 +258,11 @@ export class SessionStore implements vscode.Disposable {
 			return;
 		}
 		message.metadata = { ...message.metadata, cancelled: true };
+		// An interrupted agent run still keeps the steps it executed, so the
+		// history shows them after a reload; the storage budget is re-applied here.
+		if (agentSteps?.length) {
+			message.metadata.agentSteps = trimAgentStepsForStorage(agentSteps);
+		}
 		session.updatedAt = Date.now();
 		this.scheduleSave();
 	}
@@ -421,6 +431,22 @@ export class SessionStore implements vscode.Disposable {
 		return `${title}…`;
 	}
 
+	/**
+	 * Copies message metadata and re-applies the agent step storage budget.
+	 * New assistant messages are already trimmed by buildAssistantMetadata, but
+	 * legacy sessions may still carry unbounded payloads.
+	 */
+	private normalizeMetadata(metadata?: ChatMessageMetadata): ChatMessageMetadata | undefined {
+		if (!metadata) {
+			return undefined;
+		}
+		const copy: ChatMessageMetadata = { ...metadata };
+		if (copy.agentSteps?.length) {
+			copy.agentSteps = trimAgentStepsForStorage(copy.agentSteps);
+		}
+		return copy;
+	}
+
 	private truncateCodePoints(value: string, limit: number): string {
 		const points = Array.from(value);
 		return points.length > limit ? points.slice(0, limit).join("") : value;
@@ -431,7 +457,7 @@ export class SessionStore implements vscode.Disposable {
 			...session,
 			messages: session.messages.map((message) => ({
 				...message,
-				metadata: message.metadata ? { ...message.metadata } : undefined,
+				metadata: this.normalizeMetadata(message.metadata),
 				context: message.context ? { ...message.context } : undefined,
 			})),
 		};

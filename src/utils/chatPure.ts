@@ -145,6 +145,28 @@ export function truncateTextByTokens(text: string, maxTokens: number): string {
 	return `${characters.slice(0, low).join("")}${marker}`;
 }
 
+/** Marker appended by truncateStepPayloadText. */
+export const STEP_PAYLOAD_TRUNCATION_MARKER = "\n[truncated]";
+
+/**
+ * Hard character cut for agent step payloads (args / result).
+ *
+ * The host bounds every payload before posting it to the webview and the
+ * webview bounds it again on receipt, so the helper must be idempotent: an
+ * already bounded string is returned unchanged and the marker appears once.
+ */
+export function truncateStepPayloadText(text: string, maxChars: number): string {
+	if (maxChars <= 0) {
+		return "";
+	}
+	const characters = Array.from(text);
+	if (characters.length <= maxChars) {
+		return text;
+	}
+	const budget = Math.max(0, maxChars - STEP_PAYLOAD_TRUNCATION_MARKER.length);
+	return `${characters.slice(0, budget).join("")}${STEP_PAYLOAD_TRUNCATION_MARKER}`;
+}
+
 export function truncateSessionTitle(title: string): string {
 	const points = Array.from(title.replace(/\s+/g, " ").trim());
 	return points.length <= 120 ? points.join("") : `${points.slice(0, 119).join("")}…`;

@@ -15,7 +15,14 @@
         normalizeFontSize,
         normalizeFontFamily,
     } = core;
-    const { SCROLL_NEAR_BOTTOM_PX, MAX_VISIBLE_LINES, ALLOWED_REASONING_EFFORTS } = core.constants;
+    const {
+        SCROLL_NEAR_BOTTOM_PX,
+        MAX_VISIBLE_LINES,
+        ALLOWED_REASONING_EFFORTS,
+        AGENT_STEP_ARGS_MAX_CHARS,
+        AGENT_STEP_RESULT_MAX_CHARS,
+        AGENT_STEPS_TOTAL_MAX_CHARS,
+    } = core.constants;
 
 
     const modelSelect = document.getElementById("modelSelect");
@@ -55,6 +62,134 @@
     const messages = document.getElementById("messages");
     const loading = document.getElementById("loading");
     let agentStatusElement = null;
+    // Live step list for the running agent request: same shape as the persisted
+    // metadata.agentSteps, so rendererApi.renderAgentSteps can be reused for it.
+    let liveAgentSteps = new Map();
+    let liveAgentStepsElement = null;
+
+    // Hard character cut mirroring the host-side truncateStepPayloadText helper.
+    // The payload arrives already bounded, so the length check uses code points
+    // and a second pass is a no-op: the marker is never appended twice.
+    function truncateLiveStepText(text, maxChars) {
+        if (typeof text !== "string") return "";
+        const characters = Array.from(text);
+        if (characters.length <= maxChars) return text;
+        const marker = "\n[truncated]";
+        return `${characters.slice(0, Math.max(0, maxChars - marker.length)).join("")}${marker}`;
+    }
+
+    // Approximate rendered size of a single step (header + payloads).
+    function liveStepChars(step) {
+        return String(step.name || "").length + String(step.args || "").length + String(step.result || "").length;
+    }
+
+    // Enforces the total budget of the live list: the newest steps win, the
+    // step that is currently being processed is never dropped.
+    function trimLiveAgentSteps(keepId) {
+        let total = 0;
+        for (const step of liveAgentSteps.values()) total += liveStepChars(step);
+        for (const id of [...liveAgentSteps.keys()]) {
+            if (total <= AGENT_STEPS_TOTAL_MAX_CHARS) break;
+            if (id === keepId) continue;
+            total -= liveStepChars(liveAgentSteps.get(id));
+            liveAgentSteps.delete(id);
+        }
+    }
+
+    // Accumulates the live agentTool events into a renderable step list.
+    function appendLiveAgentStep(message) {
+        const id = String(message.id || "");
+        if (!id) return;
+        const previous = liveAgentSteps.get(id);
+        const step = previous ? { ...previous } : { id, name: String(message.name || "") };
+        if (message.phase === "call") {
+            step.name = String(message.name || "");
+            step.args = truncateLiveStepText(message.args, AGENT_STEP_ARGS_MAX_CHARS);
+            step.status = "running";
+        } else {
+            step.status = message.ok ? "ok" : "error";
+            step.result = truncateLiveStepText(message.content, AGENT_STEP_RESULT_MAX_CHARS);
+        }
+        liveAgentSteps.set(id, step);
+        trimLiveAgentSteps(id);
+        const details = rendererApi.renderAgentSteps({ agentSteps: [...liveAgentSteps.values()] });
+        if (!details) return;
+        // The renderer rebuilds the list element on every tool event, so the
+        // collapsed state has to be carried over explicitly. Only the first list of
+        // a run is expanded automatically: a list the user collapsed stays closed.
+        if (liveAgentStepsElement) {
+            details.open = liveAgentStepsElement.open;
+        } else {
+            details.open = true;
+        }
+        liveAgentStepsElement = details;
+        anchorLiveAgentSteps(details);
+    }
+
+    // The live step list belongs to the streaming assistant bubble; the transcript
+    // is only a fallback for the case when the bubble does not exist yet.
+    function anchorLiveAgentSteps(details) {
+        const slot = rendererApi.getStreamingSlot("agent-steps-slot");
+        if (slot) {
+            slot.replaceChildren(details);
+            return;
+        }
+        // appendChild both moves a detached node and re-parents a connected one, so
+        // repeated updates never duplicate the list.
+        messages.appendChild(details);
+    }
+
+    // The status line is a transient element: it must never survive the request
+    // it belongs to, otherwise a stale label stays above the transcript.
+    function clearAgentStatus() {
+        if (agentStatusElement) {
+            agentStatusElement.remove();
+            agentStatusElement = null;
+        }
+    }
+
+    function getAgentStatusElement() {
+        if (!agentStatusElement) {
+            agentStatusElement = document.createElement("div");
+            agentStatusElement.className = "agent-status";
+        }
+        // Re-anchor after a full transcript re-render dropped the transient node,
+        // preferring the status slot of the streaming assistant bubble.
+        if (!agentStatusElement.isConnected) {
+            const slot = rendererApi.getStreamingSlot("agent-status-slot");
+            if (slot) {
+                slot.replaceChildren(agentStatusElement);
+            } else {
+                messages.appendChild(agentStatusElement);
+            }
+        }
+        return agentStatusElement;
+    }
+
+    // Called by the renderer when the streaming bubble is created: the transient
+    // run UI is moved from the transcript into the freshly created slots.
+    function reanchorLiveRunUi() {
+        // Lookup only, never creation: this callback fires from inside the bubble
+        // factory, so getStreamingSlot() here would re-enter it (a slot without a
+        // bubble implicitly creates one) and recurse.
+        if (agentStatusElement) {
+            const statusSlot = rendererApi.getExistingStreamingSlot("agent-status-slot");
+            if (statusSlot) statusSlot.replaceChildren(agentStatusElement);
+        }
+        if (liveAgentStepsElement) {
+            const stepsSlot = rendererApi.getExistingStreamingSlot("agent-steps-slot");
+            if (stepsSlot) stepsSlot.replaceChildren(liveAgentStepsElement);
+        }
+    }
+
+    function resetLiveAgentSteps() {
+        liveAgentSteps = new Map();
+        clearAgentStatus();
+        if (liveAgentStepsElement) {
+            liveAgentStepsElement.remove();
+            liveAgentStepsElement = null;
+        }
+    }
     const pendingEditsPanel = document.getElementById("pendingEditsPanel");
     const pendingEditsToggle = document.getElementById("pendingEditsToggle");
     const pendingEditsChevron = document.getElementById("pendingEditsChevron");
@@ -145,6 +280,7 @@
         callbacks: {
             scrollToBottomIfNear,
             scrollChatToBottom,
+            onStreamingAssistantCreated: reanchorLiveRunUi,
         },
     });
 
@@ -889,6 +1025,10 @@
                     ? message.activeChatMode
                     : "ask";
             setActiveMode(hydratedMode);
+            resetLiveAgentSteps();
+            // The transcript is rebuilt from scratch, so the reference to the
+            // streaming bubble would point at a detached node afterwards.
+            rendererApi.clearStreamingAssistant();
             messages.replaceChildren();
             for (const historyMessage of message.messages || []) {
                 if (historyMessage.role === "user" || historyMessage.role === "assistant") {
@@ -900,44 +1040,39 @@
         if (message.type === "loading") {
             isLoading = message.loading;
             if (message.loading) {
+                resetLiveAgentSteps();
                 loading.style.display = "flex";
                 startLoadingIndicator();
             } else {
                 stopLoadingIndicator();
                 loading.style.display = "none";
+                // A finished request must not leave its transient run UI behind:
+                // the persisted metadata, the hydrated transcript or the error card
+                // renders the final state instead of a stale "running" step list.
+                resetLiveAgentSteps();
             }
             syncSendState();
             scrollChatToBottom();
         }
         if (message.type === "agentStatus") {
-            if (!agentStatusElement) {
-                agentStatusElement = document.createElement("div");
-                agentStatusElement.className = "agent-status";
-                messages.appendChild(agentStatusElement);
-            }
-            agentStatusElement.textContent = String(message.text || "");
+            getAgentStatusElement().textContent = String(message.text || "");
             scrollChatToBottom();
         }
         if (message.type === "toolPermissionRequest") {
             rendererApi.renderToolPermissionCard(message);
         }
         if (message.type === "agentTool") {
-            if (!agentStatusElement) {
-                agentStatusElement = document.createElement("div");
-                agentStatusElement.className = "agent-status";
-                messages.appendChild(agentStatusElement);
-            }
-            const label =
-                message.phase === "call"
-                    ? `${t("agentCalling", "Calling")} ${String(message.name || "")}`
-                    : `${message.ok ? t("agentFinished", "Finished") : t("agentFailed", "Failed")
-                    } ${String(message.name || "")}`;
-            agentStatusElement.textContent = label;
+            // The live step list already renders the call together with its state,
+            // so the status line is not touched here: a single call is shown once.
+            appendLiveAgentStep(message);
             scrollChatToBottom();
         }
         if (message.type === "message") {
             rendererApi.clearStreamingAssistant();
             rendererApi.clearAllToolPermissionCards();
+            // The final message carries the persisted step list in its metadata,
+            // so the live list is dropped to avoid showing the steps twice.
+            resetLiveAgentSteps();
             rendererApi.addMessage(message.role, message.text, false, message.metadata);
             scrollChatToBottom();
         }
@@ -1045,6 +1180,12 @@
                 pendingReasoningTimer = null;
                 saveReasoningEffortState(state.activeReasoningEffort);
             }
+            // The transient run UI must not survive the failed request, otherwise
+            // the status line and the live steps stay next to the error message.
+            resetLiveAgentSteps();
+            // A partially streamed bubble is stale as well: the error card below
+            // is the final answer of the failed request.
+            rendererApi.clearStreamingAssistant();
             rendererApi.addMessage("assistant", message.text, true);
             scrollChatToBottom();
         }

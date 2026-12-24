@@ -6,6 +6,9 @@
 - Added explicit `list_files` validation for workspace-relative `dir` values and rejection of absolute or parent traversal paths.
 - Made `list_files` treat `"."`, `"./"`, and `".//"` as root-directory requests without a directory filter.
 - Added normalization and invalid-path coverage for `list_files` and workspace subpaths.
+- Fixed the transient Agent status line leaking into the transcript after a request finished.
+- Moved the Agent run status and live step list into dedicated slots of the streaming bubble, including runs that report a tool call before the first chunk.
+- Kept a collapsed live step list collapsed for the rest of the run instead of re-expanding it on every tool event.
 
 ## 2.2.24
 

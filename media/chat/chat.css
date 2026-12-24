@@ -387,6 +387,201 @@ body.sessions-open .limit-actions {
     font-size: 11px;
 }
 
+.agent-steps {
+    margin-top: 8px;
+    padding: 4px 7px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    background: var(--vscode-editor-background);
+    font-size: 11px;
+}
+
+.agent-steps>summary {
+    color: var(--vscode-descriptionForeground);
+    cursor: pointer;
+}
+
+.agent-steps-list {
+    max-height: 260px;
+    overflow-y: auto;
+    margin-top: 4px;
+}
+
+.agent-steps-more {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    padding: 3px 6px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 5px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.agent-steps-more:hover {
+    color: var(--vscode-foreground);
+}
+
+.agent-step {
+    padding: 4px 0;
+    border-top: 1px solid var(--vscode-panel-border);
+}
+
+.agent-step:first-child {
+    border-top: 0;
+}
+
+/* Each step is a collapsible block with the header acting as its summary. */
+.agent-step>summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+/* The native marker is replaced by an explicit chevron, because the summary is
+   laid out as a flex row and would otherwise lose its disclosure triangle. */
+.agent-step>summary::-webkit-details-marker {
+    display: none;
+}
+
+.agent-step>summary::before {
+    content: "▸";
+    flex: 0 0 auto;
+    color: var(--vscode-descriptionForeground);
+}
+
+.agent-step[open]>summary::before {
+    content: "▾";
+}
+
+.agent-steps-summary {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.agent-steps-failed {
+    color: var(--vscode-errorForeground);
+}
+
+.agent-steps-running {
+    color: var(--vscode-descriptionForeground);
+}
+
+.agent-step-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.agent-step-title {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.agent-step-name {
+    flex: 0 0 auto;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.agent-step-tool {
+    flex: 0 0 auto;
+    color: var(--vscode-descriptionForeground);
+    font-family: var(--vscode-editor-font-family);
+    font-size: 0.9em;
+    opacity: 0.75;
+}
+
+.agent-step-hint {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--vscode-descriptionForeground);
+    font-family: var(--vscode-editor-font-family);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-step-meta {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.agent-step-duration {
+    flex: 0 0 auto;
+    color: var(--vscode-descriptionForeground);
+    opacity: 0.8;
+}
+
+.agent-step-status {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.agent-step-status-icon {
+    flex: 0 0 auto;
+    font-family: var(--vscode-editor-font-family);
+}
+
+.agent-step.ok .agent-step-status {
+    color: var(--vscode-charts-green);
+}
+
+.agent-step.error .agent-step-status {
+    color: var(--vscode-errorForeground);
+}
+
+.agent-step-payload {
+    margin-top: 3px;
+}
+
+.agent-step-payload>summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--vscode-descriptionForeground);
+    cursor: pointer;
+}
+
+.agent-step-payload-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Small copy affordance next to the payload label; it never toggles the block. */
+.agent-step-payload>summary .copy-btn {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+}
+
+.agent-step-payload>pre {
+    max-height: 160px;
+    overflow: auto;
+    margin: 3px 0 0;
+    padding: 5px;
+    border-radius: 5px;
+    background: var(--vscode-textCodeBlock-background);
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .copy-btn {
     width: 26px;
     height: 26px;
@@ -562,6 +757,25 @@ button.secondary {
     color: var(--vscode-descriptionForeground);
     background: var(--vscode-editor-background);
     font-size: 11px;
+}
+
+/* Slots of the transient run UI inside the streaming assistant bubble. An empty
+   slot must not consume vertical space, so the bubble looks unchanged until the
+   first status text or tool step arrives. */
+.message.assistant .agent-status-slot:empty,
+.message.assistant .agent-steps-slot:empty {
+    display: none;
+}
+
+.message.assistant .agent-steps-slot {
+    margin-bottom: 6px;
+}
+
+/* The persisted step list sits above the answer text, so its spacing flips from
+   top to bottom to keep the bubble visually balanced. */
+.message.assistant>.agent-steps {
+    margin-top: 0;
+    margin-bottom: 6px;
 }
 
 .tool-permission-card {

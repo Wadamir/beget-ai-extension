@@ -2,7 +2,12 @@ import * as fs from "fs";
 import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { getChatConfiguration } from "./chatView";
-import { SEARCH_DEBOUNCE_MS } from "../../config/limits";
+import {
+	AGENT_STEP_ARGS_MAX_CHARS,
+	AGENT_STEP_RESULT_MAX_CHARS,
+	AGENT_STEPS_TOTAL_MAX_CHARS,
+	SEARCH_DEBOUNCE_MS,
+} from "../../config/limits";
 
 export function createNonce(): string {
 	return crypto
@@ -58,6 +63,9 @@ export function buildChatHtml(context: vscode.ExtensionContext, webview: vscode.
 		.replaceAll("{{MAX_TOKENS}}", String(chat.maxTokens))
 		.replaceAll("{{MAX_CONTEXT_TOKENS}}", String(chat.maxContextTokens))
 		.replaceAll("{{MAX_AGENT_ITERATIONS}}", String(chat.maxAgentIterations))
-		.replaceAll("{{SEARCH_DEBOUNCE_MS}}", String(SEARCH_DEBOUNCE_MS));
+		.replaceAll("{{SEARCH_DEBOUNCE_MS}}", String(SEARCH_DEBOUNCE_MS))
+		.replaceAll("{{AGENT_STEP_ARGS_MAX_CHARS}}", String(AGENT_STEP_ARGS_MAX_CHARS))
+		.replaceAll("{{AGENT_STEP_RESULT_MAX_CHARS}}", String(AGENT_STEP_RESULT_MAX_CHARS))
+		.replaceAll("{{AGENT_STEPS_TOTAL_MAX_CHARS}}", String(AGENT_STEPS_TOTAL_MAX_CHARS));
 	return html;
 }
