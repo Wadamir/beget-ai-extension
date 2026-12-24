@@ -1261,7 +1261,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.postHydratedState();
 				}
 				return;
-			}/Users/xdomus/Library/Group Containers/group.com.apple.notes/Accounts/052504FE-EFFF-4EEC-9F6A-F2170D65EB58/Media/BCC97AD3-D1A3-4BC7-96D9-BAB1606128FF/1_DAA19545-EF89-49C1-A9D5-F32F20098D4F/Pasted Graphic.png
+			}
 			if (userMessageAdded) {
 				this.sessions.removeLastMessage(requestSessionId, "user");
 			}

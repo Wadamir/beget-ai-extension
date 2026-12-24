@@ -10,6 +10,5 @@ src/**
 out/test/**
 **/*.map
 **/*.ts
-Pasted Graphic.png
 out/**
 node_modules/**
