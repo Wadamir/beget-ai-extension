@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.30
+
+- Added localized Agent action labels for `read_file`, `propose_edit`, `get_diagnostics`, `list_files`, `search_text`, and `request_budget_increase`.
+- Rendered the localized action name in the live step header while keeping the raw tool name as a secondary mono label for log correlation.
+- Replaced raw JSON argument dumps for structurally unknown tool calls with a localized workspace hint.
+- Closed the live Agent step cloud stage: transient status line, dedicated bubble slots, and collapsed-state persistence are covered by tests.
+
 ## 2.2.26
 
 - Unified workspace path normalization for POSIX separators, relative prefixes, duplicate separators, and internal `./` segments.
