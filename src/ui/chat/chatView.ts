@@ -53,7 +53,6 @@ import {
 	classifyContextBlockReason,
 	formatActiveFileBlock,
 	buildRequestMessages,
-	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
 	isSupersededRequest,
 } from "../../utils/chatContextPure";
@@ -66,7 +65,7 @@ import {
 	maskGitCredentials,
 	parseGitIgnoreRules,
 } from "../../utils/contextSecurity";
-import { classifyPath } from "../../utils/pathPolicy";
+import { classifyPath, toPosixPath } from "../../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import type { ChatMode } from "../../chat/chatTypes";
 import { ChatSessionSummary, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
@@ -635,7 +634,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 				for (const uri of selected) {
 					try {
-						const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+						const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 						if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
 							continue;
 						}
@@ -664,7 +663,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				}
 				for (const uri of selected) {
 					try {
-						const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+						const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 						await vscode.workspace.fs.stat(uri);
 						const id = makeAttachmentId("folder", uri);
 						this.attachments.set(id, {
@@ -701,7 +700,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		for (const uri of gitIgnoreFiles) {
 			try {
 				const bytes = await vscode.workspace.fs.readFile(uri);
-				const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+				const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 				const baseDir = path.posix.dirname(relPath) === "." ? "" : path.posix.dirname(relPath);
 				rules.push(...parseGitIgnoreRules(Buffer.from(bytes).toString("utf8"), baseDir));
 			} catch {
@@ -954,7 +953,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			const contextReference =
 				target && codeContext && !activeFileWasNotLoaded
 					? {
-							filePath: normalizeRelativePath(vscode.workspace.asRelativePath(target.document.uri, false)),
+							filePath: toPosixPath(vscode.workspace.asRelativePath(target.document.uri, false)),
 							startLine: target.selection.isEmpty ? 1 : target.selection.start.line + 1,
 							endLine: target.selection.isEmpty
 								? target.document.lineCount
@@ -1164,7 +1163,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		let relPath = "";
 
 		if (target) {
-			relPath = normalizeRelativePath(vscode.workspace.asRelativePath(target.document.uri, false));
+			relPath = toPosixPath(vscode.workspace.asRelativePath(target.document.uri, false));
 			try {
 				const gitIgnoreRules = await this.loadGitIgnoreRules();
 				const stat = await vscode.workspace.fs.stat(target.document.uri);
@@ -1389,12 +1388,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		if (loadFullActiveFileForReview) {
 			const target = this.editorContext.getLastTextTarget();
 			if (target && !this.editorContext.isTargetBlocked(target) && target.selection.isEmpty) {
-				paths.add(normalizeRelativePath(vscode.workspace.asRelativePath(target.document.uri, false)));
+				paths.add(toPosixPath(vscode.workspace.asRelativePath(target.document.uri, false)));
 			}
 		}
 		for (const attachment of this.attachments.values()) {
 			if (attachment.kind === "file") {
-				paths.add(normalizeRelativePath(attachment.relPath));
+				paths.add(toPosixPath(attachment.relPath));
 			}
 		}
 		return [...paths];
@@ -1570,7 +1569,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				);
 				const suffix = `/${normalizedPath}`;
 				for (const uri of matches) {
-					const relativePath = normalizeRelativePath(vscode.workspace.asRelativePath(uri));
+					const relativePath = toPosixPath(vscode.workspace.asRelativePath(uri));
 					if (relativePath === normalizedPath || `/${relativePath}`.endsWith(suffix)) {
 						try {
 							const document = await vscode.workspace.openTextDocument(uri);

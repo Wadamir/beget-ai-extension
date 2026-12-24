@@ -1,4 +1,5 @@
 import { REVIEW_LOCALIZATION } from "../config/localizationPure";
+import { toPosixPath } from "./pathPolicy";
 import {
 	DEFAULT_MAX_AGENT_ITERATIONS,
 	DEFAULT_MAX_MESSAGE_CHARS,
@@ -176,7 +177,7 @@ export function buildSmartSessionTitle(
 	if (!filePath) {
 		return truncateSessionTitle(baseLabel);
 	}
-	const normalizedPath = filePath.replace(/\\/g, "/");
+	const normalizedPath = toPosixPath(filePath);
 	let fileLabel = normalizedPath.split("/").pop()?.trim() || "";
 	if (!fileLabel) {
 		return truncateSessionTitle(baseLabel);

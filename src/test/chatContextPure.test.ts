@@ -12,7 +12,6 @@ import {
 	formatEditorContext,
 	isBinaryExtension,
 	isSupersededRequest,
-	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
 	parsePathWithLineRange,
 	resolveEditorContextTarget,
@@ -92,7 +91,7 @@ test("context formatters preserve attachment and active-file blocks", () => {
 });
 
 test("editor context formatting normalizes paths and selection ranges", () => {
-	assert.equal(normalizeRelativePath("src\\ui/chatView.ts"), "src/ui/chatView.ts");
+	assert.equal(toPosixPath("src\\ui/chatView.ts"), "src/ui/chatView.ts");
 	assert.deepEqual(formatEditorContext("src\\ui\\chatView.ts"), {
 		label: "chatView.ts",
 		fileName: "chatView.ts",

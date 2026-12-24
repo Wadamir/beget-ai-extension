@@ -6,14 +6,13 @@ import {
 	isSensitiveContextPath,
 	maskGitCredentials,
 } from "../../utils/contextSecurity";
-import { classifyPath } from "../../utils/pathPolicy";
+import { classifyPath, toPosixPath } from "../../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import { estimateTextTokens, truncateTextByTokens, type ReviewSource } from "../../utils/chatPure";
 import {
 	countNonTrailingLines,
 	formatAttachmentBlock,
 	isBinaryExtension,
-	normalizeRelativePath,
 } from "../../utils/chatContextPure";
 
 export interface ChatAttachment {
@@ -71,7 +70,7 @@ export async function appendAttachmentsContext({
 				attachmentScanLimit + 1,
 			);
 			for (const uri of found) {
-				const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+				const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 				if (relPath.startsWith(`${attachment.relPath}/`) && classifyPath(relPath, "read") !== "deny") {
 					uris.push(uri);
 				}
@@ -79,7 +78,7 @@ export async function appendAttachmentsContext({
 		}
 
 		for (const uri of uris) {
-			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+			const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 			if (processedFiles.has(relPath)) {
 				continue;
 			}

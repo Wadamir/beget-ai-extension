@@ -1,3 +1,5 @@
+import { toPosixPath } from "./pathPolicy";
+
 export interface GitIgnoreRule {
 	baseDir: string;
 	pattern: string;
@@ -22,7 +24,7 @@ const SENSITIVE_BASENAME_PATTERNS = [
 ];
 
 export function isSensitiveContextPath(relativePath: string): boolean {
-	const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+	const normalized = toPosixPath(relativePath).replace(/^\/+/, "");
 	const segments = normalized.split("/");
 	return segments.some((segment) =>
 		SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(segment)),
@@ -34,7 +36,7 @@ export function maskGitCredentials(text: string): string {
 }
 
 export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRule[] {
-	const normalizedBase = baseDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+	const normalizedBase = toPosixPath(baseDir).replace(/^\/+|\/+$/g, "");
 	const rules: GitIgnoreRule[] = [];
 	for (const rawLine of content.split(/\r?\n/)) {
 		let line = rawLine.trim();
@@ -81,7 +83,7 @@ function globToRegExp(pattern: string): RegExp {
 }
 
 export function isIgnoredByGitIgnore(relativePath: string, rules: GitIgnoreRule[]): boolean {
-	const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+	const normalized = toPosixPath(relativePath).replace(/^\/+/, "");
 	let ignored = false;
 	for (const rule of rules) {
 		let candidate = normalized;

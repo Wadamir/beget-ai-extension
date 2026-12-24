@@ -39,7 +39,7 @@ function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): 
 		const resolved = path.win32.resolve(normalized);
 		return resolved.toLowerCase();
 	}
-	const normalized = inputPath.replace(/\\/g, "/");
+	const normalized = toPosixPath(inputPath);
 	const resolved = path.posix.resolve(normalized);
 	return platform === "darwin" ? resolved.toLowerCase() : resolved;
 }

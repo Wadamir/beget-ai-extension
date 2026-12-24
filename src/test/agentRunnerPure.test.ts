@@ -6,6 +6,7 @@ import test from "node:test";
 import vm from "node:vm";
 import * as agentRunnerPureModule from "../services/agentRunnerPure";
 import * as limitsModule from "../config/limits";
+import { toPosixPath } from "../utils/pathPolicy";
 import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
@@ -39,12 +40,12 @@ function loadRunAgentForTest(): (options: Record<string, unknown>) => Promise<{
 		if (id === "./agentTools") return agentToolsStub;
 		if (id === "./agentRunnerPure") return agentRunnerPureModule;
 		if (id === "../config/limits") return limitsModule;
+		if (id === "../utils/pathPolicy") return { toPosixPath };
 		if (id === "../utils/chatContextPure") {
 			return {
 				normalizeWorkspaceSubpath: (value: unknown) =>
 					typeof value === "string"
-						? value
-								.replace(/\\/g, "/")
+						? toPosixPath(value)
 								.replace(/^\.\/+/, "")
 								.replace(/\/+/g, "/")
 								.replace(/^\/+|\/+$/g, "")
@@ -90,12 +91,48 @@ test("budget increase respects the iteration cap", () => {
 test("decideNextStep covers iteration and tool-call transitions", () => {
 	const cases = [
 		{ callsRemaining: 10, iteration: 1, iterationLimit: 10, used: false, expected: "continue" },
-		{ callsRemaining: 0, iteration: 1, iterationLimit: 10, used: false, expected: "escalate_tool_calls" },
-		{ callsRemaining: 10, iteration: 10, iterationLimit: 10, used: false, expected: "escalate_iterations" },
-		{ callsRemaining: 0, iteration: 10, iterationLimit: 10, used: false, expected: "escalate_tool_calls" },
-		{ callsRemaining: 10, iteration: 10, iterationLimit: 10, used: true, expected: "stop_for_summary" },
-		{ callsRemaining: 0, iteration: 10, iterationLimit: 64, used: true, expected: "stop_for_summary" },
-		{ callsRemaining: 10, iteration: 64, iterationLimit: 64, used: false, expected: "stop_for_summary" },
+		{
+			callsRemaining: 0,
+			iteration: 1,
+			iterationLimit: 10,
+			used: false,
+			expected: "escalate_tool_calls",
+		},
+		{
+			callsRemaining: 10,
+			iteration: 10,
+			iterationLimit: 10,
+			used: false,
+			expected: "escalate_iterations",
+		},
+		{
+			callsRemaining: 0,
+			iteration: 10,
+			iterationLimit: 10,
+			used: false,
+			expected: "escalate_tool_calls",
+		},
+		{
+			callsRemaining: 10,
+			iteration: 10,
+			iterationLimit: 10,
+			used: true,
+			expected: "stop_for_summary",
+		},
+		{
+			callsRemaining: 0,
+			iteration: 10,
+			iterationLimit: 64,
+			used: true,
+			expected: "stop_for_summary",
+		},
+		{
+			callsRemaining: 10,
+			iteration: 64,
+			iterationLimit: 64,
+			used: false,
+			expected: "stop_for_summary",
+		},
 	] as const;
 
 	for (const entry of cases) {

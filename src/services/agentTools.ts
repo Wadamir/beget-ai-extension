@@ -30,6 +30,7 @@ import {
 	PathAccessMode,
 	resolveEditApprovalReason,
 	shouldConfirmEdit,
+	toPosixPath,
 	validateRealTarget,
 } from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
@@ -48,7 +49,6 @@ import {
 	applyAppendText,
 	applySearchReplaceText,
 	formatNotFoundPathHint,
-	normalizeRelativePath,
 	normalizeWorkspaceSubpath,
 	parsePathWithLineRange,
 } from "../utils/chatContextPure";
@@ -501,8 +501,7 @@ const listFiles: AgentTool = {
 			EXCLUDED_WORKSPACE_GLOB,
 			limit * 4,
 		);
-		const dir =
-			typeof args.dir === "string" ? args.dir.replace(/\\/g, "/").replace(/\/$/, "") : undefined;
+		const dir = typeof args.dir === "string" ? toPosixPath(args.dir).replace(/\/$/, "") : undefined;
 		const files: string[] = [];
 		const seenFiles = new Set<string>();
 		for (const uri of uris) {
@@ -512,7 +511,7 @@ const listFiles: AgentTool = {
 			if (uri.scheme !== "file") {
 				continue;
 			}
-			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+			const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 			const safeUri: ResolveSafeUriResult = await resolveSafeUri(relPath, context, "read", {
 				skipExistenceCheck: true,
 			});
@@ -606,7 +605,7 @@ const searchText: AgentTool = {
 			if (charsRemaining <= 0) {
 				break;
 			}
-			const relPath = normalizeRelativePath(vscode.workspace.asRelativePath(uri, false));
+			const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 			const safeUri: ResolveSafeUriResult = await resolveSafeUri(relPath, context, "read", {
 				skipExistenceCheck: true,
 			});
@@ -705,7 +704,7 @@ const getDiagnostics: AgentTool = {
 	execute: async (args, context) => {
 		const expectedPath =
 			typeof args.path === "string"
-				? parsePathWithLineRange(args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")).path
+				? parsePathWithLineRange(toPosixPath(args.path).replace(/^\.\/+/, "")).path
 				: undefined;
 		const safeExpected =
 			expectedPath !== undefined && expectedPath.length > 0
@@ -727,7 +726,7 @@ const getDiagnostics: AgentTool = {
 			: vscode.languages.getDiagnostics();
 		const lines: string[] = [];
 		for (const [uri, diagnostics] of all) {
-			const relPath = vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
+			const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
 			if (
 				!safeExpected &&
 				(vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !==

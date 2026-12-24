@@ -184,15 +184,11 @@ export function formatActiveFileBlock(relPath: string, notLoaded = true): string
 		: `\n\nActive editor: ${relPath}`;
 }
 
-export function normalizeRelativePath(relPath: string): string {
-	return toPosixPath(relPath);
-}
-
 export function normalizeWorkspaceSubpath(value: unknown): string | undefined {
 	if (typeof value !== "string") {
 		return undefined;
 	}
-	const normalized = normalizeRelativePath(value)
+	const normalized = toPosixPath(value)
 		.trim()
 		.replace(/\/+/g, "/")
 		.replace(/^(?:\.\/)+/, "")
@@ -227,7 +223,7 @@ export function formatEditorContext(
 	selectionStartLine?: number,
 	selectionEndLine?: number,
 ): Omit<EditorContextUpdate, "selected"> {
-	const normalizedPath = normalizeRelativePath(relPath);
+	const normalizedPath = toPosixPath(relPath);
 	const fileName = normalizedPath.split("/").pop() ?? "";
 	if (selectionStartLine === undefined || selectionEndLine === undefined) {
 		return { label: fileName, fileName, relPath: normalizedPath };
