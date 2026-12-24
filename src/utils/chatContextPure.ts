@@ -13,6 +13,7 @@
  */
 
 import { DEFAULT_MAX_CHAT_HISTORY_CHARS, MAX_MAX_CHAT_HISTORY_CHARS } from "../config/limits";
+import { toPosixPath } from "./pathPolicy";
 
 export interface ChatRequestMessage {
 	role: "system" | "user" | "assistant" | "tool";
@@ -184,7 +185,7 @@ export function formatActiveFileBlock(relPath: string, notLoaded = true): string
 }
 
 export function normalizeRelativePath(relPath: string): string {
-	return relPath.replace(/\\/g, "/");
+	return toPosixPath(relPath);
 }
 
 export function normalizeWorkspaceSubpath(value: unknown): string | undefined {

@@ -33,6 +33,7 @@ import {
 	canRequestAgentBudgetIncrease,
 	countsAgainstCallLimit,
 	createBudgetIncreaseToolCall,
+	decideNextStep,
 	deniedToolResult,
 	estimateTokenIncrease,
 	formatAgentToolCallForLog,
@@ -737,11 +738,23 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				options.log(
 					`[agent] tool-call budget exhausted (remaining=${context.callsRemaining}, iter=${iteration}/${iterationLimit})`,
 				);
+			}
+			const nextStep = decideNextStep({
+				callsRemaining: context.callsRemaining,
+				iteration,
+				iterationLimit,
+				maxIterationsCap: MAX_ITERATIONS_CAP,
+				limitEscalationUsed,
+			});
+			if (nextStep === "escalate_tool_calls") {
 				if (!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))) {
 					break;
 				}
-			}
-			if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
+			} else if (nextStep === "escalate_iterations") {
+				if (!(await tryEscalateIterations())) {
+					break;
+				}
+			} else if (nextStep === "stop_for_summary") {
 				break;
 			}
 		}

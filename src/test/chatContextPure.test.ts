@@ -18,6 +18,7 @@ import {
 	resolveEditorContextTarget,
 } from "../utils/chatContextPure";
 import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
+import { toPosixPath } from "../utils/pathPolicy";
 import {
 	AGENT_READONLY_SYSTEM_PROMPT,
 	AGENT_SYSTEM_PROMPT,
@@ -32,6 +33,14 @@ test("isSupersededRequest distinguishes current, cancelled and replaced controll
 	assert.equal(isSupersededRequest(controller, controller), false);
 	assert.equal(isSupersededRequest(undefined, controller), false);
 	assert.equal(isSupersededRequest(replacement, controller), true);
+});
+
+test("toPosixPath converts Windows separators", () => {
+	assert.equal(toPosixPath("src\\ui\\chatView.ts"), "src/ui/chatView.ts");
+});
+
+test("toPosixPath leaves Posix paths unchanged", () => {
+	assert.equal(toPosixPath("src/ui/chatView.ts"), "src/ui/chatView.ts");
 });
 
 test("countNonTrailingLines excludes only an empty trailing line", () => {

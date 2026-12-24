@@ -77,7 +77,6 @@ import { EditorContextTracker } from "./editorContextTracker";
 import { appendAttachmentsContext, type ChatAttachment } from "./attachmentsContext";
 import { ToolApprovalBroker } from "./toolApprovalBroker";
 import {
-	DEFAULT_MAX_CHAT_HISTORY_CHARS,
 	MAX_AGENT_ITERATIONS_SETTING,
 	MIN_AGENT_ITERATIONS,
 	MAX_WEBVIEW_TEXT_CHARS,
@@ -97,7 +96,6 @@ const CHAT_LIMITS = {
 	selectionDebounceMs: SELECTION_DEBOUNCE_MS,
 	attachmentScanLimit: ATTACHMENT_SCAN_LIMIT,
 	maxTextChars: MAX_WEBVIEW_TEXT_CHARS,
-	maxHistoryChars: DEFAULT_MAX_CHAT_HISTORY_CHARS,
 } as const;
 const BEGET_AI_CONFIG_SECTION = "begetAi";
 

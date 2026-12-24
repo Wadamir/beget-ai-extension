@@ -9,6 +9,7 @@ import * as limitsModule from "../config/limits";
 import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
+	decideNextStep,
 	formatAgentToolCallForLog,
 	formatAgentToolResultForLog,
 	MAX_ITERATIONS_CAP,
@@ -84,6 +85,31 @@ test("budget increase respects the iteration cap", () => {
 		}),
 		false,
 	);
+});
+
+test("decideNextStep covers iteration and tool-call transitions", () => {
+	const cases = [
+		{ callsRemaining: 10, iteration: 1, iterationLimit: 10, used: false, expected: "continue" },
+		{ callsRemaining: 0, iteration: 1, iterationLimit: 10, used: false, expected: "escalate_tool_calls" },
+		{ callsRemaining: 10, iteration: 10, iterationLimit: 10, used: false, expected: "escalate_iterations" },
+		{ callsRemaining: 0, iteration: 10, iterationLimit: 10, used: false, expected: "escalate_tool_calls" },
+		{ callsRemaining: 10, iteration: 10, iterationLimit: 10, used: true, expected: "stop_for_summary" },
+		{ callsRemaining: 0, iteration: 10, iterationLimit: 64, used: true, expected: "stop_for_summary" },
+		{ callsRemaining: 10, iteration: 64, iterationLimit: 64, used: false, expected: "stop_for_summary" },
+	] as const;
+
+	for (const entry of cases) {
+		assert.equal(
+			decideNextStep({
+				callsRemaining: entry.callsRemaining,
+				iteration: entry.iteration,
+				iterationLimit: entry.iterationLimit,
+				maxIterationsCap: 64,
+				limitEscalationUsed: entry.used,
+			}),
+			entry.expected,
+		);
+	}
 });
 
 test("runAgent exits through one tool-free final request when calls reach zero", async () => {

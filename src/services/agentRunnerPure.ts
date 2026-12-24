@@ -237,6 +237,33 @@ export function normalizeBudgetIncreaseArgs(args: Record<string, unknown>): {
 export const MAX_ITERATIONS_CAP = MAX_AGENT_ITERATIONS_CAP;
 export { MAX_RESPONSE_TOKENS_CAP };
 
+export type NextStepAction =
+	| "continue"
+	| "escalate_tool_calls"
+	| "escalate_iterations"
+	| "stop_for_summary";
+
+export function decideNextStep(state: {
+	callsRemaining: number;
+	iteration: number;
+	iterationLimit: number;
+	maxIterationsCap: number;
+	limitEscalationUsed: boolean;
+}): NextStepAction {
+	const canEscalate =
+		!state.limitEscalationUsed &&
+		Number.isFinite(state.iterationLimit) &&
+		state.iterationLimit < state.maxIterationsCap;
+
+	if (state.callsRemaining <= 0) {
+		return canEscalate ? "escalate_tool_calls" : "stop_for_summary";
+	}
+	if (state.iteration >= state.iterationLimit) {
+		return canEscalate ? "escalate_iterations" : "stop_for_summary";
+	}
+	return "continue";
+}
+
 export interface AgentBudgetLimits {
 	iterationLimit: number;
 	responseTokenLimit?: number;

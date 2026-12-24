@@ -8,6 +8,10 @@ export type PathClassification = "allow" | "confirm" | "deny";
 export type EditConfirmMode = "never" | "protected" | "always";
 export type EditApprovalReason = "create" | "protected" | "always" | "any";
 
+export function toPosixPath(value: string): string {
+	return value.replace(/\\/g, "/");
+}
+
 export function shouldConfirmEdit(needsConfirm: boolean, confirmMode: EditConfirmMode): boolean {
 	return needsConfirm || confirmMode === "always";
 }
@@ -69,7 +73,7 @@ export function toRealRelativePath(
 		if (target === root) {
 			return "";
 		}
-		return path.win32.relative(root, target).replace(/\\/g, "/");
+		return toPosixPath(path.win32.relative(root, target));
 	}
 	return path.posix.relative(root, target).replace(/\/+/g, "/");
 }
@@ -114,7 +118,7 @@ export function validateRealTarget({
 	}
 	const normalizedRealRel =
 		platform === "win32"
-			? path.win32.normalize(realRelPath).replace(/\\/g, "/")
+			? toPosixPath(path.win32.normalize(realRelPath))
 			: path.posix.normalize(realRelPath);
 	if (
 		isSensitiveContextPath(normalizedRealRel) ||
@@ -134,8 +138,7 @@ export function validateRealTarget({
 }
 
 export function normalizePolicyPath(relPath: string): string {
-	let normalized = relPath
-		.replace(/\\/g, "/")
+	let normalized = toPosixPath(relPath)
 		.replace(/^\.\/+/, "")
 		.replace(/\/+/g, "/");
 	normalized = normalized.replace(/^\/+|\/+$/g, "");
