@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.2.36
+
+- Added the `run_command` Agent tool: it runs a single shell command in the workspace root, always asks for explicit approval, and reports bounded stdout/stderr with the exit code.
+- Blocked destructive command patterns (`--no-preserve-root`, `mkfs`, `dd of=/dev/*`, fork bombs, `git push --force`) before execution, and bounded commands to 2,000 characters, 1–900 seconds and 12,000 captured output characters.
+- Disabled `run_command` together with `propose_edit` in read-only Agent mode and localized the action label (`Выполнение команды` / `Running command`).
+- Used the command text as the approval key so session-wide approvals stay scoped to a specific command.
+- Moved the Agent command timeout and output limits into `config/limits.ts` and refreshed the Node typings and `@vscode/vsce` toolchain.
+
+## 2.2.33
+
+- Added pasted screenshot attachments: images from the clipboard are queued as image attachments (at most 5 per request, 8 MB each) and sent as multimodal parts of the current user turn.
+- Dropped screenshots after sending so they are never persisted in the session history or silently resent.
+- Kept the chat answer budget text-only for multimodal turns: image parts do not consume character budget, and the initial context is still truncatable while images survive.
+- Moved image payload limits into `config/limits.ts` and added a localized hint when the screenshot cap is reached.
+
+## 2.2.32
+
+- Kept the chat webview alive when the view is hidden, so switching sidebar views or reloading no longer destroys the panel state.
+- Persisted the unsent question draft in the webview state and restored it when the chat is re-created.
+
+## 2.2.31
+
+- Extracted a shared `ChatLimits` payload type for the `hydrate` and `limitsUpdated` messages so limit fields cannot drift apart.
+- Renamed the `resetSessionState` options to avoid shadowing the `cancelActiveRequest()` method and documented the `cancelInFlight` behavior.
+
 ## 2.2.30
 
 - Added localized Agent action labels for `read_file`, `propose_edit`, `get_diagnostics`, `list_files`, `search_text`, and `request_budget_increase`.

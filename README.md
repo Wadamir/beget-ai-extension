@@ -4,6 +4,18 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.2.36
+
+- New `run_command` Agent tool: runs one shell command at the workspace root with explicit approval, bounded output, and a configurable per-command timeout.
+- Destructive commands (`--no-preserve-root`, `mkfs`, `dd of=/dev/*`, fork bombs, `git push --force`) are rejected, and the tool is unavailable in read-only Agent mode.
+- Agent command limits live in `config/limits.ts`, and the tool action label is localized.
+
+## What's new in 2.2.33
+
+- Paste screenshots directly into the chat input; up to 5 images (max 8 MB each) are sent as multimodal parts of the current question.
+- Pasted images are removed after the request and are never written into the saved session history.
+- The unsent question draft and the chat panel state survive hiding the view, switching sidebar views, or reloading the window.
+
 ## What's new in 2.2.26
 
 - Unified Agent workspace path normalization for separators, relative prefixes, duplicate separators, and internal `./` segments.
@@ -43,7 +55,9 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - A session selector in the chat header, plus buttons to create or delete a session.
 - An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` provides tool-assisted workspace analysis.
 - In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions.
-- Agent actions can list and read workspace files, search text, collect diagnostics, create files, append text, and propose complete-file or line-range replacements.
+- Agent actions can list and read workspace files, search text, collect diagnostics, create files, append text, propose complete-file or line-range replacements, and run approved shell commands.
+- Paste a screenshot into the composer to add it to the current question as an image attachment. Up to 5 images (max 8 MB each) are sent and then dropped, so they are never stored in the session history.
+- The unsent question draft is restored after the view is hidden or the window is reloaded.
 - Agent paths are checked against the real workspace root and sensitive or ignored locations; symlinks outside the workspace are rejected.
 - Applied Agent edits are tracked in a pending-edits panel. The panel shows file and line-change totals and lets the user keep or revert individual edits or all edits.
 - In `Ask` mode, code blocks show a compact copy button and support direct insertion. `Agent` answers track file changes in the pending-edits panel.
@@ -103,7 +117,8 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 
 - **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
 - **Agent** is for tool-assisted workspace analysis and editing. It can list or search files, read approved ranges, collect diagnostics, and apply complete-file or line-range edits. Applied edits remain pending until the user keeps or reverts them in the chat panel.
-- Agent tools include `read_file`, `list_files`, `search_text`, `get_diagnostics`, and `propose_edit`. Reading and searching are bounded by the configured character budget and cache repeated requests within the active task.
+- Agent tools include `read_file`, `list_files`, `search_text`, `get_diagnostics`, `propose_edit`, and `run_command`. Reading and searching are bounded by the configured character budget and cache repeated requests within the active task.
+- `run_command` executes one shell command at the workspace root and always requires explicit approval; session-wide approval is scoped to the exact command text. Commands are limited to 2,000 characters, 1–900 seconds, and 12,000 captured output characters, and destructive patterns such as `mkfs`, `dd of=/dev/*`, fork bombs, and `git push --force` are rejected.
 - If the selected model does not support function calling, the extension displays a message asking the user to select a tool-capable model or switch to `Ask`.
 - The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
 

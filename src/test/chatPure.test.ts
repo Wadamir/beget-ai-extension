@@ -2296,6 +2296,7 @@ test("agent step localization keys exist and the renderer wires the step list", 
 		"toolSearchText",
 		"toolRequestBudgetIncrease",
 		"toolHintWorkspace",
+		"toolRunCommand",
 	] as const) {
 		assert.ok(ruTranslations[key]?.trim());
 		assert.ok(enTranslations[key]?.trim());
@@ -2307,6 +2308,7 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	assert.match(rendererSource, /read_file: \["toolReadFile", "Reading file"\]/);
 	assert.match(rendererSource, /propose_edit: \["toolProposeEdit", "Editing file"\]/);
 	assert.match(rendererSource, /get_diagnostics: \["toolGetDiagnostics", "Checking diagnostics"\]/);
+	assert.match(rendererSource, /run_command: \["toolRunCommand", "Running command"\]/);
 	assert.match(rendererSource, /function resolveToolLabel\(toolName\)/);
 	assert.match(rendererSource, /name\.textContent = tool\.label;/);
 	assert.match(rendererSource, /className = "agent-step-tool"/);

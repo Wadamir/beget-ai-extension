@@ -56,6 +56,15 @@ function formatProposeEditCall(parsed: Record<string, unknown>): string {
 	return `propose_edit(${filePath}, full rewrite, ${contentLen} chars)`;
 }
 
+function formatRunCommandCall(parsed: Record<string, unknown>): string {
+	const command =
+		typeof parsed.command === "string"
+			? maskGitCredentials(parsed.command).replace(/\s+/g, " ").trim()
+			: "";
+	const preview = command.length > 80 ? `${command.slice(0, 80)}…` : command;
+	return `run_command("${preview}")`;
+}
+
 function formatBudgetIncreaseCall(parsed: Record<string, unknown>): string {
 	const addIter = Number(parsed.additionalIterations) || 0;
 	const addTokens = Number(parsed.additionalResponseTokens) || 0;
@@ -89,6 +98,8 @@ export function formatAgentToolCallForLog(toolName: string, rawArgs: string): st
 			return `get_diagnostics(${typeof parsed.path === "string" ? parsed.path : ""})`;
 		case "propose_edit":
 			return formatProposeEditCall(parsed);
+		case "run_command":
+			return formatRunCommandCall(parsed);
 		case "request_budget_increase":
 			return formatBudgetIncreaseCall(parsed);
 		default:
@@ -609,6 +620,18 @@ export function estimateTokenIncrease(responseTokenLimit: number | undefined): n
 
 export const BUDGET_INCREASE_TOOL_NAME = "request_budget_increase";
 export const WRITE_TOOL_NAME = "propose_edit";
+export const RUN_COMMAND_TOOL_NAME = "run_command";
+
+// Tools that must never run in read-only Agent mode.
+export const READ_ONLY_FORBIDDEN_TOOL_NAMES = new Set<string>([
+	WRITE_TOOL_NAME,
+	RUN_COMMAND_TOOL_NAME,
+]);
+
+/** Read-only Agent mode hides and blocks write/command tools. */
+export function isToolForbiddenInReadOnlyMode(name: string): boolean {
+	return READ_ONLY_FORBIDDEN_TOOL_NAMES.has(name);
+}
 
 const CACHEABLE_TOOL_NAMES = new Set(["read_file", "list_files", "search_text"]);
 
@@ -640,7 +663,7 @@ export function assertToolAllowed<T extends { requiresApproval: boolean }>(
 	if (!tool) {
 		throw new Error(`Unknown tool: ${name}`);
 	}
-	if (state.readOnly && name === WRITE_TOOL_NAME) {
+	if (state.readOnly && READ_ONLY_FORBIDDEN_TOOL_NAMES.has(name)) {
 		throw new Error("Write tools are disabled in read-only Agent mode.");
 	}
 	return tool;

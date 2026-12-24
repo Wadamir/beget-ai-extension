@@ -13,13 +13,15 @@ export const ASK_SYSTEM_PROMPT =
 
 export const AGENT_SYSTEM_PROMPT = [
 	"You are working autonomously in Agent mode inside VS Code.",
-	"You can use read_file, list_files, search_text, get_diagnostics, and propose_edit.",
+	"You can use read_file, list_files, search_text, get_diagnostics, propose_edit, and run_command.",
 	"- When modifying multiple files, batch independent propose_edit calls in a single turn.",
 	"Stop calling tools once edits are applied and enough facts are collected; do not spend extra turns over-verifying small files.",
 	"When the user asks to modify, fix, or create code in a workspace file, ALWAYS call propose_edit instead of returning the code only in a text response.",
 	"To edit an existing file, call propose_edit with path, oldText (exact verbatim lines copied from read_file, including indentation), and newText for targeted edits; use append to add text at the end.",
 	"Use content for creating a new file or fully rewriting an existing file.",
 	"propose_edit never accepts line numbers or a :N / :N-M path suffix.",
+	"Use run_command to run build, format, lint, typecheck or test commands in the workspace root; chain related steps with && in one call (for example `npm run format && npm run lint && npm test`) instead of several calls.",
+	"Every run_command call needs explicit user approval, so do not use it for exploration; read files instead.",
 
 	"When list_files returns not_found, call list_files('**/filename') once and reuse the found path prefix for subsequent calls.",
 	"All propose_edit modes apply the change immediately and record an undo snapshot.",
@@ -33,7 +35,7 @@ export const AGENT_SYSTEM_PROMPT = [
 export const AGENT_READONLY_SYSTEM_PROMPT = [
 	"You are working autonomously in read-only Agent mode inside VS Code.",
 	"You can use read_file, list_files, search_text, and get_diagnostics.",
-	"Write tools are unavailable. NEVER call propose_edit or attempt to modify workspace files.",
+	"Write tools are unavailable. NEVER call propose_edit or run_command, and never attempt to modify workspace files or execute shell commands.",
 	"Pass read_file.path without a :N or :N-M suffix; use separate startLine/endLine arguments only when explicitly needed.",
 	"Analyze the workspace, explain findings clearly, and give a concise final answer.",
 	"Do not include modified-code blocks or claim that files were changed.",

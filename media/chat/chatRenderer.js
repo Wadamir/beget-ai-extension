@@ -394,6 +394,7 @@
             list_files: ["toolListFiles", "Listing files"],
             search_text: ["toolSearchText", "Searching text"],
             request_budget_increase: ["toolRequestBudgetIncrease", "Requesting budget"],
+            run_command: ["toolRunCommand", "Running command"],
         };
 
         function resolveToolLabel(toolName) {

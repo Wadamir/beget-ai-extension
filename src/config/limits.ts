@@ -126,6 +126,19 @@ export const DEFAULT_BUDGET_INCREASE_TOKENS = 2_000;
 export const MAX_BUDGET_INCREASE_ITERATIONS = MAX_AGENT_ITERATIONS_SETTING;
 
 // ---------------------------------------------------------------------------
+// Agent shell command tool (`run_command`)
+// Used by: services/agentTools.ts (command validation, default timeout and
+// captured-output truncation) and services/agentRunnerPure.ts (log formatting).
+// The tool always requires explicit user approval, so these values only bound
+// a single execution and what is fed back to the model.
+// ---------------------------------------------------------------------------
+export const DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS = 120;
+export const MIN_AGENT_COMMAND_TIMEOUT_SECONDS = 1;
+export const MAX_AGENT_COMMAND_TIMEOUT_SECONDS = 900;
+export const MAX_AGENT_COMMAND_CHARS = 2_000;
+export const MAX_AGENT_COMMAND_OUTPUT_CHARS = 12_000;
+
+// ---------------------------------------------------------------------------
 // HTTP request timeout (setting `begetAi.timeoutSeconds`)
 // Used by: config/settings.ts (getTimeoutSeconds) -> config/env.ts (request
 // timeout passed to the API service).

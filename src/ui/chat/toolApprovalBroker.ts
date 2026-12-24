@@ -31,8 +31,11 @@ export class ToolApprovalBroker {
 		args: Record<string, unknown>,
 		sessionId: string,
 	): Promise<AgentApprovalDecision> {
-		const relPath = normalizeWorkspaceSubpath(args.path) ?? "";
 		const toolName = call.function.name;
+		// Commands have no path, so the command text identifies the approval target.
+		const relPath =
+			normalizeWorkspaceSubpath(args.path) ??
+			(typeof args.command === "string" ? args.command.trim().slice(0, 200) : "");
 		const approvalKey = `${toolName}:${relPath}`;
 		if (this.isSessionApproved(sessionId, approvalKey)) {
 			return "allow";
