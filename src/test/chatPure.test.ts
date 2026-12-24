@@ -661,7 +661,10 @@ test("propose_edit supports append and creation source paths", () => {
 		/const creating = completeContentMode && !\(await pathExists\(resolvedUri\)\)/,
 	);
 	assert.match(source, /setEdit\([\s\S]*?creating/);
-	assert.match(source, /resolveEditApprovalReason\(\{\s*creating,\s*needsConfirm,\s*confirmMode,\s*\}\)/);
+	assert.match(
+		source,
+		/resolveEditApprovalReason\(\{\s*creating,\s*needsConfirm,\s*confirmMode,\s*\}\)/,
+	);
 });
 
 test("resolveEditApprovalReason prioritizes always mode and protected edit reasons", () => {

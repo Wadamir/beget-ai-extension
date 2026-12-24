@@ -8,10 +8,7 @@ export type PathClassification = "allow" | "confirm" | "deny";
 export type EditConfirmMode = "never" | "protected" | "always";
 export type EditApprovalReason = "create" | "protected" | "always" | "any";
 
-export function shouldConfirmEdit(
-	needsConfirm: boolean,
-	confirmMode: EditConfirmMode,
-): boolean {
+export function shouldConfirmEdit(needsConfirm: boolean, confirmMode: EditConfirmMode): boolean {
 	return needsConfirm || confirmMode === "always";
 }
 

@@ -214,7 +214,11 @@ test("buildRequestMessages filters service messages by metadata and legacy local
 			{ role: "assistant", content: "Сохраненные правила:\n• правило" },
 			{ role: "assistant", content: "Сохраненных правил пока нет." },
 			{ role: "assistant", content: "Контекст закрыт. Начинаем новый диалог." },
-			{ role: "assistant", content: "Context closed. Starting a new conversation.", metadata: { service: true } },
+			{
+				role: "assistant",
+				content: "Context closed. Starting a new conversation.",
+				metadata: { service: true },
+			},
 			{ role: "user", content: "/clear", metadata: { service: true } },
 			{ role: "user", content: "real question" },
 		],

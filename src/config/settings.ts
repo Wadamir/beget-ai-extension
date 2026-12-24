@@ -82,16 +82,11 @@ export function getMaxAgentIterations(): number {
 
 export function getMaxAgentReadChars(): number {
 	const configured = getGlobalSetting("agent.maxReadChars", 200_000);
-	return Number.isInteger(configured)
-		? Math.min(1_000_000, Math.max(1000, configured))
-		: 200_000;
+	return Number.isInteger(configured) ? Math.min(1_000_000, Math.max(1000, configured)) : 200_000;
 }
 
 export function getAgentConfirmEdits(): EditConfirmMode {
-	const configured = getGlobalSetting<EditConfirmMode>(
-		"agent.confirmEdits",
-		"protected",
-	);
+	const configured = getGlobalSetting<EditConfirmMode>("agent.confirmEdits", "protected");
 	return configured === "never" || configured === "always" ? configured : "protected";
 }
 
