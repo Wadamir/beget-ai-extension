@@ -1,5 +1,6 @@
 import * as path from "path";
 import { GitIgnoreRule, isIgnoredByGitIgnore, isSensitiveContextPath } from "./contextSecurity";
+import { stripRelativePrefix, toPosixPath } from "./paths";
 
 export type PathAccessMode = "read" | "write";
 
@@ -7,10 +8,6 @@ export type PathClassification = "allow" | "confirm" | "deny";
 
 export type EditConfirmMode = "never" | "protected" | "always";
 export type EditApprovalReason = "create" | "protected" | "always" | "any";
-
-export function toPosixPath(value: string): string {
-	return value.replace(/\\/g, "/");
-}
 
 export function shouldConfirmEdit(needsConfirm: boolean, confirmMode: EditConfirmMode): boolean {
 	return needsConfirm || confirmMode === "always";
@@ -138,9 +135,7 @@ export function validateRealTarget({
 }
 
 export function normalizePolicyPath(relPath: string): string {
-	let normalized = toPosixPath(relPath)
-		.replace(/^\.\/+/, "")
-		.replace(/\/+/g, "/");
+	let normalized = stripRelativePrefix(relPath).replace(/\/+/g, "/");
 	normalized = normalized.replace(/^\/+|\/+$/g, "");
 	return normalized
 		.split("/")

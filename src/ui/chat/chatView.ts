@@ -65,7 +65,8 @@ import {
 	maskGitCredentials,
 	parseGitIgnoreRules,
 } from "../../utils/contextSecurity";
-import { classifyPath, toPosixPath } from "../../utils/pathPolicy";
+import { classifyPath } from "../../utils/pathPolicy";
+import { toPosixPath } from "../../utils/paths";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import type { ChatMode } from "../../chat/chatTypes";
 import { ChatSessionSummary, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";

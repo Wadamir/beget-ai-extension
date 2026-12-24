@@ -17,7 +17,7 @@ import {
 	resolveEditorContextTarget,
 } from "../utils/chatContextPure";
 import { buildAssistantMetadata, calculateRequestCostRoubles } from "../utils/chatMetadataPure";
-import { toPosixPath } from "../utils/pathPolicy";
+import { stripRelativePrefix, toPosixPath } from "../utils/paths";
 import {
 	AGENT_READONLY_SYSTEM_PROMPT,
 	AGENT_SYSTEM_PROMPT,
@@ -40,6 +40,11 @@ test("toPosixPath converts Windows separators", () => {
 
 test("toPosixPath leaves Posix paths unchanged", () => {
 	assert.equal(toPosixPath("src/ui/chatView.ts"), "src/ui/chatView.ts");
+});
+
+test("stripRelativePrefix normalizes and removes relative prefixes", () => {
+	assert.equal(stripRelativePrefix(".\\src\\ui\\chatView.ts"), "src/ui/chatView.ts");
+	assert.equal(stripRelativePrefix("././src/a.ts"), "src/a.ts");
 });
 
 test("countNonTrailingLines excludes only an empty trailing line", () => {

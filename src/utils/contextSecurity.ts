@@ -1,4 +1,4 @@
-import { toPosixPath } from "./pathPolicy";
+import { toPosixPath } from "./paths";
 
 export interface GitIgnoreRule {
 	baseDir: string;

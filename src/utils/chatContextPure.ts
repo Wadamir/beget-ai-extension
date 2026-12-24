@@ -13,7 +13,7 @@
  */
 
 import { DEFAULT_MAX_CHAT_HISTORY_CHARS, MAX_MAX_CHAT_HISTORY_CHARS } from "../config/limits";
-import { toPosixPath } from "./pathPolicy";
+import { toPosixPath } from "./paths";
 
 export interface ChatRequestMessage {
 	role: "system" | "user" | "assistant" | "tool";

@@ -30,9 +30,9 @@ import {
 	PathAccessMode,
 	resolveEditApprovalReason,
 	shouldConfirmEdit,
-	toPosixPath,
 	validateRealTarget,
 } from "../utils/pathPolicy";
+import { stripRelativePrefix, toPosixPath } from "../utils/paths";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
@@ -704,7 +704,7 @@ const getDiagnostics: AgentTool = {
 	execute: async (args, context) => {
 		const expectedPath =
 			typeof args.path === "string"
-				? parsePathWithLineRange(toPosixPath(args.path).replace(/^\.\/+/, "")).path
+				? parsePathWithLineRange(stripRelativePrefix(args.path)).path
 				: undefined;
 		const safeExpected =
 			expectedPath !== undefined && expectedPath.length > 0

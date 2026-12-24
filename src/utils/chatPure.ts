@@ -1,5 +1,5 @@
 import { REVIEW_LOCALIZATION } from "../config/localizationPure";
-import { toPosixPath } from "./pathPolicy";
+import { toPosixPath } from "./paths";
 import {
 	DEFAULT_MAX_AGENT_ITERATIONS,
 	DEFAULT_MAX_MESSAGE_CHARS,

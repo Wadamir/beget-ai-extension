@@ -14,7 +14,7 @@ import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeWorkspaceSubpath } from "../utils/chatContextPure";
-import { toPosixPath } from "../utils/pathPolicy";
+import { stripRelativePrefix } from "../utils/paths";
 import {
 	DEFAULT_MAX_AGENT_ITERATIONS,
 	DEFAULT_MAX_CHAT_HISTORY_CHARS,
@@ -285,7 +285,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		callsRemaining: DEFAULT_TOOL_CALL_BUDGET,
 		log: options.log,
 		initialContextPaths: new Set(
-			options.initialContextPaths.map((value) => toPosixPath(value).replace(/^\.\/+/, "")),
+			options.initialContextPaths.map((value) => stripRelativePrefix(value)),
 		),
 		userModifiedPaths,
 	};
