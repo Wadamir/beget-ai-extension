@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.37
+
+- Moved the `run_command` guard, timeout clamping and result formatting into the pure module `services/commandGuardPure.ts` and covered them with tests.
+- Moved shell execution into `services/shellRunner.ts`, which now kills the whole process tree on abort or timeout: process-group signalling on POSIX and `taskkill /T /F` on Windows, escalating from `SIGTERM` to `SIGKILL` after `COMMAND_KILL_GRACE_MS`.
+- Masked Git credentials in command stdout/stderr as well as in the command itself, so credentials echoed by a command no longer reach the model.
+
 ## 2.2.36
 
 - Added the `run_command` Agent tool: it runs a single shell command in the workspace root, always asks for explicit approval, and reports bounded stdout/stderr with the exit code.

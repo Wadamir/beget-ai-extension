@@ -12,16 +12,13 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
-import { spawn } from "child_process";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import {
 	MAX_BUDGET_INCREASE_ITERATIONS,
 	MAX_BUDGET_INCREASE_TOKENS,
 	MIN_BUDGET_INCREASE_TOKENS,
 	AGENT_FIND_FILES_LIMIT,
-	DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS,
 	MAX_AGENT_COMMAND_CHARS,
-	MAX_AGENT_COMMAND_OUTPUT_CHARS,
 	MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
 } from "../config/limits";
@@ -46,6 +43,12 @@ import {
 	normalizeBudgetIncreaseArgs,
 	toToolFailure,
 } from "./agentRunnerPure";
+import {
+	clampCommandTimeout,
+	formatShellCommandResult,
+	isBlockedCommand,
+} from "./commandGuardPure";
+import { runShellCommand } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
 	decodeSearchableText,
@@ -774,86 +777,8 @@ const getDiagnostics: AgentTool = {
 	},
 };
 
-interface ShellCommandResult {
-	exitCode: number | null;
-	stdout: string;
-	stderr: string;
-	timedOut: boolean;
-	aborted: boolean;
-}
-
-// Runs one shell command in the workspace root, capturing bounded output.
-// The child process is killed on abort or timeout so a run cannot hang.
-function runShellCommand(
-	command: string,
-	cwd: string,
-	timeoutMs: number,
-	signal: AbortSignal,
-): Promise<ShellCommandResult> {
-	return new Promise<ShellCommandResult>((resolve) => {
-		let stdout = "";
-		let stderr = "";
-		let timedOut = false;
-		let aborted = false;
-		let settled = false;
-		const maxChars = MAX_AGENT_COMMAND_OUTPUT_CHARS * 2;
-		const child = spawn(command, {
-			cwd,
-			shell: true,
-			env: process.env,
-			windowsHide: true,
-		});
-		const append = (current: string, chunk: unknown): string =>
-			current.length >= maxChars ? current : current + String(chunk);
-		const onAbort = (): void => {
-			aborted = true;
-			child.kill("SIGTERM");
-		};
-		const timer = setTimeout(() => {
-			timedOut = true;
-			child.kill("SIGTERM");
-		}, timeoutMs);
-		const finish = (exitCode: number | null): void => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			clearTimeout(timer);
-			signal.removeEventListener("abort", onAbort);
-			resolve({ exitCode, stdout, stderr, timedOut, aborted });
-		};
-		child.stdout?.on("data", (chunk) => {
-			stdout = append(stdout, chunk);
-		});
-		child.stderr?.on("data", (chunk) => {
-			stderr = append(stderr, chunk);
-		});
-		child.on("error", (error) => {
-			stderr = append(stderr, error instanceof Error ? error.message : String(error));
-			finish(null);
-		});
-		child.on("close", (code) => finish(code));
-		if (signal.aborted) {
-			onAbort();
-			return;
-		}
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-// Commands that must never be executed by the agent, even with approval.
-const BLOCKED_COMMAND_PATTERNS: readonly RegExp[] = [
-	/\brm\s+(-[a-z]*\s+)*--no-preserve-root/,
-	/\bmkfs\b/,
-	/\bdd\s+[^\n]*of=\/dev\//,
-	/:\s*\(\s*\)\s*\{[^\n]*\|\s*:\s*&/, // fork bomb
-	/\bgit\s+push\b[^\n]*--force/,
-];
-
-function isBlockedCommand(command: string): boolean {
-	return BLOCKED_COMMAND_PATTERNS.some((pattern) => pattern.test(command));
-}
-
+// The command runner (process tree spawn + kill) lives in ./shellRunner so it can
+// be unit tested; the dangerous pattern table lives in ./commandGuardPure.
 const runCommand: AgentTool = {
 	spec: {
 		name: "run_command",
@@ -895,41 +820,17 @@ const runCommand: AgentTool = {
 		if (context.workspaceFolder.uri.scheme !== "file") {
 			return { ok: false, content: "Commands can only run inside a local workspace." };
 		}
-		const timeoutSeconds =
-			typeof args.timeoutSeconds === "number" && Number.isFinite(args.timeoutSeconds)
-				? Math.min(
-						MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
-						Math.max(MIN_AGENT_COMMAND_TIMEOUT_SECONDS, Math.floor(args.timeoutSeconds)),
-					)
-				: DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS;
 		context.log(`run_command: ${maskGitCredentials(command)}`);
-		const result = await runShellCommand(
+		const timeoutSeconds = clampCommandTimeout(args.timeoutSeconds);
+		const result = await runShellCommand({
 			command,
-			context.workspaceFolder.uri.fsPath,
-			timeoutSeconds * 1000,
-			context.signal,
-		);
-		const sections = [
-			`$ ${maskGitCredentials(command)}`,
-			result.aborted
-				? "status: aborted by the user"
-				: result.timedOut
-					? `status: timed out after ${timeoutSeconds}s`
-					: `status: exit code ${result.exitCode ?? "unknown"}`,
-		];
-		if (result.stdout.trim()) {
-			sections.push("stdout:", result.stdout.trim());
-		}
-		if (result.stderr.trim()) {
-			sections.push("stderr:", result.stderr.trim());
-		}
-		if (!result.stdout.trim() && !result.stderr.trim()) {
-			sections.push("no output");
-		}
-		const text = truncateToolText(sections.join("\n"), MAX_AGENT_COMMAND_OUTPUT_CHARS);
+			cwd: context.workspaceFolder.uri.fsPath,
+			timeoutMs: timeoutSeconds * 1000,
+			signal: context.signal,
+		});
 		return {
 			ok: !result.aborted && !result.timedOut && result.exitCode === 0,
-			...text,
+			...formatShellCommandResult(command, result, timeoutSeconds),
 		};
 	},
 };

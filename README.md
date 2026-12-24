@@ -4,6 +4,12 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.2.37
+
+- The `run_command` guard, timeout clamping, and result formatting moved into the testable `services/commandGuardPure.ts`.
+- Shell execution moved into `services/shellRunner.ts`: on abort or timeout the whole process tree is killed (process-group signalling on POSIX, `taskkill /T /F` on Windows) with a `SIGTERM` → `SIGKILL` escalation after `COMMAND_KILL_GRACE_MS`.
+- Git credentials are now masked in the captured stdout/stderr as well, so credentials echoed by a command no longer reach the model.
+
 ## What's new in 2.2.36
 
 - New `run_command` Agent tool: runs one shell command at the workspace root with explicit approval, bounded output, and a configurable per-command timeout.
@@ -118,7 +124,7 @@ Rules created with `/remember` are stored in VS Code workspace state and include
 - **Ask** is the default mode. It is intended for precise code consultation and explanations without rewriting complete files unless explicitly requested.
 - **Agent** is for tool-assisted workspace analysis and editing. It can list or search files, read approved ranges, collect diagnostics, and apply complete-file or line-range edits. Applied edits remain pending until the user keeps or reverts them in the chat panel.
 - Agent tools include `read_file`, `list_files`, `search_text`, `get_diagnostics`, `propose_edit`, and `run_command`. Reading and searching are bounded by the configured character budget and cache repeated requests within the active task.
-- `run_command` executes one shell command at the workspace root and always requires explicit approval; session-wide approval is scoped to the exact command text. Commands are limited to 2,000 characters, 1–900 seconds, and 12,000 captured output characters, and destructive patterns such as `mkfs`, `dd of=/dev/*`, fork bombs, and `git push --force` are rejected.
+- `run_command` executes one shell command at the workspace root and always requires explicit approval; session-wide approval is scoped to the exact command text. Commands are limited to 2,000 characters, 1–900 seconds, and 12,000 captured output characters, and destructive patterns such as `mkfs`, `dd of=/dev/*`, fork bombs, and `git push --force` are rejected. On abort or timeout the whole process tree is terminated, and Git credentials are masked both in the command and in the captured stdout/stderr.
 - If the selected model does not support function calling, the extension displays a message asking the user to select a tool-capable model or switch to `Ask`.
 - The selected mode is sent with each request and stored with assistant metadata so hydrated sessions preserve the correct code-block actions.
 
@@ -295,7 +301,9 @@ The keyboard shortcut `Cmd+Alt+A` on macOS or `Ctrl+Alt+A` on Windows/Linux runs
     ├── services/
     │   ├── agentRunner.ts
     │   ├── agentTools.ts
-    │   └── begetAi.ts
+    │   ├── begetAi.ts
+    │   ├── commandGuardPure.ts
+    │   └── shellRunner.ts
     ├── utils/
     │   ├── chatPure.ts
     │   ├── contextSecurity.ts
