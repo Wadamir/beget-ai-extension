@@ -4,6 +4,12 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.2.26
+
+- Unified Agent workspace path normalization for separators, relative prefixes, duplicate separators, and internal `./` segments.
+- Added strict workspace-relative `dir` validation to `list_files`, including rejection of absolute and parent-traversal paths.
+- Treats `"."`, `"./"`, and `".//"` as root-directory requests for `list_files`.
+
 ## What's new in 2.2.24
 
 - The request timeout maximum is now 900 seconds.

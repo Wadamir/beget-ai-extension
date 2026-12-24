@@ -493,6 +493,16 @@ const listFiles: AgentTool = {
 	execute: async (args, context) => {
 		const limit =
 			typeof args.limit === "number" ? Math.min(200, Math.max(1, Math.floor(args.limit))) : 100;
+		let dir: string | undefined;
+		const rawDir = typeof args.dir === "string" ? args.dir.trim() : "";
+		// Directory "." is a valid list_files root, unlike a file path.
+		if (rawDir && !/^(?:\.\/)*\.\/*$/.test(toPosixPath(rawDir))) {
+			const normalizedDir = normalizeWorkspaceSubpath(rawDir);
+			if (!normalizedDir) {
+				return { ok: false, content: "Invalid dir: must be a workspace-relative path." };
+			}
+			dir = normalizedDir.replace(/\/+$/, "") || undefined;
+		}
 		const uris = await vscode.workspace.findFiles(
 			new vscode.RelativePattern(
 				context.workspaceFolder,
@@ -501,7 +511,6 @@ const listFiles: AgentTool = {
 			EXCLUDED_WORKSPACE_GLOB,
 			limit * 4,
 		);
-		const dir = typeof args.dir === "string" ? toPosixPath(args.dir).replace(/\/$/, "") : undefined;
 		const files: string[] = [];
 		const seenFiles = new Set<string>();
 		for (const uri of uris) {

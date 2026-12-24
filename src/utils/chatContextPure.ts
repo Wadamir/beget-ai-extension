@@ -192,6 +192,7 @@ export function normalizeWorkspaceSubpath(value: unknown): string | undefined {
 		.trim()
 		.replace(/\/+/g, "/")
 		.replace(/^(?:\.\/)+/, "")
+		.replace(/\/\.(?=\/|$)/g, "")
 		.trim();
 	if (
 		!normalized ||

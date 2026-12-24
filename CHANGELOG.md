@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.26
+
+- Unified workspace path normalization for POSIX separators, relative prefixes, duplicate separators, and internal `./` segments.
+- Added explicit `list_files` validation for workspace-relative `dir` values and rejection of absolute or parent traversal paths.
+- Made `list_files` treat `"."`, `"./"`, and `".//"` as root-directory requests without a directory filter.
+- Added normalization and invalid-path coverage for `list_files` and workspace subpaths.
+
 ## 2.2.24
 
 - Raised the request timeout maximum to 900 seconds.

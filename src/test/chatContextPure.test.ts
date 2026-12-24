@@ -135,6 +135,8 @@ test("normalizeWorkspaceSubpath removes relative prefixes and duplicate separato
 	assert.equal(normalizeWorkspaceSubpath(".\\src\\\\ui///chatView.ts"), "src/ui/chatView.ts");
 	assert.equal(normalizeWorkspaceSubpath("  ./src/a.ts  "), "src/a.ts");
 	assert.equal(normalizeWorkspaceSubpath("././a.ts"), "a.ts");
+	assert.equal(normalizeWorkspaceSubpath("././/src"), "src");
+	assert.equal(normalizeWorkspaceSubpath("src/./ui"), "src/ui");
 	assert.equal(normalizeWorkspaceSubpath("/src/a.ts"), undefined);
 	assert.equal(normalizeWorkspaceSubpath("C:\\src\\a.ts"), undefined);
 	assert.equal(normalizeWorkspaceSubpath("C:/src/a.ts"), undefined);

@@ -767,6 +767,96 @@ function loadPendingEditsForTest(vscodeStub: Record<string, unknown>): {
 	};
 }
 
+test("list_files normalizes dir and rejects outside paths", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-list-files-dir-"));
+	const root = join(base, "root");
+	try {
+		mkdirSync(join(root, "src", "ui"), { recursive: true });
+		writeFileSync(join(root, "src", "ui", "chatView.ts"), "export {};");
+		writeFileSync(join(root, "src", "root.ts"), "export {};");
+
+		const uriFile = (fsPath: string) => ({
+			scheme: "file",
+			fsPath,
+			path: fsPath,
+			toString: () => `file://${fsPath}`,
+		});
+		const listedUris = [
+			uriFile(join(root, "src", "ui", "chatView.ts")),
+			uriFile(join(root, "src", "root.ts")),
+		];
+		const vscodeStub = {
+			RelativePattern: class {
+				constructor(
+					public base: unknown,
+					public pattern: string,
+				) {}
+			},
+			Uri: {
+				file: uriFile,
+				joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+					uriFile(join(baseUri.fsPath, ...segments)),
+			},
+			workspace: {
+				findFiles: async () => listedUris,
+				asRelativePath: (uri: { fsPath: string }) =>
+					relative(root, uri.fsPath).replace(/\\/g, "/"),
+				fs: {},
+			},
+			FileType: { Directory: 2, File: 1 },
+		};
+		const tools = loadAgentToolsForTest(vscodeStub, "never");
+		const listFiles = tools.find((tool) => tool.spec.name === "list_files")!;
+		const context = {
+			signal: new AbortController().signal,
+			workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+			rootRealPath: realpathSync(root),
+			gitIgnoreRules: [],
+			charsRemaining: 1000,
+			callsRemaining: 100,
+			log: () => {},
+			initialContextPaths: new Set<string>(),
+			userModifiedPaths: new Set<string>(),
+		} as unknown as import("../services/agentTools").AgentToolContext;
+
+		const uiResult = await listFiles.execute({ dir: "src//ui/" }, context, {} as never);
+		assert.equal(uiResult.ok, true);
+		assert.match(uiResult.content, /src\/ui\/chatView\.ts/);
+
+		const srcResult = await listFiles.execute({ dir: "./src/" }, context, {} as never);
+		assert.equal(srcResult.ok, true);
+		assert.match(srcResult.content, /src\/ui\/chatView\.ts/);
+		assert.match(srcResult.content, /src\/root\.ts/);
+
+		const rootResult = await listFiles.execute({ dir: "./" }, context, {} as never);
+		assert.equal(rootResult.ok, true);
+		assert.match(rootResult.content, /src\/ui\/chatView\.ts/);
+		assert.match(rootResult.content, /src\/root\.ts/);
+
+		const dottedRootResult = await listFiles.execute({ dir: ".//" }, context, {} as never);
+		assert.equal(dottedRootResult.ok, true);
+		assert.match(dottedRootResult.content, /src\/ui\/chatView\.ts/);
+		assert.match(dottedRootResult.content, /src\/root\.ts/);
+
+		const dottedUiResult = await listFiles.execute({ dir: "src/./ui" }, context, {} as never);
+		assert.equal(dottedUiResult.ok, true);
+		assert.match(dottedUiResult.content, /src\/ui\/chatView\.ts/);
+		assert.doesNotMatch(dottedUiResult.content, /src\/root\.ts/);
+
+		const outsideResult = await listFiles.execute({ dir: "../outside" }, context, {} as never);
+		assert.equal(outsideResult.ok, false);
+		assert.match(outsideResult.content, /Invalid dir/);
+
+		for (const invalidDir of ["/", "//", ".."]) {
+			const invalidResult = await listFiles.execute({ dir: invalidDir }, context, {} as never);
+			assert.equal(invalidResult.ok, false);
+			assert.match(invalidResult.content, /Invalid dir/);
+		}
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
 test("resolveSafeUri validates real workspace symlinks and missing paths", async () => {
 	const base = mkdtempSync(join(tmpdir(), "beget-agent-tools-"));
 	const root = join(base, "root");
