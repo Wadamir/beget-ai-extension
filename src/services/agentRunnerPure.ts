@@ -238,10 +238,7 @@ export const MAX_ITERATIONS_CAP = MAX_AGENT_ITERATIONS_CAP;
 export { MAX_RESPONSE_TOKENS_CAP };
 
 export type NextStepAction =
-	| "continue"
-	| "escalate_tool_calls"
-	| "escalate_iterations"
-	| "stop_for_summary";
+	"continue" | "escalate_tool_calls" | "escalate_iterations" | "stop_for_summary";
 
 export function decideNextStep(state: {
 	callsRemaining: number;
