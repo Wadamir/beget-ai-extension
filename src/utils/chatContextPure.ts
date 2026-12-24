@@ -15,9 +15,12 @@
 import { DEFAULT_MAX_CHAT_HISTORY_CHARS, MAX_MAX_CHAT_HISTORY_CHARS } from "../config/limits";
 import { toPosixPath } from "./paths";
 
+export type ChatContentPart =
+	{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatRequestMessage {
 	role: "system" | "user" | "assistant" | "tool";
-	content: string | null;
+	content: string | null | ChatContentPart[];
 }
 
 export interface HistoryChatMessage {
@@ -245,6 +248,7 @@ export function buildRequestMessages(
 	promptQuestion: string,
 	codeContext: string,
 	historyBudget = DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	images: readonly string[] = [],
 ): ChatRequestMessage[] {
 	const filtered = messages.filter((message) => {
 		if (message.metadata?.service) {
@@ -316,6 +320,19 @@ export function buildRequestMessages(
 			result.splice(index, 1);
 		}
 	}
-	result.push({ role: "user", content: `${promptQuestion}${codeContext}` });
+	const promptText = `${promptQuestion}${codeContext}`;
+	if (images.length === 0) {
+		result.push({ role: "user", content: promptText });
+		return result;
+	}
+	// Pasted screenshots travel as image parts of the current user turn so the
+	// model can see them; the text part keeps the prompt and the code context.
+	result.push({
+		role: "user",
+		content: [
+			{ type: "text", text: promptText },
+			...images.map((url): ChatContentPart => ({ type: "image_url", image_url: { url } })),
+		],
+	});
 	return result;
 }

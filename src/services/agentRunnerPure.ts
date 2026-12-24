@@ -1,4 +1,5 @@
 import { maskGitCredentials } from "../utils/contextSecurity";
+import type { ChatContentPart } from "../utils/chatContextPure";
 import {
 	DEFAULT_MAX_CHAT_HISTORY_CHARS,
 	MAX_AGENT_ITERATIONS_CAP,
@@ -121,7 +122,8 @@ export interface AgentLimitToolCall {
 
 export interface AgentLimitMessage {
 	role: "system" | "user" | "assistant" | "tool";
-	content: string | null;
+	/** Plain text or multimodal parts (text + pasted screenshots). */
+	content: string | null | ChatContentPart[];
 	tool_calls?: AgentLimitToolCall[];
 	tool_call_id?: string;
 }
@@ -360,6 +362,36 @@ export function markTruncatedAnswer(text: string, marker: string): string {
 	return `${trimmed}\n\n*[${marker}]*`;
 }
 
+/** Flattens message content to plain text; image parts carry no text budget. */
+export function contentText(content: string | null | ChatContentPart[] | undefined): string {
+	if (typeof content === "string") {
+		return content;
+	}
+	if (!Array.isArray(content)) {
+		return "";
+	}
+	return content
+		.filter((part): part is Extract<ChatContentPart, { type: "text" }> => part.type === "text")
+		.map((part) => part.text)
+		.join("\n");
+}
+
+/** Replaces the text of a multimodal message with a marker but keeps image parts. */
+export function truncateInitialUserContent(
+	content: string | null | ChatContentPart[],
+): string | ChatContentPart[] {
+	if (typeof content === "string") {
+		return "[…context truncated]";
+	}
+	const parts = Array.isArray(content) ? content : [];
+	const images = parts.filter(
+		(part): part is Extract<ChatContentPart, { type: "image_url" }> => part.type === "image_url",
+	);
+	return images.length
+		? [{ type: "text" as const, text: "[…context truncated]" }, ...images]
+		: "[…context truncated]";
+}
+
 export function normalizeRecentAgentHistory<
 	T extends { role: "system" | "user" | "assistant" | "tool"; content: string | null },
 >(history: T[]): T[] {
@@ -389,7 +421,7 @@ export function limitAgentMessages(
 			? Math.floor(maxChars)
 			: DEFAULT_MAX_CHAT_HISTORY_CHARS;
 	const messageChars = (message: AgentLimitMessage): number => {
-		const contentChars = typeof message.content === "string" ? Array.from(message.content).length : 0;
+		const contentChars = Array.from(contentText(message.content)).length;
 		const argumentChars =
 			message.tool_calls?.reduce((sum, call) => sum + Array.from(call.function.arguments).length, 0) ??
 			0;
@@ -486,7 +518,7 @@ export function limitAgentMessages(
 
 	const initialUser = messages[initialUserIndex];
 	if (typeof initialUser.content !== "string") {
-		initialUser.content = "[…context truncated]";
+		initialUser.content = truncateInitialUserContent(initialUser.content);
 		return true;
 	}
 

@@ -11,6 +11,7 @@ import {
 	CHAT_INPUT_ID_MAX_CHARS,
 	CHAT_INPUT_QUERY_MAX_CHARS,
 	CHAT_INPUT_MODEL_CODE_MAX_CHARS,
+	CHAT_INPUT_IMAGE_DATA_MAX_CHARS,
 } from "../../config/limits";
 
 export type { ChatMode } from "../../chat/chatTypes";
@@ -49,6 +50,7 @@ export type ChatWebviewMessage =
 	| { type: "openAttachmentMenu" }
 	| { type: "pickAttachment"; kind: "file" | "folder" }
 	| { type: "removeAttachment"; id: string }
+	| { type: "pasteImage"; name: string; mimeType: string; dataUrl: string }
 	| { type: "applyAllEdits" }
 	| { type: "discardAllEdits" }
 	| { type: "applyPendingEdit"; relPath: string }
@@ -125,7 +127,12 @@ export type ChatToWebviewMessage =
 	| { type: "sessionsUpdated"; sessions: ChatSessionSummary[]; activeSessionId?: string }
 	| {
 			type: "attachmentsUpdated";
-			items: Array<{ id: string; kind: "file" | "folder"; label: string; relPath: string }>;
+			items: Array<{
+				id: string;
+				kind: "file" | "folder" | "image";
+				label: string;
+				relPath: string;
+			}>;
 	  }
 	| ({ type: "contextUpdate" } & EditorContextUpdate)
 	| { type: "modelSelected"; code: string }
@@ -225,6 +232,23 @@ export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | unde
 		case "pickAttachment":
 			if (raw.kind === "file" || raw.kind === "folder") {
 				return { type: "pickAttachment", kind: raw.kind };
+			}
+			return undefined;
+		case "pasteImage":
+			if (
+				isLimitedString(raw.name, CHAT_INPUT_LIMITS.id) &&
+				typeof raw.mimeType === "string" &&
+				raw.mimeType.startsWith("image/") &&
+				typeof raw.dataUrl === "string" &&
+				raw.dataUrl.startsWith("data:image/") &&
+				isLimitedString(raw.dataUrl, CHAT_INPUT_IMAGE_DATA_MAX_CHARS)
+			) {
+				return {
+					type: "pasteImage",
+					name: raw.name,
+					mimeType: raw.mimeType,
+					dataUrl: raw.dataUrl,
+				};
 			}
 			return undefined;
 		case "searchSessions":

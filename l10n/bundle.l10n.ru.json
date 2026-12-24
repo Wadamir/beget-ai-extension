@@ -119,5 +119,6 @@
 	"Edit saved; confirm Keep or Revert in the panel.": "Изменение сохранено; подтвердите Оставить или Откатить на панели.",
 	"File changed or could not be saved; confirm Keep or Revert in the panel.": "Файл изменён или не удалось сохранить; подтвердите Оставить или Откатить на панели.",
 	"Could not save one or more pending edits. They remain in the Keep or Revert panel.": "Не удалось сохранить одно или несколько ожидающих изменений. Они остаются на панели Оставить или Откатить.",
-	"Could not save {0}. It remains in the Keep or Revert panel.": "Не удалось сохранить {0}. Файл остаётся на панели Оставить или Откатить."
+	"Could not save {0}. It remains in the Keep or Revert panel.": "Не удалось сохранить {0}. Файл остаётся на панели Оставить или Откатить.",
+	"At most {0} pasted screenshots can be attached.": "Можно прикрепить не более {0} вставленных скриншотов."
 }

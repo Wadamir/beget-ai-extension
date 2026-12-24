@@ -73,6 +73,7 @@
         setMaxAgentIterations: "setMaxAgentIterations",
         openAttachmentMenu: "openAttachmentMenu",
         pickAttachment: "pickAttachment",
+        pasteImage: "pasteImage",
         removeAttachment: "removeAttachment",
         applyAllEdits: "applyAllEdits",
         discardAllEdits: "discardAllEdits",

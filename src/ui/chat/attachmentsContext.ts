@@ -17,10 +17,12 @@ import {
 } from "../../utils/chatContextPure";
 
 export interface ChatAttachment {
-	kind: "file" | "folder";
+	kind: "file" | "folder" | "image";
 	relPath: string;
 	label: string;
 	uri: string;
+	/** Base64 data URL of a pasted screenshot; only present for `image` attachments. */
+	dataUrl?: string;
 }
 
 export interface AttachmentsContextResult {
@@ -61,6 +63,10 @@ export async function appendAttachmentsContext({
 		}
 
 		const uris: vscode.Uri[] = [];
+		if (attachment.kind === "image") {
+			// Pasted screenshots are sent as image parts, never as text context.
+			continue;
+		}
 		if (attachment.kind === "file") {
 			uris.push(vscode.Uri.parse(attachment.uri));
 		} else {

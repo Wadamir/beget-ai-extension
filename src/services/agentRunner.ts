@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import * as fs from "fs";
-import { BegetAiService, ChatMessage, ChatToolCall, TokenUsage } from "./begetAi";
+import { BegetAiService, ChatContentPart, ChatMessage, ChatToolCall, TokenUsage } from "./begetAi";
 import {
 	AgentToolContext,
 	AgentToolExtra,
@@ -75,7 +75,8 @@ export interface AgentRunOptions {
 	service: BegetAiService;
 	systemPrompt: string;
 	readOnly?: boolean;
-	initialUserContent: string;
+	/** Plain text prompt or multimodal parts (text + pasted screenshots). */
+	initialUserContent: string | ChatContentPart[];
 	history: ChatMessage[];
 	workspaceFolder: vscode.WorkspaceFolder;
 	gitIgnoreRules: GitIgnoreRule[];

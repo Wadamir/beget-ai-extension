@@ -750,6 +750,36 @@
         closeAttachmentMenu();
         postMessage({ type: MESSAGE_TYPES.pickAttachment, kind });
     });
+    // Pasted screenshots become image attachments: the clipboard exposes them as
+    // image files, which are forwarded to the host as base64 data URLs.
+    const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;
+    questionEl.addEventListener("paste", (event) => {
+        const items = event.clipboardData ? event.clipboardData.items : null;
+        if (!items) return;
+        const files = [];
+        for (const item of items) {
+            if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+            const file = item.getAsFile();
+            if (file && file.size <= MAX_PASTED_IMAGE_BYTES) {
+                files.push(file);
+            }
+        }
+        if (files.length === 0) return;
+        event.preventDefault();
+        files.forEach((file, index) => {
+            const reader = new FileReader();
+            reader.addEventListener("load", () => {
+                if (typeof reader.result !== "string") return;
+                postMessage({
+                    type: MESSAGE_TYPES.pasteImage,
+                    name: file.name || `screenshot-${index + 1}.png`,
+                    mimeType: file.type || "image/png",
+                    dataUrl: reader.result,
+                });
+            });
+            reader.readAsDataURL(file);
+        });
+    });
     document.addEventListener("pointerdown", (event) => {
         if (!attachmentMenu.hidden && !event.target.closest("#attachmentMenu, #addContextBtn")) {
             closeAttachmentMenu();
@@ -1205,7 +1235,13 @@
             for (const item of message.items || []) {
                 const pill = document.createElement("div");
                 pill.className = "ctx-pill";
-                if (item.kind === "folder") {
+                if (item.kind === "image") {
+                    const icon = document.createElement("span");
+                    icon.className = "ctx-pill-icon";
+                    icon.setAttribute("aria-hidden", "true");
+                    icon.textContent = "🖼";
+                    pill.appendChild(icon);
+                } else if (item.kind === "folder") {
                     const icon = document.createElement("span");
                     icon.className = rendererApi.getFolderIconClass();
                     icon.setAttribute("aria-hidden", "true");

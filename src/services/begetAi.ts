@@ -2,9 +2,12 @@ import { EnvironmentConfig } from "../config/env";
 import OpenAI from "openai";
 import { normalizeApiBaseUrl, RequestUsage, splitThinkTags } from "../utils/chatPure";
 
+export type ChatContentPart =
+	{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatMessage {
 	role: "system" | "user" | "assistant" | "tool";
-	content: string | null;
+	content: string | null | ChatContentPart[];
 	tool_calls?: ChatToolCall[];
 	tool_call_id?: string;
 	name?: string;
@@ -170,7 +173,7 @@ export class BegetAiService {
 						.map((message) => ({
 							role: message.role,
 							content: message.content ?? "",
-						})),
+						})) as never,
 					max_tokens: this.config.maxTokens,
 					reasoning_effort:
 						this.config.reasoningEffort === "auto" ? undefined : this.config.reasoningEffort,

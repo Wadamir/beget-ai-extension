@@ -199,3 +199,13 @@ export const AGENT_FIND_FILES_LIMIT = 500;
 // different query (one well-known file name) and a different consumer.
 // ---------------------------------------------------------------------------
 export const MAX_GITIGNORE_FILES = 300;
+
+// ---------------------------------------------------------------------------
+// Pasted screenshot attachments
+// Used by: ui/chat/chatMessages.ts (validation of the incoming `pasteImage`
+// payload), ui/chat/chatView.ts (attachment count guard) and
+// media/chat/chat.js (client-side file size guard; keep the byte limit in sync).
+// ---------------------------------------------------------------------------
+export const MAX_PASTE_IMAGES = 5;
+export const MAX_PASTE_IMAGE_BYTES = 8 * 1024 * 1024;
+export const CHAT_INPUT_IMAGE_DATA_MAX_CHARS = 12_000_000;

@@ -20,7 +20,7 @@ import {
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
 import { runAgent } from "../../services/agentRunner";
-import { normalizeRecentAgentHistory } from "../../services/agentRunnerPure";
+import { contentText, normalizeRecentAgentHistory } from "../../services/agentRunnerPure";
 import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
@@ -56,6 +56,7 @@ import {
 	buildRequestMessages,
 	normalizeWorkspaceSubpath,
 	isSupersededRequest,
+	type ChatContentPart,
 } from "../../utils/chatContextPure";
 import { buildAssistantMetadata } from "../../utils/chatMetadataPure";
 import { buildSystemPrompt } from "./chatPrompts";
@@ -94,6 +95,7 @@ import {
 	AGENT_STEP_ARGS_MAX_CHARS,
 	AGENT_STEP_RESULT_MAX_CHARS,
 	DEFAULT_TOOL_CALL_BUDGET,
+	MAX_PASTE_IMAGES,
 } from "../../config/limits";
 
 export interface ChatRequest {
@@ -112,6 +114,13 @@ const BEGET_AI_CONFIG_SECTION = "begetAi";
 
 function makeAttachmentId(kind: "file" | "folder", uri: vscode.Uri): string {
 	return `${kind}:${uri.toString()}`;
+}
+
+// Pasted screenshots have no URI, so they get a synthetic, short id.
+let pastedImageSequence = 0;
+function makePastedImageId(): string {
+	pastedImageSequence += 1;
+	return `image:${Date.now().toString(36)}:${pastedImageSequence}`;
 }
 
 /**
@@ -533,6 +542,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.attachments.delete(message.id);
 				this.postAttachmentsUpdated();
 				break;
+			case "pasteImage":
+				this.addPastedImage(message);
+				break;
 			case "toolPermissionResponse":
 				this.approvals.resolveResponse(message.requestId, message.decision);
 				break;
@@ -711,6 +723,61 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.postAttachmentsUpdated();
 		} finally {
 			this.isPickingAttachments = false;
+		}
+	}
+
+	/** Registers a screenshot from the clipboard as an image attachment. */
+	private addPastedImage(message: { name: string; mimeType: string; dataUrl: string }): void {
+		const imageCount = this.countPastedImages();
+		if (imageCount >= MAX_PASTE_IMAGES) {
+			void vscode.window.showWarningMessage(
+				vscode.l10n.t("At most {0} pasted screenshots can be attached.", MAX_PASTE_IMAGES),
+			);
+			return;
+		}
+		this.attachments.set(makePastedImageId(), {
+			kind: "image",
+			relPath: message.name,
+			label: message.name,
+			uri: message.dataUrl,
+			dataUrl: message.dataUrl,
+		});
+		this.postAttachmentsUpdated();
+	}
+
+	private countPastedImages(): number {
+		let count = 0;
+		for (const attachment of this.attachments.values()) {
+			if (attachment.kind === "image") {
+				count += 1;
+			}
+		}
+		return count;
+	}
+
+	/** Data URLs of the pending screenshots, in insertion order. */
+	private collectPastedImageDataUrls(): string[] {
+		const urls: string[] = [];
+		for (const attachment of this.attachments.values()) {
+			if (attachment.kind === "image" && attachment.dataUrl) {
+				urls.push(attachment.dataUrl);
+				if (urls.length >= MAX_PASTE_IMAGES) {
+					break;
+				}
+			}
+		}
+		return urls;
+	}
+
+	/**
+	 * Drops screenshots after they were sent: images are not persisted with the
+	 * session history, so keeping them attached would resend them silently.
+	 */
+	private clearPastedImages(): void {
+		for (const [id, attachment] of this.attachments) {
+			if (attachment.kind === "image") {
+				this.attachments.delete(id);
+			}
 		}
 	}
 
@@ -1030,13 +1097,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.bridge.post({ type: "loading", loading: true });
 			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
+			const pastedImageUrls = this.collectPastedImageDataUrls();
 			const service = this.createService(config);
 			const messagesForRequest = buildRequestMessages(
 				historyBeforeAppend,
 				promptQuestion,
 				codeContext,
 				getMaxChatHistoryChars(),
+				pastedImageUrls,
 			);
+			if (pastedImageUrls.length > 0) {
+				this.clearPastedImages();
+				this.postAttachmentsUpdated();
+			}
 			let streamedAnswer = "";
 			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;
 			let agentReadFiles: string[] = [];
@@ -1188,7 +1261,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					this.postHydratedState();
 				}
 				return;
-			}
+			}/Users/xdomus/Library/Group Containers/group.com.apple.notes/Accounts/052504FE-EFFF-4EEC-9F6A-F2170D65EB58/Media/BCC97AD3-D1A3-4BC7-96D9-BAB1606128FF/1_DAA19545-EF89-49C1-A9D5-F32F20098D4F/Pasted Graphic.png
 			if (userMessageAdded) {
 				this.sessions.removeLastMessage(requestSessionId, "user");
 			}
@@ -1484,13 +1557,20 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			throw new Error(vscode.l10n.t("Agent mode requires an open workspace."));
 		}
 		const gitIgnoreRules = await this.loadGitIgnoreRules();
+		// History is text-only: pasted screenshots belong to the current user turn.
 		const history = normalizeRecentAgentHistory(
 			args.messagesForRequest.slice(0, -1).map((message) => ({
 				role: message.role,
-				content: message.content,
-			})) as ApiChatMessage[],
+				content: contentText(message.content),
+			})),
 		);
-		const lastUser = args.messagesForRequest[args.messagesForRequest.length - 1]?.content ?? "";
+		const lastRequestContent =
+			args.messagesForRequest[args.messagesForRequest.length - 1]?.content ?? "";
+		// The last turn may carry image parts, so it is forwarded unchanged.
+		const lastUser: string | ChatContentPart[] =
+			typeof lastRequestContent === "string" || Array.isArray(lastRequestContent)
+				? lastRequestContent
+				: "";
 		const requestSession = this.sessions.sessions.find(
 			(session) => session.id === args.requestSessionId,
 		);

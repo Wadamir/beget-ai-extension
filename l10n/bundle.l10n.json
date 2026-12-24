@@ -119,5 +119,6 @@
 	"Edit saved; confirm Keep or Revert in the panel.": "Edit saved; confirm Keep or Revert in the panel.",
 	"File changed or could not be saved; confirm Keep or Revert in the panel.": "File changed or could not be saved; confirm Keep or Revert in the panel.",
 	"Could not save one or more pending edits. They remain in the Keep or Revert panel.": "Could not save one or more pending edits. They remain in the Keep or Revert panel.",
-	"Could not save {0}. It remains in the Keep or Revert panel.": "Could not save {0}. It remains in the Keep or Revert panel."
+	"Could not save {0}. It remains in the Keep or Revert panel.": "Could not save {0}. It remains in the Keep or Revert panel.",
+	"At most {0} pasted screenshots can be attached.": "At most {0} pasted screenshots can be attached."
 }
