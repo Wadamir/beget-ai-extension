@@ -1,15 +1,31 @@
 # Changelog
 
-## Unreleased
+## 2.2.24
+
+- Raised the request timeout maximum to 900 seconds.
+- Strengthened Agent workspace path validation with canonical real paths, external symlink rejection, and strict filesystem-casing checks.
+- Added behavioral coverage for file creation, append edits, approval reasons, and pending-edit rollback.
+- Added a test-only filesystem adapter and removed direct global VS Code filesystem dependencies from `resolveSafeUri`.
+
+## 2.2.23
 
 - Fixed duplicate question insertion in Ask and Agent chat history.
 - Added structural filtering for `/remember`, `/rules`, and `/clear` service messages.
 - Moved user-level Agent limits and edit confirmation settings to global scope.
 - Prevented protected and `always-confirm` edits from being cached as `Allow all`.
+
+## 2.2.22
+
+- Added complete-file creation and append-to-end edit modes.
+- Made pending-edit Keep operations asynchronous and added their localized status feedback.
+
+## 2.2.10–2.2.21
+
 - Updated `@vscode/vsce` to a Node 20-compatible release.
-- Protected `.git`, `.hg`, and `.svn` metadata from Agent reads and writes.
+- Protected `.git`, `.hg`, `.svn`, and sensitive configuration metadata from Agent reads and writes.
 - Added path-scoped confirmation for protected configuration and executable files.
 - Masked credentials in Git remote URLs returned to the AI provider.
+- Improved Agent budget diagnostics, escalation, batched search, and abort handling.
 
 ## 2.0.0
 

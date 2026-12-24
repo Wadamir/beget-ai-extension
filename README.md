@@ -4,6 +4,13 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.2.24
+
+- The request timeout maximum is now 900 seconds.
+- Agent file validation now rejects paths outside the workspace and symlinks that escape it.
+- Agent file creation, append edits, approval behavior, and pending-edit rollback have expanded behavioral coverage.
+- The workspace filesystem adapter keeps path resolution testable without a global VS Code filesystem dependency.
+
 ## What's new in 2.2.23
 
 - Fixed duplicate insertion of the current question into Ask and Agent request history.
@@ -30,7 +37,8 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - A session selector in the chat header, plus buttons to create or delete a session.
 - An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` provides tool-assisted workspace analysis.
 - In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions.
-- Agent actions can list and read workspace files, search text, collect diagnostics, and propose complete-file or line-range replacements.
+- Agent actions can list and read workspace files, search text, collect diagnostics, create files, append text, and propose complete-file or line-range replacements.
+- Agent paths are checked against the real workspace root and sensitive or ignored locations; symlinks outside the workspace are rejected.
 - Applied Agent edits are tracked in a pending-edits panel. The panel shows file and line-change totals and lets the user keep or revert individual edits or all edits.
 - In `Ask` mode, code blocks show a compact copy button and support direct insertion. `Agent` answers track file changes in the pending-edits panel.
 - Up to 50 most recently updated sessions are retained.
@@ -135,7 +143,7 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.maxContextChars`       | `20000`                        | Deprecated legacy context limit in characters             |
 | `begetAi.maxContextTokens`      | `40000`                        | Maximum context length in estimated tokens                |
 | `begetAi.reasoningEffort`       | `auto`                         | Reasoning effort: `auto`, `low`, `medium`, or `high`      |
-| `begetAi.timeoutSeconds`        | `300`                          | Request timeout in seconds                                |
+| `begetAi.timeoutSeconds`        | `300`                          | Request timeout in seconds (1-900)                        |
 | `begetAi.chatFontSize`          | `13`                           | Chat font size                                            |
 | `begetAi.chatFontFamily`        | VS Code font                   | Optional chat font family                                 |
 | `begetAi.chatWidth`             | `1200`                         | Maximum chat content width                                |

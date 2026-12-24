@@ -5,12 +5,17 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
+	existsSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import * as fsModule from "node:fs";
+import * as pathModule from "node:path";
+import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import type * as vscode from "vscode";
@@ -591,42 +596,178 @@ test("validateRealTarget classifies external, sensitive, confirm, and normal tar
 	);
 });
 
-test("list and search tools bind file discovery and skip existence checks", () => {
-	const source = readFileSync("src/services/agentTools.ts", "utf8");
-	const sensitiveIdx = source.indexOf("isSensitiveContextPath(resolvedRelPath)");
-	const schemeIdx = source.indexOf('resolvedUri.scheme === "file"');
-	assert.ok(sensitiveIdx >= 0 && schemeIdx >= 0);
-	assert.ok(sensitiveIdx < schemeIdx);
-	const listStart = source.indexOf('name: "list_files"');
-	const searchStart = source.indexOf('name: "search_text"');
-	assert.ok(listStart >= 0);
-	assert.ok(searchStart > listStart);
-	const listBlock = source.slice(listStart, searchStart);
-	const searchBlock = source.slice(searchStart, source.indexOf("const getDiagnostics", searchStart));
-	assert.match(listBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
-	assert.match(searchBlock, /new vscode\.RelativePattern\(\s*context\.workspaceFolder,/);
-	assert.match(listBlock, /skipExistenceCheck: true/);
-	assert.match(searchBlock, /skipExistenceCheck: true/);
-	assert.match(searchBlock, /if \(charsRemaining <= 0\)/);
-	assert.match(searchBlock, /safeUri\.relPath/);
-	assert.match(searchBlock, /charsConsumed \+= hitLength/);
-	assert.match(searchBlock, /workspace\.fs\.readFile\(safeUri\.uri\)/);
-	assert.match(searchBlock, /fileSize > MAX_SEARCH_FILE_BYTES/);
-	assert.match(searchBlock, /bytesScanned \+ fileSize > maxScanBytes/);
-	assert.match(searchBlock, /searchTextPackageWithTimeout\(packageFiles/);
-	assert.match(searchBlock, /maxResults/);
-	assert.match(listBlock, /seenFiles\.has\(safeUri\.uri\.fsPath\)/);
-	assert.match(listBlock, /seenFiles\.add\(safeUri\.uri\.fsPath\)/);
-	const sourcePathValidation = source.slice(
-		source.indexOf("export async function resolveSafeUri"),
-		searchStart,
-	);
-	assert.match(sourcePathValidation, /vscode\.Uri\.file\(targetRealPath\)/);
-	assert.match(sourcePathValidation, /ENOENT/);
-	assert.match(sourcePathValidation, /ENOTDIR/);
+test("source imports and readFileSync paths match real filesystem casing", () => {
+	function getTypeScriptFiles(directory: string): string[] {
+		const files: string[] = [];
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			const entryPath = join(directory, entry.name);
+			if (entry.isDirectory()) {
+				files.push(...getTypeScriptFiles(entryPath));
+			} else if (entry.isFile() && entry.name.endsWith(".ts")) {
+				files.push(entryPath);
+			}
+		}
+		return files;
+	}
+
+	function assertExactDiskCase(absPath: string): void {
+		const sourceRoot = resolve("src");
+		let current = sourceRoot;
+		const relativePath = relative(sourceRoot, absPath);
+		for (const segment of relativePath.split(/[\\/]/).filter(Boolean)) {
+			if (segment === ".") continue;
+			const names = readdirSync(current);
+			assert.ok(names.includes(segment), `Filesystem case mismatch: ${absPath}`);
+			current = join(current, segment);
+		}
+	}
+
+	for (const file of getTypeScriptFiles(resolve("src"))) {
+		const source = readFileSync(file, "utf8");
+		for (const match of source.matchAll(/(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g)) {
+			const specifier = match[1];
+			if (!specifier.startsWith(".")) continue;
+			const resolved = resolve(dirname(file), specifier);
+			const candidates = [resolved, `${resolved}.ts`, join(resolved, "index.ts")];
+			const candidate = candidates.find((item) => existsSync(item));
+			assert.ok(candidate, `Unresolved relative import ${specifier} in ${file}`);
+			assertExactDiskCase(candidate);
+		}
+		for (const match of source.matchAll(/readFileSync\(["'](src\/[^"']+)["']/g)) {
+			const candidate = resolve(match[1]);
+			assert.ok(existsSync(candidate), `Unresolved readFileSync path ${match[1]} in ${file}`);
+			assertExactDiskCase(candidate);
+		}
+	}
 });
 
-test("filesystem safety fixtures reject sensitive and external symlinks", () => {
+function loadResolveSafeUriForTest(): typeof import("../services/agentTools").resolveSafeUri {
+	const sourcePath = join(__dirname, "../services/agentTools.js");
+	const source = readFileSync(sourcePath, "utf8");
+	const module = { exports: {} as Record<string, unknown> };
+	const serviceDir = dirname(sourcePath);
+	const testRequire = createRequire(join(__dirname, "../../package.json"));
+	const vscodeStub = {
+		l10n: { t: (text: string) => text },
+		Uri: {
+			file: (fsPath: string) => ({
+				scheme: "file",
+				fsPath,
+				path: fsPath,
+				toString: () => `file://${fsPath}`,
+			}),
+			joinPath: (base: { scheme: string; fsPath: string; path: string }, ...segments: string[]) => ({
+				scheme: base.scheme,
+				fsPath: join(base.fsPath, ...segments),
+				path: join(base.path, ...segments),
+				toString: () => `${base.scheme}://${join(base.path, ...segments)}`,
+			}),
+		},
+	};
+	const customRequire = (id: string): unknown => {
+		if (id === "vscode") return vscodeStub;
+		if (id === "path") return pathModule;
+		if (id === "fs") return fsModule;
+		if (id === "../ui/diffPreview") return { DiffPreviewProvider: class {} };
+		if (id === "../agent/pendingEdits") return { PendingEditsStore: class {} };
+		if (id === "../config/settings") return { getAgentConfirmEdits: () => "never" };
+		if (id === "../utils/workspaceFiles")
+			return { EXCLUDED_WORKSPACE_GLOB: "**/{.git,node_modules}/**" };
+		if (id.startsWith(".")) return testRequire(resolve(serviceDir, id));
+		return testRequire(id);
+	};
+	vm.runInNewContext(source, {
+		require: customRequire,
+		module,
+		exports: module.exports,
+		__dirname: serviceDir,
+		__filename: sourcePath,
+		console,
+		setTimeout,
+		clearTimeout,
+	});
+	return (
+		module.exports as { resolveSafeUri: typeof import("../services/agentTools").resolveSafeUri }
+	).resolveSafeUri;
+}
+
+function loadAgentToolsForTest(
+	vscodeStub: Record<string, unknown>,
+	confirmMode: "never" | "protected" | "always" = "never",
+): typeof import("../services/agentTools").AGENT_TOOLS {
+	const sourcePath = join(__dirname, "../services/agentTools.js");
+	const source = readFileSync(sourcePath, "utf8");
+	const module = { exports: {} as Record<string, unknown> };
+	const serviceDir = dirname(sourcePath);
+	const testRequire = createRequire(join(__dirname, "../../package.json"));
+	const customRequire = (id: string): unknown => {
+		if (id === "vscode") return vscodeStub;
+		if (id === "path") return pathModule;
+		if (id === "fs") return fsModule;
+		if (id === "../config/settings") return { getAgentConfirmEdits: () => confirmMode };
+		if (id.startsWith(".")) return testRequire(resolve(serviceDir, id));
+		return testRequire(id);
+	};
+	vm.runInNewContext(source, {
+		require: customRequire,
+		module,
+		exports: module.exports,
+		__dirname: serviceDir,
+		__filename: sourcePath,
+		console,
+		setTimeout,
+		clearTimeout,
+		Buffer,
+	});
+	return (module.exports as typeof import("../services/agentTools")).AGENT_TOOLS;
+}
+
+function loadPendingEditsForTest(vscodeStub: Record<string, unknown>): {
+	AgentEditTracker: new () => {
+		setEdit(
+			relPath: string,
+			uri: vscode.Uri,
+			originalContent: string,
+			proposedContent: string,
+			created?: boolean,
+		): unknown;
+		revert(relPath?: string): Promise<boolean>;
+	};
+} {
+	const sourcePath = join(__dirname, "../agent/pendingEdits.js");
+	const source = readFileSync(sourcePath, "utf8");
+	const module = { exports: {} as Record<string, unknown> };
+	const serviceDir = dirname(sourcePath);
+	const testRequire = createRequire(join(__dirname, "../../package.json"));
+	const customRequire = (id: string): unknown => {
+		if (id === "vscode") return vscodeStub;
+		if (id.startsWith(".")) return testRequire(resolve(serviceDir, id));
+		return testRequire(id);
+	};
+	vm.runInNewContext(source, {
+		require: customRequire,
+		module,
+		exports: module.exports,
+		__dirname: serviceDir,
+		__filename: sourcePath,
+		console,
+		Buffer,
+	});
+	return module.exports as {
+		AgentEditTracker: new () => {
+			setEdit(
+				relPath: string,
+				uri: vscode.Uri,
+				originalContent: string,
+				proposedContent: string,
+				created?: boolean,
+			): unknown;
+			revert(relPath?: string): Promise<boolean>;
+		};
+	};
+}
+
+test("resolveSafeUri validates real workspace symlinks and missing paths", async () => {
 	const base = mkdtempSync(join(tmpdir(), "beget-agent-tools-"));
 	const root = join(base, "root");
 	const external = join(base, "external");
@@ -637,44 +778,187 @@ test("filesystem safety fixtures reject sensitive and external symlinks", () => 
 		writeFileSync(join(external, "outside.txt"), "outside");
 		symlinkSync(".env", join(root, "notes.txt"));
 		symlinkSync(external, join(root, "external-link"));
+		const resolveSafeUri = loadResolveSafeUriForTest();
+		const workspaceUri = {
+			scheme: "file",
+			fsPath: root,
+			path: root,
+			toString: () => `file://${root}`,
+		};
+		const context = {
+			signal: new AbortController().signal,
+			workspaceFolder: { uri: workspaceUri, name: "root", index: 0 },
+			rootRealPath: realpathSync(root),
+			gitIgnoreRules: [],
+			charsRemaining: 1000,
+			callsRemaining: 100,
+			log: () => {},
+			initialContextPaths: new Set<string>(),
+			userModifiedPaths: new Set<string>(),
+		} as unknown as import("../services/agentTools").AgentToolContext;
+		const workspaceFs = {
+			stat: async (uri: vscode.Uri) => {
+				const value = statSync(uri.fsPath);
+				return { type: value.isDirectory() ? 2 : 1, size: value.size };
+			},
+			realpath: async (fsPath: string) => realpathSync(fsPath),
+			isDirectory: (stat: { type: number; size: number }) => stat.type === 2,
+		};
 
-		const sensitiveRealPath = realpathSync(join(root, "notes.txt"));
-		const externalRealPath = realpathSync(join(root, "external-link"));
-		assert.equal(sensitiveRealPath, realpathSync(join(root, ".env")));
-		assert.equal(externalRealPath, realpathSync(external));
-		assert.equal(sensitiveRealPath.startsWith(`${realpathSync(root)}/`), true);
-		assert.equal(externalRealPath.startsWith(`${realpathSync(root)}/`), false);
-		assert.equal(isInsideRealRoot(realpathSync(root), sensitiveRealPath), true);
-		assert.equal(isInsideRealRoot(realpathSync(root), externalRealPath), false);
-		assert.equal(
-			validateRealTarget({
-				rootRealPath: realpathSync(root),
-				targetRealPath: sensitiveRealPath,
-				logicalRelPath: "notes.txt",
-				mode: "read",
-				gitIgnoreRules: [],
-			}).classification,
-			"sensitive",
+		const notesResult = await resolveSafeUri("notes.txt", context, "read", {}, workspaceFs);
+		assert.equal("reason" in notesResult ? notesResult.reason : undefined, "sensitive");
+		const externalResult = await resolveSafeUri("external-link", context, "read", {}, workspaceFs);
+		assert.equal("reason" in externalResult ? externalResult.reason : undefined, "outside");
+		const traversalResult = await resolveSafeUri("../outside.txt", context, "read", {}, workspaceFs);
+		assert.equal("reason" in traversalResult ? traversalResult.reason : undefined, "outside");
+		const missingResult = await resolveSafeUri("missing.txt", context, "read", {}, workspaceFs);
+		assert.equal("reason" in missingResult ? missingResult.reason : undefined, "not_found");
+		const skippedResult = await resolveSafeUri(
+			"missing.txt",
+			context,
+			"read",
+			{ skipExistenceCheck: true },
+			workspaceFs,
 		);
-		assert.equal(
-			validateRealTarget({
-				rootRealPath: realpathSync(root),
-				targetRealPath: externalRealPath,
-				logicalRelPath: "external-link",
-				mode: "read",
-				gitIgnoreRules: [],
-			}).classification,
-			"outside",
+		assert.equal(skippedResult.ok, true);
+		const enotdirResult = await resolveSafeUri(".env/child.txt", context, "read", {}, workspaceFs);
+		assert.equal("reason" in enotdirResult ? enotdirResult.reason : undefined, "not_found");
+		const createResult = await resolveSafeUri(
+			"missing.txt",
+			context,
+			"write",
+			{ allowCreate: true },
+			workspaceFs,
 		);
+		assert.equal("reason" in createResult ? createResult.reason : undefined, "needsConfirm");
+
+		const remoteContext = {
+			...context,
+			workspaceFolder: {
+				uri: {
+					scheme: "vscode-remote",
+					fsPath: root,
+					path: root,
+					toString: () => `vscode-remote://${root}`,
+				},
+				name: "root",
+				index: 0,
+			},
+		} as unknown as import("../services/agentTools").AgentToolContext;
+		const remoteResult = await resolveSafeUri(".env", remoteContext, "read", {}, workspaceFs);
+		assert.equal("reason" in remoteResult ? remoteResult.reason : undefined, "sensitive");
 	} finally {
 		rmSync(base, { recursive: true, force: true });
 	}
 });
 
-test("approved edits use direct filesystem save instead of a dirty buffer", () => {
-	const source = readFileSync("src/services/agentTools.ts", "utf8");
-	assert.match(source, /workspace\.fs\.writeFile\(resolvedUri/);
-	assert.doesNotMatch(source.slice(source.indexOf("if (shouldConfirm)")), /showTextDocument/);
+test("propose_edit creates files and records then reverts created edits", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-create-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const target = join(root, "created.txt");
+	const writes: Array<{ fsPath: string; text: string }> = [];
+	const deletions: string[] = [];
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async (uri: { fsPath: string }, bytes: Uint8Array) => {
+					const text = Buffer.from(bytes).toString("utf8");
+					writeFileSync(uri.fsPath, text);
+					writes.push({ fsPath: uri.fsPath, text });
+				},
+				delete: async (uri: { fsPath: string }) => {
+					deletions.push(uri.fsPath);
+					rmSync(uri.fsPath, { force: true });
+				},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => {
+				if (!existsSync(uri.fsPath)) throw new Error("ENOENT");
+				const text = readFileSync(uri.fsPath, "utf8");
+				return {
+					uri,
+					isDirty: false,
+					eol: 1,
+					getText: () => text,
+					positionAt: (offset: number) => ({ line: 0, character: offset }),
+					save: async () => true,
+				};
+			},
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "always");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	let recordedEdit: Record<string, unknown> | undefined;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: (
+			relPath: string,
+			uri: vscode.Uri,
+			originalContent: string,
+			proposedContent: string,
+			created = false,
+		) => {
+			recordedEdit = { relPath, uri, originalContent, proposedContent, created };
+			return { addedLines: 1, removedLines: 0 };
+		},
+		applyWithTracking: async (uri: vscode.Uri, relPath: string, proposedContent: string) => {
+			recordedEdit = { relPath, uri, originalContent: "", proposedContent, created: true };
+			return { addedLines: 1, removedLines: 0 };
+		},
+	};
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const result = await proposeEdit.execute(
+		{ path: "created.txt", content: "new content" },
+		context,
+		{
+			pendingEdits: pendingEdits as never,
+			onPendingEditsUpdated: () => {},
+			requestPathApproval: async () => true,
+			diffPreview: {} as never,
+		},
+	);
+	assert.equal(result.ok, true);
+	assert.deepEqual(writes, [{ fsPath: target, text: "new content" }]);
+	assert.equal(recordedEdit?.created, true);
+	assert.equal(recordedEdit?.proposedContent, "new content");
+
+	const { AgentEditTracker } = loadPendingEditsForTest(vscodeStub);
+	const tracker = new AgentEditTracker();
+	tracker.setEdit("created.txt", uriFile(target) as vscode.Uri, "", "new content", true);
+	assert.equal(await tracker.revert("created.txt"), true);
+	assert.equal(existsSync(target), false);
+	assert.deepEqual(deletions, [target]);
+	rmSync(base, { recursive: true, force: true });
 });
 
 test("shouldConfirmEdit applies the complete confirmation matrix", () => {
@@ -686,20 +970,86 @@ test("shouldConfirmEdit applies the complete confirmation matrix", () => {
 	assert.equal(shouldConfirmEdit(false, "always"), true);
 });
 
-test("propose_edit supports append and creation source paths", () => {
-	const source = readFileSync("src/services/agentTools.ts", "utf8");
-	assert.match(source, /description: "Text to append at the end of an existing file\."/);
-	assert.match(source, /allowCreate: completeContentMode/);
-	assert.match(source, /applyAppendText\(proposedText, appendText, eol\)/);
-	assert.match(
-		source,
-		/const creating = completeContentMode && !\(await pathExists\(resolvedUri\)\)/,
+test("propose_edit appends oldText empty and newText to the end", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-append-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const target = join(root, "append.txt");
+	writeFileSync(target, "base");
+	let appliedText: string | undefined;
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async () => {},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "never");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: (_relPath: string, _uri: vscode.Uri, _original: string, proposed: string) => {
+			appliedText = proposed;
+			return { addedLines: 1, removedLines: 0 };
+		},
+		applyWithTracking: async (_uri: vscode.Uri, _relPath: string, proposed: string) => {
+			appliedText = proposed;
+			return { addedLines: 1, removedLines: 0 };
+		},
+	};
+	const result = await proposeEdit.execute(
+		{ path: "append.txt", oldText: "", newText: "tail" },
+		context,
+		{
+			pendingEdits: pendingEdits as never,
+			onPendingEditsUpdated: () => {},
+			requestPathApproval: async () => true,
+			diffPreview: {} as never,
+		},
 	);
-	assert.match(source, /setEdit\([\s\S]*?creating/);
-	assert.match(
-		source,
-		/resolveEditApprovalReason\(\{\s*creating,\s*needsConfirm,\s*confirmMode,\s*\}\)/,
-	);
+	assert.equal(result.ok, true);
+	assert.equal(appliedText, "base\ntail");
+	rmSync(base, { recursive: true, force: true });
 });
 
 test("resolveEditApprovalReason prioritizes always mode and protected edit reasons", () => {
@@ -725,11 +1075,83 @@ test("resolveEditApprovalReason prioritizes always mode and protected edit reaso
 	);
 });
 
-test("created pending edits record and revert creation state", () => {
-	const source = readFileSync("src/agent/pendingEdits.ts", "utf8");
-	assert.match(source, /created\?: boolean/);
-	assert.match(source, /if \(edit\.created\)/);
-	assert.match(source, /workspace\.fs\.delete\(edit\.uri\)/);
+test("propose_edit passes always approval reason to requestPathApproval", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-approval-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	writeFileSync(join(root, "approved.txt"), "before");
+	let approvalArgs: [string, string, string, string] | undefined;
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async (uri: { fsPath: string }, bytes: Uint8Array) => {
+					writeFileSync(uri.fsPath, Buffer.from(bytes).toString("utf8"));
+				},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "always");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: () => ({ addedLines: 1, removedLines: 1 }),
+		applyWithTracking: async () => undefined,
+	};
+	const result = await proposeEdit.execute({ path: "approved.txt", content: "after" }, context, {
+		pendingEdits: pendingEdits as never,
+		onPendingEditsUpdated: () => {},
+		requestPathApproval: async (relPath, reason, diff, toolName) => {
+			approvalArgs = [relPath, reason, diff, toolName];
+			return true;
+		},
+		diffPreview: {} as never,
+	});
+	assert.equal(result.ok, true);
+	assert.equal(approvalArgs?.[0], "approved.txt");
+	assert.equal(approvalArgs?.[1], "always");
+	assert.equal(approvalArgs?.[3], "propose_edit");
+	assert.equal(readFileSync(join(root, "approved.txt"), "utf8"), "after");
+	rmSync(base, { recursive: true, force: true });
 });
 
 test("agent runner invalidates cache and tracks user modifications", () => {

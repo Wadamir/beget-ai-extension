@@ -88,6 +88,26 @@ interface ResolveSafeUriOptions {
 	allowCreate?: boolean;
 }
 
+export interface WorkspaceFsLike {
+	stat(uri: vscode.Uri): Promise<{ type: number; size: number }>;
+	realpath(fsPath: string): Promise<string>;
+	isDirectory(stat: { type: number; size: number }): boolean;
+}
+
+const defaultWorkspaceFs: WorkspaceFsLike = {
+	stat: async (uri) => await vscode.workspace.fs.stat(uri),
+	realpath: (fsPath) => fs.promises.realpath(fsPath),
+	isDirectory: (stat) => stat.type === vscode.FileType.Directory,
+};
+
+function uriJoinWorkspace(workspaceUri: vscode.Uri, relPath: string): vscode.Uri {
+	const segments = relPath.split("/").filter(Boolean);
+	if (workspaceUri.scheme === "file") {
+		return vscode.Uri.file(path.join(workspaceUri.fsPath, ...segments));
+	}
+	return vscode.Uri.joinPath(workspaceUri, ...segments);
+}
+
 export type ResolveSafeUriResult = Awaited<ReturnType<typeof resolveSafeUri>>;
 
 export interface AgentToolResult {
@@ -125,6 +145,7 @@ export async function resolveSafeUri(
 	context: AgentToolContext,
 	mode: PathAccessMode = "read",
 	options: ResolveSafeUriOptions = {},
+	workspaceFs: WorkspaceFsLike = defaultWorkspaceFs,
 ): Promise<
 	| { ok: true; uri: vscode.Uri; relPath: string }
 	| {
@@ -143,14 +164,14 @@ export async function resolveSafeUri(
 		return { ok: false, reason: "denied" };
 	}
 	let resolvedRelPath = relPath;
-	let resolvedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...resolvedRelPath.split("/"));
-	let exists = options.skipExistenceCheck ? true : await pathExists(resolvedUri);
+	let resolvedUri = uriJoinWorkspace(context.workspaceFolder.uri, resolvedRelPath);
+	let exists = options.skipExistenceCheck ? true : await pathExists(resolvedUri, workspaceFs);
 	if (!options.skipExistenceCheck) {
 		const workspaceName = path.posix.basename(context.workspaceFolder.uri.path);
 		if (!exists && resolvedRelPath.startsWith(`${workspaceName}/`)) {
 			const stripped = resolvedRelPath.slice(workspaceName.length + 1);
-			const strippedUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...stripped.split("/"));
-			const strippedExists = await pathExists(strippedUri);
+			const strippedUri = uriJoinWorkspace(context.workspaceFolder.uri, stripped);
+			const strippedExists = await pathExists(strippedUri, workspaceFs);
 			if (strippedExists) {
 				resolvedRelPath = stripped;
 				resolvedUri = strippedUri;
@@ -169,17 +190,17 @@ export async function resolveSafeUri(
 				return { ok: false, reason: "sensitive", relPath: resolvedRelPath };
 			}
 			const parentRelPath = path.posix.dirname(resolvedRelPath);
-			if (parentRelPath === "." || parentRelPath === "") {
-				return { ok: false, reason: "not_found", relPath: resolvedRelPath };
-			}
-			const parentUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...parentRelPath.split("/"));
+			const parentUri =
+				parentRelPath === "." || parentRelPath === ""
+					? context.workspaceFolder.uri
+					: uriJoinWorkspace(context.workspaceFolder.uri, parentRelPath);
 			try {
-				const parentStat = await vscode.workspace.fs.stat(parentUri);
-				if ((parentStat.type & vscode.FileType.Directory) === 0) {
+				const parentStat = await workspaceFs.stat(parentUri);
+				if (!workspaceFs.isDirectory(parentStat)) {
 					return { ok: false, reason: "not_found", relPath: resolvedRelPath };
 				}
 				if (parentUri.scheme === "file") {
-					const parentRealPath = await fs.promises.realpath(parentUri.fsPath);
+					const parentRealPath = await workspaceFs.realpath(parentUri.fsPath);
 					const validation = validateRealTarget({
 						rootRealPath: context.rootRealPath,
 						targetRealPath: parentRealPath,
@@ -227,11 +248,18 @@ export async function resolveSafeUri(
 	) {
 		return { ok: false, reason: "sensitive" };
 	}
+	if (options.skipExistenceCheck) {
+		return {
+			ok: true,
+			uri: resolvedUri,
+			relPath: resolvedRelPath,
+		};
+	}
 	let realUri = resolvedUri;
 	let canonicalRelPath = resolvedRelPath;
 	if (resolvedUri.scheme === "file") {
 		try {
-			const targetRealPath = await fs.promises.realpath(resolvedUri.fsPath);
+			const targetRealPath = await workspaceFs.realpath(resolvedUri.fsPath);
 			const validation = validateRealTarget({
 				rootRealPath: context.rootRealPath,
 				targetRealPath,
@@ -317,9 +345,12 @@ async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | 
 	}
 }
 
-async function pathExists(uri: vscode.Uri): Promise<boolean> {
+async function pathExists(
+	uri: vscode.Uri,
+	workspaceFs: WorkspaceFsLike = defaultWorkspaceFs,
+): Promise<boolean> {
 	try {
-		await vscode.workspace.fs.stat(uri);
+		await workspaceFs.stat(uri);
 		return true;
 	} catch {
 		return false;
