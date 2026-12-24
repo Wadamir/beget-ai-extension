@@ -2,7 +2,18 @@ import { randomUUID } from "crypto";
 import * as vscode from "vscode";
 import { normalizeAgentIterations } from "../utils/chatPure";
 import { getWebviewTranslations, isLocalizedDefaultChatTitle } from "../config/localization";
+import {
+	getMaxChatHistoryChars,
+	getMaxChatSessions,
+	getMaxMessageChars,
+	getMaxMessagesPerSession,
+} from "../config/settings";
 import type { ChatMessageMetadata } from "./chatTypes";
+import {
+	MAX_AGENT_ITERATIONS_SETTING,
+	MIN_AGENT_ITERATIONS,
+	SAVE_DEBOUNCE_MS,
+} from "../config/limits";
 
 export type { ChatMessageMetadata } from "./chatTypes";
 
@@ -37,11 +48,6 @@ interface PersistedState {
 }
 
 const STORAGE_KEY = "begetAi.chat.sessions";
-const DEFAULT_MAX_SESSIONS = 50;
-const DEFAULT_MAX_MESSAGES_PER_SESSION = 300;
-const DEFAULT_MAX_MESSAGE_CHARS = 20_000;
-const DEFAULT_MAX_STATE_CHARS = 3_000_000;
-const SAVE_DEBOUNCE_MS = 300;
 const EMPTY_STATE: PersistedState = {
 	version: 1,
 	activeSessionId: null,
@@ -346,8 +352,8 @@ export class SessionStore implements vscode.Disposable {
 				maxAgentIterations:
 					typeof session.maxAgentIterations === "number" &&
 					Number.isInteger(session.maxAgentIterations) &&
-					session.maxAgentIterations >= 1 &&
-					session.maxAgentIterations <= 32
+					session.maxAgentIterations >= MIN_AGENT_ITERATIONS &&
+					session.maxAgentIterations <= MAX_AGENT_ITERATIONS_SETTING
 						? session.maxAgentIterations
 						: undefined,
 				createdAt: typeof session.createdAt === "number" ? session.createdAt : Date.now(),
@@ -470,27 +476,19 @@ export class SessionStore implements vscode.Disposable {
 	}
 
 	private get maxSessions(): number {
-		return this.readPositiveSetting("begetAi.maxChatSessions", DEFAULT_MAX_SESSIONS);
+		return getMaxChatSessions();
 	}
 
 	private get maxMessagesPerSession(): number {
-		return this.readPositiveSetting(
-			"begetAi.maxMessagesPerSession",
-			DEFAULT_MAX_MESSAGES_PER_SESSION,
-		);
+		return getMaxMessagesPerSession();
 	}
 
 	private get maxMessageChars(): number {
-		return this.readPositiveSetting("begetAi.maxMessageChars", DEFAULT_MAX_MESSAGE_CHARS);
+		return getMaxMessageChars();
 	}
 
 	private get maxStateChars(): number {
-		return this.readPositiveSetting("begetAi.maxChatHistoryChars", DEFAULT_MAX_STATE_CHARS);
-	}
-
-	private readPositiveSetting(key: string, fallback: number): number {
-		const value = vscode.workspace.getConfiguration().get<number>(key);
-		return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+		return getMaxChatHistoryChars();
 	}
 
 	private scheduleSave(): void {

@@ -12,6 +12,8 @@
  * - Assembling final request messages: dropping cancelled, empty and command-only (`/remember`, `/rules`) messages, trimming history to a character budget, merging consecutive user messages and appending the current prompt together with the attached code context.
  */
 
+import { DEFAULT_MAX_CHAT_HISTORY_CHARS, MAX_MAX_CHAT_HISTORY_CHARS } from "../config/limits";
+
 export interface ChatRequestMessage {
 	role: "system" | "user" | "assistant" | "tool";
 	content: string | null;
@@ -244,7 +246,7 @@ export function buildRequestMessages(
 	messages: readonly HistoryChatMessage[],
 	promptQuestion: string,
 	codeContext: string,
-	historyBudget = 300_000,
+	historyBudget = DEFAULT_MAX_CHAT_HISTORY_CHARS,
 ): ChatRequestMessage[] {
 	const filtered = messages.filter((message) => {
 		if (message.metadata?.service) {
@@ -293,8 +295,8 @@ export function buildRequestMessages(
 	});
 
 	const budget = Number.isInteger(historyBudget)
-		? Math.max(1000, Math.min(historyBudget, 300_000))
-		: 300_000;
+		? Math.max(1000, Math.min(historyBudget, MAX_MAX_CHAT_HISTORY_CHARS))
+		: DEFAULT_MAX_CHAT_HISTORY_CHARS;
 	const result: ChatRequestMessage[] = [];
 	let historyChars = 0;
 	for (let index = filtered.length - 1; index >= 0; index -= 1) {

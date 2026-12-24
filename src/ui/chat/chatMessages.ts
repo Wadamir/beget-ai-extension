@@ -5,15 +5,22 @@ import type { ChatMessageMetadata } from "../../chat/chatTypes";
 import type { ModelDefinition } from "../../config/settings";
 import type { WebviewTranslationKey } from "../../config/localization";
 import type { EditorContextUpdate } from "../../utils/chatContextPure";
+import {
+	DEFAULT_MAX_MESSAGE_CHARS,
+	MAX_WEBVIEW_TEXT_CHARS,
+	CHAT_INPUT_ID_MAX_CHARS,
+	CHAT_INPUT_QUERY_MAX_CHARS,
+	CHAT_INPUT_MODEL_CODE_MAX_CHARS,
+} from "../../config/limits";
 
 export type { ChatMode } from "../../chat/chatTypes";
 
 export const CHAT_INPUT_LIMITS = {
-	question: 20_000,
-	text: 1_000_000,
-	id: 256,
-	query: 500,
-	modelCode: 256,
+	question: DEFAULT_MAX_MESSAGE_CHARS,
+	text: MAX_WEBVIEW_TEXT_CHARS,
+	id: CHAT_INPUT_ID_MAX_CHARS,
+	query: CHAT_INPUT_QUERY_MAX_CHARS,
+	modelCode: CHAT_INPUT_MODEL_CODE_MAX_CHARS,
 } as const;
 
 export type ChatWebviewMessage =

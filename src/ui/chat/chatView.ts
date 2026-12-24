@@ -14,6 +14,7 @@ import {
 	setReasoningEffort,
 	getMaxAgentIterations,
 	getMaxAgentReadChars,
+	getMaxChatHistoryChars,
 	setMaxAgentIterations,
 	ReasoningEffort,
 } from "../../config/settings";
@@ -75,6 +76,15 @@ import { ChatWebviewBridge } from "./chatWebviewBridge";
 import { EditorContextTracker } from "./editorContextTracker";
 import { appendAttachmentsContext, type ChatAttachment } from "./attachmentsContext";
 import { ToolApprovalBroker } from "./toolApprovalBroker";
+import {
+	DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	MAX_AGENT_ITERATIONS_SETTING,
+	MIN_AGENT_ITERATIONS,
+	MAX_WEBVIEW_TEXT_CHARS,
+	SELECTION_DEBOUNCE_MS,
+	ATTACHMENT_SCAN_LIMIT,
+	MAX_GITIGNORE_FILES,
+} from "../../config/limits";
 
 export interface ChatRequest {
 	question: string;
@@ -84,10 +94,10 @@ export interface ChatRequest {
 export type BegetAiServiceFactory = (config: EnvironmentConfig) => BegetAiService;
 
 const CHAT_LIMITS = {
-	selectionDebounceMs: 150,
-	attachmentScanLimit: 300,
-	maxTextChars: 1_000_000,
-	maxHistoryChars: 300_000,
+	selectionDebounceMs: SELECTION_DEBOUNCE_MS,
+	attachmentScanLimit: ATTACHMENT_SCAN_LIMIT,
+	maxTextChars: MAX_WEBVIEW_TEXT_CHARS,
+	maxHistoryChars: DEFAULT_MAX_CHAT_HISTORY_CHARS,
 } as const;
 const BEGET_AI_CONFIG_SECTION = "begetAi";
 
@@ -525,9 +535,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					return undefined;
 				}
 				const parsed = Number(trimmed);
-				return Number.isInteger(parsed) && parsed >= 1 && parsed <= 32
+				return Number.isInteger(parsed) &&
+					parsed >= MIN_AGENT_ITERATIONS &&
+					parsed <= MAX_AGENT_ITERATIONS_SETTING
 					? undefined
-					: vscode.l10n.t("Enter an integer from 1 to 32.");
+					: vscode.l10n.t(
+							"Enter an integer from {0} to {1}.",
+							MIN_AGENT_ITERATIONS,
+							MAX_AGENT_ITERATIONS_SETTING,
+						);
 			},
 		});
 		if (input === undefined) {
@@ -536,7 +552,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const trimmedInput = input.trim();
 		if (scope === "default") {
 			const maxIterations = Number(trimmedInput);
-			if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+			if (
+				!Number.isInteger(maxIterations) ||
+				maxIterations < MIN_AGENT_ITERATIONS ||
+				maxIterations > MAX_AGENT_ITERATIONS_SETTING
+			) {
 				return;
 			}
 			await setMaxAgentIterations(maxIterations);
@@ -545,7 +565,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.sessions.setMaxAgentIterations(activeSession.id, undefined);
 			} else {
 				const maxIterations = Number(trimmedInput);
-				if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+				if (
+					!Number.isInteger(maxIterations) ||
+					maxIterations < MIN_AGENT_ITERATIONS ||
+					maxIterations > MAX_AGENT_ITERATIONS_SETTING
+				) {
 					return;
 				}
 				this.sessions.setMaxAgentIterations(activeSession.id, maxIterations);
@@ -673,7 +697,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		const gitIgnoreFiles = await vscode.workspace.findFiles(
 			"**/.gitignore",
 			EXCLUDED_WORKSPACE_GLOB,
-			300,
+			MAX_GITIGNORE_FILES,
 		);
 		const rules: GitIgnoreRule[] = [];
 		for (const uri of gitIgnoreFiles) {
@@ -974,9 +998,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				historyBeforeAppend,
 				promptQuestion,
 				codeContext,
-				vscode.workspace
-					.getConfiguration(BEGET_AI_CONFIG_SECTION)
-					.get<number>("maxChatHistoryChars", CHAT_LIMITS.maxHistoryChars),
+				getMaxChatHistoryChars(),
 			);
 			let streamedAnswer = "";
 			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;

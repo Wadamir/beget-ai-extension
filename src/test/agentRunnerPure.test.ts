@@ -5,6 +5,7 @@ import * as path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import * as agentRunnerPureModule from "../services/agentRunnerPure";
+import * as limitsModule from "../config/limits";
 import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
@@ -36,6 +37,7 @@ function loadRunAgentForTest(): (options: Record<string, unknown>) => Promise<{
 		if (id === "fs") return fs;
 		if (id === "./agentTools") return agentToolsStub;
 		if (id === "./agentRunnerPure") return agentRunnerPureModule;
+		if (id === "../config/limits") return limitsModule;
 		if (id === "../utils/chatContextPure") {
 			return {
 				normalizeWorkspaceSubpath: (value: unknown) =>

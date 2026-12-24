@@ -1,4 +1,14 @@
 import { maskGitCredentials } from "../utils/contextSecurity";
+import {
+	DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	MAX_AGENT_ITERATIONS_CAP,
+	MAX_AGENT_ITERATIONS_SETTING,
+	MIN_AGENT_ITERATIONS,
+	MIN_BUDGET_INCREASE_TOKENS,
+	MAX_BUDGET_INCREASE_TOKENS,
+	DEFAULT_BUDGET_INCREASE_TOKENS,
+	MAX_RESPONSE_TOKENS_CAP,
+} from "../config/limits";
 
 export interface ToolResultLogFlags {
 	cached?: boolean;
@@ -214,18 +224,18 @@ export function normalizeBudgetIncreaseArgs(args: Record<string, unknown>): {
 	return {
 		additionalIterations:
 			typeof iterations === "number" && Number.isFinite(iterations)
-				? Math.min(32, Math.max(1, Math.floor(iterations)))
+				? Math.min(MAX_AGENT_ITERATIONS_SETTING, Math.max(MIN_AGENT_ITERATIONS, Math.floor(iterations)))
 				: 5,
 		additionalResponseTokens:
 			typeof tokens === "number" && Number.isFinite(tokens)
-				? Math.min(100_000, Math.max(500, Math.floor(tokens)))
-				: 2_000,
+				? Math.min(MAX_BUDGET_INCREASE_TOKENS, Math.max(MIN_BUDGET_INCREASE_TOKENS, Math.floor(tokens)))
+				: DEFAULT_BUDGET_INCREASE_TOKENS,
 	};
 }
 
 // Caps for a single agent run; shared by the runner and the pure budget helpers.
-export const MAX_ITERATIONS_CAP = 64;
-export const MAX_RESPONSE_TOKENS_CAP = 200_000;
+export const MAX_ITERATIONS_CAP = MAX_AGENT_ITERATIONS_CAP;
+export { MAX_RESPONSE_TOKENS_CAP };
 
 export interface AgentBudgetLimits {
 	iterationLimit: number;
@@ -346,8 +356,14 @@ export function normalizeRecentAgentHistory<
 }
 
 /** Returns true only when the final user message is truncated. */
-export function limitAgentMessages(messages: AgentLimitMessage[], maxChars = 300_000): boolean {
-	const safeMaxChars = Number.isFinite(maxChars) && maxChars >= 0 ? Math.floor(maxChars) : 300_000;
+export function limitAgentMessages(
+	messages: AgentLimitMessage[],
+	maxChars = DEFAULT_MAX_CHAT_HISTORY_CHARS,
+): boolean {
+	const safeMaxChars =
+		Number.isFinite(maxChars) && maxChars >= 0
+			? Math.floor(maxChars)
+			: DEFAULT_MAX_CHAT_HISTORY_CHARS;
 	const messageChars = (message: AgentLimitMessage): number => {
 		const contentChars = typeof message.content === "string" ? Array.from(message.content).length : 0;
 		const argumentChars =
@@ -518,8 +534,8 @@ export function normalizeCacheKey(name: string, args: Record<string, unknown>): 
 }
 
 // Truncation retries ask for a proportional slice of the current response budget.
-export const TOKEN_RETRY_MIN_TOKENS = 2_000;
-export const TOKEN_RETRY_MAX_TOKENS = 100_000;
+export const TOKEN_RETRY_MIN_TOKENS = DEFAULT_BUDGET_INCREASE_TOKENS;
+export const TOKEN_RETRY_MAX_TOKENS = MAX_BUDGET_INCREASE_TOKENS;
 const TOKEN_RETRY_RATIO = 0.5;
 
 export function estimateTokenIncrease(responseTokenLimit: number | undefined): number {

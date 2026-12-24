@@ -1,4 +1,12 @@
 import { REVIEW_LOCALIZATION } from "../config/localizationPure";
+import {
+	DEFAULT_MAX_AGENT_ITERATIONS,
+	DEFAULT_MAX_MESSAGE_CHARS,
+	MAX_AGENT_ITERATIONS_SETTING,
+	MIN_AGENT_ITERATIONS,
+	MIN_MAX_CONTEXT_TOKENS,
+	MAX_MAX_CONTEXT_TOKENS,
+} from "../config/limits";
 export {
 	calculateRequestCostRoubles,
 	type ModelPricing,
@@ -93,15 +101,21 @@ export function estimateTextTokens(text: string): number {
 }
 
 export function migrateLegacyContextTokens(legacyChars: number): number {
-	if (!Number.isInteger(legacyChars) || legacyChars < 100) {
-		return 20_000;
+	if (!Number.isInteger(legacyChars) || legacyChars < MIN_MAX_CONTEXT_TOKENS) {
+		return DEFAULT_MAX_MESSAGE_CHARS;
 	}
-	return Math.min(250_000, Math.max(100, Math.ceil(legacyChars / 4)));
+	return Math.min(
+		MAX_MAX_CONTEXT_TOKENS,
+		Math.max(MIN_MAX_CONTEXT_TOKENS, Math.ceil(legacyChars / 4)),
+	);
 }
 
-export function normalizeAgentIterations(value: unknown, fallback = 15): number {
+export function normalizeAgentIterations(
+	value: unknown,
+	fallback = DEFAULT_MAX_AGENT_ITERATIONS,
+): number {
 	return typeof value === "number" && Number.isInteger(value)
-		? Math.min(32, Math.max(1, value))
+		? Math.min(MAX_AGENT_ITERATIONS_SETTING, Math.max(MIN_AGENT_ITERATIONS, value))
 		: fallback;
 }
 

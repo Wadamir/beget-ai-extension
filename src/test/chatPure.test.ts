@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import type * as vscode from "vscode";
@@ -78,6 +78,31 @@ import {
 } from "../services/agentRunnerPure";
 import { CHAT_INPUT_LIMITS, parseChatWebviewMessage } from "../ui/chat/chatMessages";
 import { ChatWebviewBridge } from "../ui/chat/chatWebviewBridge";
+import {
+	DEFAULT_MAX_AGENT_ITERATIONS,
+	DEFAULT_MAX_AGENT_READ_CHARS,
+	DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	DEFAULT_MAX_CHAT_SESSIONS,
+	DEFAULT_MAX_MESSAGE_CHARS,
+	DEFAULT_MAX_MESSAGES_PER_SESSION,
+	MAX_AGENT_READ_CHARS,
+	MAX_MAX_CHAT_HISTORY_CHARS,
+	MAX_MAX_MESSAGE_CHARS,
+	MIN_AGENT_ITERATIONS,
+	MIN_AGENT_READ_CHARS,
+	MIN_MAX_CHAT_HISTORY_CHARS,
+	MIN_MAX_MESSAGE_CHARS,
+	MAX_AGENT_ITERATIONS_SETTING,
+	DEFAULT_MAX_TOKENS,
+	MIN_MAX_TOKENS,
+	MAX_MAX_TOKENS,
+	DEFAULT_MAX_CONTEXT_TOKENS,
+	MIN_MAX_CONTEXT_TOKENS,
+	MAX_MAX_CONTEXT_TOKENS,
+	DEFAULT_TIMEOUT_SECONDS,
+	MIN_TIMEOUT_SECONDS,
+	MAX_TIMEOUT_SECONDS,
+} from "../config/limits";
 
 test("ChatWebviewBridge safely handles unattached and detached views", async () => {
 	let errors = 0;
@@ -157,6 +182,16 @@ test("l10n bundles contain every vscode l10n key", () => {
 		const missing = [...keys].filter((key) => !(key in bundle)).sort();
 		assert.deepEqual(missing, [], `${bundlePath} is missing l10n keys`);
 	}
+
+	const enBundle = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8")) as Record<
+		string,
+		string
+	>;
+	const ruBundle = JSON.parse(readFileSync("l10n/bundle.l10n.ru.json", "utf8")) as Record<
+		string,
+		string
+	>;
+	assert.deepEqual(Object.keys(enBundle).sort(), Object.keys(ruBundle).sort());
 });
 
 test("component code does not contain Cyrillic outside localization", () => {
@@ -1625,4 +1660,95 @@ test("formatChatMarkdown formats localized user and assistant sections", () => {
 		formatChatMarkdown("Empty", [{ role: "system", content: "Instructions" }], "User", "Assistant"),
 		"# Empty",
 	);
+});
+
+test("package.json configuration limits stay synchronized with limits.ts", () => {
+	const pkg = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
+	const props = pkg.contributes.configuration.properties;
+
+	assert.equal(props["begetAi.maxChatHistoryChars"].default, DEFAULT_MAX_CHAT_HISTORY_CHARS);
+	assert.equal(props["begetAi.maxChatHistoryChars"].minimum, MIN_MAX_CHAT_HISTORY_CHARS);
+	assert.equal(props["begetAi.maxChatHistoryChars"].maximum, MAX_MAX_CHAT_HISTORY_CHARS);
+	assert.equal(props["begetAi.maxChatHistoryChars"].scope, "application");
+
+	assert.equal(props["begetAi.maxMessageChars"].default, DEFAULT_MAX_MESSAGE_CHARS);
+	assert.equal(props["begetAi.maxMessageChars"].minimum, MIN_MAX_MESSAGE_CHARS);
+	assert.equal(props["begetAi.maxMessageChars"].maximum, MAX_MAX_MESSAGE_CHARS);
+	assert.equal(props["begetAi.maxMessageChars"].scope, "application");
+
+	assert.equal(props["begetAi.maxChatSessions"].default, DEFAULT_MAX_CHAT_SESSIONS);
+	assert.equal(props["begetAi.maxChatSessions"].scope, "application");
+	assert.equal(props["begetAi.maxMessagesPerSession"].default, DEFAULT_MAX_MESSAGES_PER_SESSION);
+	assert.equal(props["begetAi.maxMessagesPerSession"].scope, "application");
+
+	assert.equal(props["begetAi.agent.maxReadChars"].default, DEFAULT_MAX_AGENT_READ_CHARS);
+	assert.equal(props["begetAi.agent.maxReadChars"].minimum, MIN_AGENT_READ_CHARS);
+	assert.equal(props["begetAi.agent.maxReadChars"].maximum, MAX_AGENT_READ_CHARS);
+	assert.equal(props["begetAi.agent.maxIterations"].default, DEFAULT_MAX_AGENT_ITERATIONS);
+	assert.equal(props["begetAi.agent.maxIterations"].minimum, MIN_AGENT_ITERATIONS);
+	assert.equal(props["begetAi.agent.maxIterations"].maximum, MAX_AGENT_ITERATIONS_SETTING);
+
+	assert.equal(props["begetAi.maxTokens"].default, DEFAULT_MAX_TOKENS);
+	assert.equal(props["begetAi.maxTokens"].minimum, MIN_MAX_TOKENS);
+	assert.equal(props["begetAi.maxTokens"].maximum, MAX_MAX_TOKENS);
+	assert.equal(props["begetAi.maxTokens"].scope, "application");
+
+	assert.equal(props["begetAi.maxContextTokens"].default, DEFAULT_MAX_CONTEXT_TOKENS);
+	assert.equal(props["begetAi.maxContextTokens"].minimum, MIN_MAX_CONTEXT_TOKENS);
+	assert.equal(props["begetAi.maxContextTokens"].maximum, MAX_MAX_CONTEXT_TOKENS);
+	assert.equal(props["begetAi.maxContextTokens"].scope, "application");
+
+	assert.equal(props["begetAi.timeoutSeconds"].default, DEFAULT_TIMEOUT_SECONDS);
+	assert.equal(props["begetAi.timeoutSeconds"].minimum, MIN_TIMEOUT_SECONDS);
+	assert.equal(props["begetAi.timeoutSeconds"].maximum, MAX_TIMEOUT_SECONDS);
+	assert.equal(props["begetAi.timeoutSeconds"].scope, "application");
+});
+
+test("source files do not reintroduce duplicated limit literals", () => {
+	const srcRoot = resolve(__dirname, "../../src");
+	const mediaRoot = resolve(__dirname, "../../media/chat");
+	const magicLimitPattern =
+		/\b(?:1_000_000|300_000|250_000|200_000|100_000|40_000|20_000|150|256|300|500)\b/g;
+	const violations: string[] = [];
+
+	const walk = (directory: string, extensions: readonly string[]): void => {
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			const absolute = join(directory, entry.name);
+			if (entry.isDirectory()) {
+				if (entry.name !== "test") {
+					walk(absolute, extensions);
+				}
+			} else if (
+				entry.isFile() &&
+				extensions.some((extension) => entry.name.endsWith(extension)) &&
+				entry.name !== "limits.ts"
+			) {
+				const source = readFileSync(absolute, "utf8");
+				const guardedSource = source
+					.split("\n")
+					.filter((line, index, lines) => {
+						if (/\/\s*1_000_000\b/.test(line)) return false;
+						if (/1M tokens.*(?:150|256|300|500)/.test(line)) return false;
+						if (
+							entry.name === "chatCore.js" &&
+							/^\s*:\s*150;\s*$/.test(line) &&
+							lines
+								.slice(Math.max(0, index - 5), index)
+								.some((nearby) => nearby.includes("rawSearchDebounce"))
+						)
+							return false;
+						return true;
+					})
+					.join("\n");
+				if (magicLimitPattern.test(guardedSource)) {
+					violations.push(absolute);
+				}
+				magicLimitPattern.lastIndex = 0;
+			}
+		}
+	};
+
+	walk(srcRoot, [".ts"]);
+	walk(mediaRoot, [".js"]);
+	assert.deepEqual(violations, []);
 });

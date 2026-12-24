@@ -9,6 +9,7 @@ import {
 	getTimeoutSeconds,
 	ReasoningEffort,
 } from "./settings";
+import { MAX_MAX_TOKENS, MAX_TIMEOUT_SECONDS, MIN_MAX_TOKENS, MIN_TIMEOUT_SECONDS } from "./limits";
 
 export interface EnvironmentConfig {
 	apiKey: string;
@@ -52,11 +53,19 @@ export async function loadEnvironment(
 	if (!model) {
 		throw new Error("begetAi.model is not set.");
 	}
-	if (!Number.isInteger(maxTokens) || maxTokens < 1) {
-		throw new Error("begetAi.maxTokens must be a positive integer.");
+	if (!Number.isInteger(maxTokens) || maxTokens < MIN_MAX_TOKENS || maxTokens > MAX_MAX_TOKENS) {
+		throw new Error(
+			`begetAi.maxTokens must be an integer from ${MIN_MAX_TOKENS} to ${MAX_MAX_TOKENS}.`,
+		);
 	}
-	if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 300) {
-		throw new Error("begetAi.timeoutSeconds must be an integer from 1 to 300.");
+	if (
+		!Number.isInteger(timeoutSeconds) ||
+		timeoutSeconds < MIN_TIMEOUT_SECONDS ||
+		timeoutSeconds > MAX_TIMEOUT_SECONDS
+	) {
+		throw new Error(
+			`begetAi.timeoutSeconds must be an integer from ${MIN_TIMEOUT_SECONDS} to ${MAX_TIMEOUT_SECONDS}.`,
+		);
 	}
 
 	return {

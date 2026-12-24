@@ -15,6 +15,14 @@ import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeWorkspaceSubpath } from "../utils/chatContextPure";
 import {
+	DEFAULT_MAX_AGENT_ITERATIONS,
+	DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	DEFAULT_TOOL_CALL_BUDGET,
+	MAX_AGENT_ITERATIONS_CAP,
+	MIN_AGENT_ITERATIONS,
+	TOOL_CALLS_PER_ITERATION,
+} from "../config/limits";
+import {
 	addUsage,
 	agentIterationNotice,
 	appendAnswerChunk,
@@ -98,11 +106,9 @@ export interface AgentRunOptions {
 // --- Run tuning ------------------------------------------------------------
 // Hard caps live in agentRunnerPure; here only run defaults, estimates and texts.
 const MIN_CONTEXT_CHARS = 4_000;
-const DEFAULT_TOOL_CALL_BUDGET = 32;
 const ESTIMATED_ESCALATION_ITERATIONS = 5;
 const ESTIMATED_ESCALATION_TOKENS = 4_000;
 const ESTIMATED_TOKEN_RETRY_ITERATIONS = 1;
-const TOOL_CALLS_PER_ITERATION = 2;
 
 const CONTINUE_PROMPT = "Continue exactly where you stopped without repeating.";
 const FINAL_SUMMARY_PROMPT =
@@ -153,9 +159,9 @@ function assistantToolCallMessage(content: string, toolCalls: ChatToolCall[]): C
 // Both limits stay inside the shared caps from the very first model call.
 function clampIterationLimit(value: number): number {
 	if (!Number.isFinite(value)) {
-		return 15;
+		return DEFAULT_MAX_AGENT_ITERATIONS;
 	}
-	return Math.min(MAX_ITERATIONS_CAP, Math.max(1, Math.floor(value)));
+	return Math.min(MAX_AGENT_ITERATIONS_CAP, Math.max(MIN_AGENT_ITERATIONS, Math.floor(value)));
 }
 
 function clampResponseTokenLimit(value: number | undefined): number | undefined {
@@ -253,7 +259,10 @@ async function applyToolEffects(
 	}
 }
 
-export function limitAgentMessages(messages: ChatMessage[], maxChars = 300_000): boolean {
+export function limitAgentMessages(
+	messages: ChatMessage[],
+	maxChars = DEFAULT_MAX_CHAT_HISTORY_CHARS,
+): boolean {
 	return limitAgentMessagesPure(messages, maxChars);
 }
 

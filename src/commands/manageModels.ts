@@ -15,6 +15,12 @@ import {
 import { ensureConfig } from "../config/ensureConfig";
 import { BegetAiService } from "../services/begetAi";
 import { OutputChannel } from "../ui/output";
+import {
+	MAX_AGENT_ITERATIONS_SETTING,
+	MIN_AGENT_ITERATIONS,
+	MIN_MAX_CONTEXT_TOKENS,
+	MAX_MAX_CONTEXT_TOKENS,
+} from "../config/limits";
 
 export async function runSetMaxResponseLength(output: OutputChannel): Promise<void> {
 	const currentMaxTokens = getMaxTokens();
@@ -53,9 +59,15 @@ export async function runSetMaxContextLength(output: OutputChannel): Promise<voi
 		ignoreFocusOut: true,
 		validateInput: (value) => {
 			const parsed = Number(value.trim());
-			return Number.isInteger(parsed) && parsed >= 100 && parsed <= 250_000
+			return Number.isInteger(parsed) &&
+				parsed >= MIN_MAX_CONTEXT_TOKENS &&
+				parsed <= MAX_MAX_CONTEXT_TOKENS
 				? undefined
-				: vscode.l10n.t("Enter an integer from 100 to 250000.");
+				: vscode.l10n.t(
+						"Enter an integer from {0} to {1}.",
+						MIN_MAX_CONTEXT_TOKENS,
+						MAX_MAX_CONTEXT_TOKENS,
+					);
 		},
 	});
 	if (input === undefined) {
@@ -63,7 +75,11 @@ export async function runSetMaxContextLength(output: OutputChannel): Promise<voi
 	}
 
 	const maxContextTokens = Number(input.trim());
-	if (!Number.isInteger(maxContextTokens) || maxContextTokens < 100 || maxContextTokens > 250_000) {
+	if (
+		!Number.isInteger(maxContextTokens) ||
+		maxContextTokens < MIN_MAX_CONTEXT_TOKENS ||
+		maxContextTokens > MAX_MAX_CONTEXT_TOKENS
+	) {
 		return;
 	}
 
@@ -82,9 +98,15 @@ export async function runSetMaxAgentIterations(output: OutputChannel): Promise<v
 		ignoreFocusOut: true,
 		validateInput: (value) => {
 			const parsed = Number(value.trim());
-			return Number.isInteger(parsed) && parsed >= 1 && parsed <= 32
+			return Number.isInteger(parsed) &&
+				parsed >= MIN_AGENT_ITERATIONS &&
+				parsed <= MAX_AGENT_ITERATIONS_SETTING
 				? undefined
-				: vscode.l10n.t("Enter an integer from 1 to 32.");
+				: vscode.l10n.t(
+						"Enter an integer from {0} to {1}.",
+						MIN_AGENT_ITERATIONS,
+						MAX_AGENT_ITERATIONS_SETTING,
+					);
 		},
 	});
 	if (input === undefined) {
@@ -92,7 +114,11 @@ export async function runSetMaxAgentIterations(output: OutputChannel): Promise<v
 	}
 
 	const maxIterations = Number(input.trim());
-	if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 32) {
+	if (
+		!Number.isInteger(maxIterations) ||
+		maxIterations < MIN_AGENT_ITERATIONS ||
+		maxIterations > MAX_AGENT_ITERATIONS_SETTING
+	) {
 		return;
 	}
 

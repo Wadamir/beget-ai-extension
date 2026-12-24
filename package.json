@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "2.2.23",
+	"version": "2.2.24",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -119,6 +119,7 @@
 				"begetAi.maxTokens": {
 					"type": "integer",
 					"minimum": 1,
+					"maximum": 100000,
 					"default": 2000,
 					"scope": "application",
 					"description": "Maximum response tokens"
@@ -156,6 +157,7 @@
 					"minimum": 1,
 					"maximum": 300,
 					"default": 300,
+					"scope": "application",
 					"description": "Beget AI request timeout in seconds"
 				},
 				"begetAi.chatFontSize": {
@@ -220,25 +222,31 @@
 					"type": "integer",
 					"minimum": 1,
 					"maximum": 500,
-					"default": 50,
+					"default": 100,
+					"scope": "application",
 					"description": "Maximum number of saved chat sessions"
 				},
 				"begetAi.maxMessagesPerSession": {
 					"type": "integer",
 					"minimum": 1,
-					"default": 300,
+					"default": 200,
+					"scope": "application",
 					"description": "Maximum number of messages retained in each chat session"
 				},
 				"begetAi.maxMessageChars": {
 					"type": "integer",
-					"minimum": 100,
+					"minimum": 1000,
+					"maximum": 200000,
 					"default": 20000,
+					"scope": "application",
 					"description": "Maximum character count retained per chat message"
 				},
 				"begetAi.maxChatHistoryChars": {
 					"type": "integer",
-					"minimum": 1000,
-					"default": 3000000,
+					"minimum": 10000,
+					"maximum": 2000000,
+					"default": 300000,
+					"scope": "application",
 					"description": "Maximum serialized chat history size in characters"
 				}
 			}

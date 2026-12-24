@@ -14,6 +14,12 @@ import * as path from "path";
 import * as fs from "fs";
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import {
+	MAX_BUDGET_INCREASE_ITERATIONS,
+	MAX_BUDGET_INCREASE_TOKENS,
+	MIN_BUDGET_INCREASE_TOKENS,
+	AGENT_FIND_FILES_LIMIT,
+} from "../config/limits";
+import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
@@ -551,7 +557,7 @@ const searchText: AgentTool = {
 				typeof args.glob === "string" ? args.glob : "**/*",
 			),
 			EXCLUDED_WORKSPACE_GLOB,
-			500,
+			AGENT_FIND_FILES_LIMIT,
 		);
 		const hitLines: string[] = [];
 		let charsConsumed = 0;
@@ -730,13 +736,13 @@ const requestBudgetIncrease: AgentTool = {
 				additionalIterations: {
 					type: "integer",
 					minimum: 1,
-					maximum: 32,
+					maximum: MAX_BUDGET_INCREASE_ITERATIONS,
 					description: "Estimated additional agent tool iterations needed.",
 				},
 				additionalResponseTokens: {
 					type: "integer",
-					minimum: 500,
-					maximum: 100_000,
+					minimum: MIN_BUDGET_INCREASE_TOKENS,
+					maximum: MAX_BUDGET_INCREASE_TOKENS,
 					description: "Estimated additional response tokens needed.",
 				},
 				reason: {

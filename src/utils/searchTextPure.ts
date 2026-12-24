@@ -1,6 +1,8 @@
 import { Worker } from "node:worker_threads";
 
 export const MAX_SEARCH_FILE_BYTES = 512 * 1024;
+import { SEARCH_TIMEOUT_MS } from "../config/limits";
+
 export const MAX_SEARCH_LINE_CHARS = 2000;
 export const MAX_READ_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -148,7 +150,7 @@ export function searchLinesWithTimeout(
 	lines: string[],
 	options: { query: string; isRegex: boolean; timeoutMs?: number },
 ): Promise<number[] | "timeout"> {
-	const timeoutMs = options.timeoutMs ?? 500;
+	const timeoutMs = options.timeoutMs ?? SEARCH_TIMEOUT_MS;
 	if (!options.isRegex) {
 		const needle = options.query.toLowerCase();
 		const matches: number[] = [];

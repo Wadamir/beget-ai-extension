@@ -1,6 +1,29 @@
 import * as vscode from "vscode";
 import { migrateLegacyContextTokens, normalizeAgentIterations } from "../utils/chatPure";
 import type { EditConfirmMode } from "../utils/pathPolicy";
+import {
+	DEFAULT_MAX_AGENT_ITERATIONS,
+	DEFAULT_MAX_AGENT_READ_CHARS,
+	DEFAULT_MAX_CHAT_HISTORY_CHARS,
+	DEFAULT_MAX_CHAT_SESSIONS,
+	DEFAULT_MAX_MESSAGE_CHARS,
+	DEFAULT_MAX_MESSAGES_PER_SESSION,
+	MAX_AGENT_READ_CHARS,
+	MAX_AGENT_ITERATIONS_SETTING,
+	MAX_MAX_CHAT_HISTORY_CHARS,
+	MAX_MAX_MESSAGE_CHARS,
+	MIN_AGENT_ITERATIONS,
+	MIN_AGENT_READ_CHARS,
+	MIN_MAX_CHAT_HISTORY_CHARS,
+	MIN_MAX_MESSAGE_CHARS,
+	DEFAULT_MAX_TOKENS,
+	MIN_MAX_TOKENS,
+	MAX_MAX_TOKENS,
+	DEFAULT_MAX_CONTEXT_TOKENS,
+	MIN_MAX_CONTEXT_TOKENS,
+	MAX_MAX_CONTEXT_TOKENS,
+	DEFAULT_TIMEOUT_SECONDS,
+} from "./limits";
 
 export interface ModelDefinition {
 	name: string;
@@ -54,8 +77,10 @@ export function getModel(_context?: vscode.ExtensionContext): string {
 }
 
 export function getMaxTokens(): number {
-	const configured = getGlobalSetting("maxTokens", 2000);
-	return Number.isInteger(configured) ? Math.min(100_000, Math.max(1, configured)) : 2000;
+	const configured = getGlobalSetting("maxTokens", DEFAULT_MAX_TOKENS);
+	return Number.isInteger(configured)
+		? Math.min(MAX_MAX_TOKENS, Math.max(MIN_MAX_TOKENS, configured))
+		: DEFAULT_MAX_TOKENS;
 }
 
 export function getMaxContextTokens(): number {
@@ -63,7 +88,7 @@ export function getMaxContextTokens(): number {
 	const contextTokensInspection = configuration.inspect<number>("maxContextTokens");
 	const configuredTokens = contextTokensInspection?.globalValue;
 	if (Number.isInteger(configuredTokens) && configuredTokens !== undefined) {
-		return Math.min(250_000, Math.max(100, configuredTokens));
+		return Math.min(MAX_MAX_CONTEXT_TOKENS, Math.max(MIN_MAX_CONTEXT_TOKENS, configuredTokens));
 	}
 
 	const legacyInspection = configuration.inspect<number>("maxContextChars");
@@ -72,17 +97,47 @@ export function getMaxContextTokens(): number {
 		return migrateLegacyContextTokens(legacyChars);
 	}
 
-	return getGlobalSetting("maxContextTokens", 40_000);
+	return getGlobalSetting("maxContextTokens", DEFAULT_MAX_CONTEXT_TOKENS);
 }
 
 export function getMaxAgentIterations(): number {
-	const configured = getGlobalSetting("agent.maxIterations", 15);
-	return normalizeAgentIterations(configured);
+	const configured = getGlobalSetting("agent.maxIterations", DEFAULT_MAX_AGENT_ITERATIONS);
+	return typeof configured === "number" && Number.isInteger(configured)
+		? Math.min(MAX_AGENT_ITERATIONS_SETTING, Math.max(MIN_AGENT_ITERATIONS, configured))
+		: DEFAULT_MAX_AGENT_ITERATIONS;
 }
 
 export function getMaxAgentReadChars(): number {
-	const configured = getGlobalSetting("agent.maxReadChars", 200_000);
-	return Number.isInteger(configured) ? Math.min(1_000_000, Math.max(1000, configured)) : 200_000;
+	const configured = getGlobalSetting("agent.maxReadChars", DEFAULT_MAX_AGENT_READ_CHARS);
+	return Number.isInteger(configured)
+		? Math.min(MAX_AGENT_READ_CHARS, Math.max(MIN_AGENT_READ_CHARS, configured))
+		: DEFAULT_MAX_AGENT_READ_CHARS;
+}
+
+export function getMaxChatHistoryChars(): number {
+	const configured = getGlobalSetting("maxChatHistoryChars", DEFAULT_MAX_CHAT_HISTORY_CHARS);
+	return Number.isInteger(configured)
+		? Math.min(MAX_MAX_CHAT_HISTORY_CHARS, Math.max(MIN_MAX_CHAT_HISTORY_CHARS, configured))
+		: DEFAULT_MAX_CHAT_HISTORY_CHARS;
+}
+
+export function getMaxMessageChars(): number {
+	const configured = getGlobalSetting("maxMessageChars", DEFAULT_MAX_MESSAGE_CHARS);
+	return Number.isInteger(configured)
+		? Math.min(MAX_MAX_MESSAGE_CHARS, Math.max(MIN_MAX_MESSAGE_CHARS, configured))
+		: DEFAULT_MAX_MESSAGE_CHARS;
+}
+
+export function getMaxChatSessions(): number {
+	const configured = getGlobalSetting("maxChatSessions", DEFAULT_MAX_CHAT_SESSIONS);
+	return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_CHAT_SESSIONS;
+}
+
+export function getMaxMessagesPerSession(): number {
+	const configured = getGlobalSetting("maxMessagesPerSession", DEFAULT_MAX_MESSAGES_PER_SESSION);
+	return Number.isInteger(configured) && configured > 0
+		? configured
+		: DEFAULT_MAX_MESSAGES_PER_SESSION;
 }
 
 export function getAgentConfirmEdits(): EditConfirmMode {
@@ -126,7 +181,9 @@ export async function setMaxContextTokens(maxContextTokens: number): Promise<voi
 }
 
 export function getTimeoutSeconds(): number {
-	return vscode.workspace.getConfiguration("begetAi").get<number>("timeoutSeconds", 300);
+	return vscode.workspace
+		.getConfiguration("begetAi")
+		.get<number>("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS);
 }
 
 export function getModels(): ModelDefinition[] {

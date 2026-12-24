@@ -6,7 +6,16 @@
         return;
     }
     const SCROLL_NEAR_BOTTOM_PX = 32;
-    const SEARCH_DEBOUNCE_MS = 150;
+    const rawSearchDebounce = document.body.getAttribute("data-search-debounce-ms");
+    if (!rawSearchDebounce || rawSearchDebounce === "{{SEARCH_DEBOUNCE_MS}}") {
+        console.error("[beget-ai] Missing or unresolved SEARCH_DEBOUNCE_MS placeholder");
+    }
+    const parsedSearchDebounce =
+        rawSearchDebounce && rawSearchDebounce.trim() !== "" ? Number(rawSearchDebounce) : Number.NaN;
+    const SEARCH_DEBOUNCE_MS =
+        Number.isInteger(parsedSearchDebounce) && parsedSearchDebounce >= 0
+        ? parsedSearchDebounce
+        : 150;
     const COPY_FEEDBACK_MS = 1500;
     const MAX_VISIBLE_LINES = 11;
     const ALLOWED_REASONING_EFFORTS = ["auto", "low", "medium", "high"];
