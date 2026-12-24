@@ -21,7 +21,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		output.logInfo("Beget AI extension activated");
 		const chatProvider = new BegetChatViewProvider(context, diffPreview, output, sessionStore);
 		context.subscriptions.push(
-			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider),
+			vscode.window.registerWebviewViewProvider(BegetChatViewProvider.viewType, chatProvider, {
+				// Keep the chat DOM alive when the view is hidden (e.g. switching to
+				// another view in the same sidebar container). Without it VS Code
+				// destroys the webview, so the unsent draft in the textarea is lost.
+				webviewOptions: { retainContextWhenHidden: true },
+			}),
 			chatProvider,
 		);
 		registerCommands(context, output, chatProvider, diffPreview);

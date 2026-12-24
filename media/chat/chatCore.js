@@ -125,6 +125,18 @@
     function saveReasoningEffortState(effort) {
         vscode.setState({ ...(vscode.getState() || {}), reasoningEffort: effort });
     }
+    // Unsent draft of the question textarea: persisted through the webview state
+    // so it survives a webview re-creation (view hidden, window reload, etc.).
+    function saveDraftState(text) {
+        vscode.setState({
+            ...(vscode.getState() || {}),
+            draft: typeof text === "string" ? text : "",
+        });
+    }
+    function getSavedDraft() {
+        const saved = vscode.getState() || {};
+        return typeof saved.draft === "string" ? saved.draft : "";
+    }
     let activeMode = "ask";
     let locale = body.dataset.locale || "en";
     let maxTokens = Number.parseInt(body.dataset.maxTokens || "2000", 10);
@@ -251,6 +263,8 @@
         MESSAGE_TYPES,
         state,
         saveReasoningEffortState,
+        saveDraftState,
+        getSavedDraft,
         t,
         formatLimitValue,
         setAriaLabel,

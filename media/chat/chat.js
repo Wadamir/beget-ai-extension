@@ -7,6 +7,8 @@
         MESSAGE_TYPES,
         state,
         saveReasoningEffortState,
+        saveDraftState,
+        getSavedDraft,
         t,
         formatLimitValue,
         setAriaLabel,
@@ -823,6 +825,7 @@
             request: { question: value, mode: state.activeMode },
         });
         questionEl.value = "";
+        saveDraftState("");
         resizeQuestion();
         syncSendState();
         scrollChatToBottom();
@@ -896,6 +899,7 @@
     }
 
     questionEl.addEventListener("input", () => {
+        saveDraftState(questionEl.value);
         resizeQuestion();
         syncSendState();
         const val = questionEl.value;
@@ -918,6 +922,13 @@
         resizeQuestion();
         syncSendState();
     });
+
+    // Restore the draft saved in the webview state, so an unsent question is not
+    // lost when the view is re-created (hidden view, reload, etc.).
+    const restoredDraft = getSavedDraft();
+    if (restoredDraft) {
+        questionEl.value = restoredDraft;
+    }
 
     resizeQuestion();
     syncSendState(); // Send button disabled initially if blank
