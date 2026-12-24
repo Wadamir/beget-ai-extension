@@ -56,6 +56,15 @@ export type ChatWebviewMessage =
 	| { type: "previewPendingEdit"; relPath: string }
 	| { type: "toolPermissionResponse"; requestId: string; decision: "allow" | "allow_all" | "deny" };
 
+/** Token and iteration limits shared by the `limitsUpdated` and `hydrate` payloads. */
+export type ChatLimits = {
+	maxTokens: number;
+	maxContextTokens: number;
+	maxAgentIterations: number;
+	sessionMaxAgentIterations: number;
+	sessionMaxAgentIterationsOverride?: number;
+};
+
 export type ChatSessionSummary = {
 	id: string;
 	title: string;
@@ -64,15 +73,10 @@ export type ChatSessionSummary = {
 };
 
 export type ChatToWebviewMessage =
-	| {
+	| ({
 			type: "hydrate";
 			activeModel: string;
 			reasoningEffort: ReasoningEffort;
-			maxTokens: number;
-			maxContextTokens: number;
-			maxAgentIterations: number;
-			sessionMaxAgentIterations: number;
-			sessionMaxAgentIterationsOverride?: number;
 			sessions: ChatSessionSummary[];
 			activeSessionId: string;
 			messages: ChatMessage[];
@@ -80,7 +84,7 @@ export type ChatToWebviewMessage =
 			models?: ModelDefinition[];
 			locale?: "ru" | "en";
 			i18n?: Record<WebviewTranslationKey, string>;
-	  }
+	  } & ChatLimits)
 	| { type: "loading"; loading: boolean }
 	| {
 			type: "message";
@@ -101,14 +105,7 @@ export type ChatToWebviewMessage =
 			arguments: string;
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
-	| {
-			type: "limitsUpdated";
-			maxTokens: number;
-			maxContextTokens: number;
-			maxAgentIterations: number;
-			sessionMaxAgentIterations: number;
-			sessionMaxAgentIterationsOverride?: number;
-	  }
+	| ({ type: "limitsUpdated" } & ChatLimits)
 	| {
 			type: "configurationUpdated";
 			fontSize: number;

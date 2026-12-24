@@ -68,9 +68,16 @@ import {
 } from "../../utils/contextSecurity";
 import { classifyPath } from "../../utils/pathPolicy";
 import { toPosixPath } from "../../utils/paths";
+import { toErrorMessage } from "../../utils/errors";
+import { chatStrings } from "./chatStrings";
 import { EXCLUDED_WORKSPACE_GLOB } from "../../utils/workspaceFiles";
 import type { AgentStep, ChatMode } from "../../chat/chatTypes";
-import { ChatSessionSummary, ChatWebviewMessage, parseChatWebviewMessage } from "./chatMessages";
+import {
+	ChatLimits,
+	ChatSessionSummary,
+	ChatWebviewMessage,
+	parseChatWebviewMessage,
+} from "./chatMessages";
 import { PendingEditsStore } from "../../agent/pendingEdits";
 import { SessionPendingEditsStore } from "../../agent/pendingEditsPure";
 import { ChatWebviewBridge } from "./chatWebviewBridge";
@@ -264,7 +271,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				return;
 			}
 			void this.handleMessage(message).catch((error) => {
-				const text = error instanceof Error ? error.message : "Unknown chat error";
+				const text = toErrorMessage(error, "Unknown chat error");
 				const details = error instanceof Error ? `${text}\n${error.stack ?? ""}` : String(error);
 				this.output.logError(`Chat action failed: ${details}`);
 				this.bridge.post({ type: "error", text });
@@ -338,7 +345,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		try {
 			await vscode.commands.executeCommand(`${BegetChatViewProvider.viewType}.focus`);
 		} catch (error) {
-			const text = error instanceof Error ? error.message : "Chat command is not registered.";
+			const text = toErrorMessage(error, "Chat command is not registered.");
 			this.output.logError(`Failed to open chat: ${text}`);
 			void vscode.window.showErrorMessage(vscode.l10n.t("Could not open Beget AI chat."));
 		}
@@ -386,29 +393,37 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					break;
 				}
 				this.attachments.clear();
-				this.resetSessionState(
-					() => {
+				this.resetSessionState({
+					mutate: () => {
 						this.sessions.clearActiveMessages();
 						this.getPendingEdits(sessionId).clear();
 					},
-					true,
-					sessionId === this.activeRequestSessionId,
-					sessionId,
-				);
+					resetSearch: true,
+					cancelInFlight: sessionId === this.activeRequestSessionId,
+					affectedSessionId: sessionId,
+				});
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
 			}
 			case "newSession":
 				this.attachments.clear();
-				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.createNew(), true, true);
+				// resetSessionState({ resetSearch: true }) clears the session search query.
+				this.resetSessionState({
+					mutate: () => this.sessions.createNew(),
+					resetSearch: true,
+					cancelInFlight: true,
+				});
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
 				break;
 			case "switchSession":
-				this.sessionSearchQuery = "";
-				this.resetSessionState(() => this.sessions.setActive(message.id), true, true, message.id);
+				this.resetSessionState({
+					mutate: () => this.sessions.setActive(message.id),
+					resetSearch: true,
+					cancelInFlight: true,
+					affectedSessionId: message.id,
+				});
 				this.pushEditorContext();
 				break;
 			case "deleteSession":
@@ -416,15 +431,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					break;
 				}
 				this.attachments.clear();
-				this.resetSessionState(
-					() => {
+				this.resetSessionState({
+					mutate: () => {
 						this.sessions.delete(message.id);
 						this.sessions.getOrCreateActive();
 					},
-					true,
-					message.id === this.activeRequestSessionId,
-					message.id,
-				);
+					resetSearch: true,
+					cancelInFlight: message.id === this.activeRequestSessionId,
+					affectedSessionId: message.id,
+				});
 				this.sessionPendingEdits.delete(message.id);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
@@ -438,12 +453,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					break;
 				}
 				this.sessions.archive(message.id);
-				this.resetSessionState(
-					() => this.sessions.getOrCreateActive(),
-					true,
-					message.id === this.activeRequestSessionId,
-					message.id,
-				);
+				this.resetSessionState({
+					mutate: () => this.sessions.getOrCreateActive(),
+					resetSearch: true,
+					cancelInFlight: message.id === this.activeRequestSessionId,
+					affectedSessionId: message.id,
+				});
 				this.sessionPendingEdits.delete(message.id);
 				this.postAttachmentsUpdated();
 				this.pushEditorContext();
@@ -523,11 +538,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "applyAllEdits":
 				if (!(await this.getPendingEdits(this.sessions.activeSession?.id).keep())) {
-					void vscode.window.showWarningMessage(
-						vscode.l10n.t(
-							"Could not save one or more pending edits. They remain in the Keep or Revert panel.",
-						),
-					);
+					void vscode.window.showWarningMessage(chatStrings.couldNotSaveAll());
 				}
 				this.postPendingEditsUpdated();
 				break;
@@ -537,9 +548,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				break;
 			case "applyPendingEdit":
 				if (!(await this.getPendingEdits(this.sessions.activeSession?.id).keep(message.relPath))) {
-					void vscode.window.showWarningMessage(
-						vscode.l10n.t("Could not save {0}. It remains in the Keep or Revert panel.", message.relPath),
-					);
+					void vscode.window.showWarningMessage(chatStrings.couldNotSave(message.relPath));
 				}
 				this.postPendingEditsUpdated();
 				break;
@@ -548,12 +557,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					message.relPath,
 				);
 				if (!reverted) {
-					void vscode.window.showWarningMessage(
-						vscode.l10n.t(
-							"Could not revert {0}. The file was changed or formatted after the agent edit. You can accept it with Save (Keep).",
-							message.relPath,
-						),
-					);
+					void vscode.window.showWarningMessage(chatStrings.couldNotRevert(message.relPath));
 				}
 				this.postPendingEditsUpdated();
 				break;
@@ -642,8 +646,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			try {
 				disposable.dispose();
 			} catch (error) {
-				const text = error instanceof Error ? error.message : String(error);
-				this.output.logError(`Chat view disposable failed: ${text}`);
+				this.output.logError(`Chat view disposable failed: ${toErrorMessage(error)}`);
 			}
 		}
 		this.viewDisposables = [];
@@ -673,60 +676,36 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 
 			const gitIgnoreRules = await this.loadGitIgnoreRules();
-			if (kind === "file") {
-				const selected = await vscode.window.showOpenDialog({
-					canSelectFiles: true,
-					canSelectFolders: false,
-					canSelectMany: true,
-					defaultUri: workspaceFolder.uri,
-					openLabel: vscode.l10n.t("Attach"),
-				});
-				if (!selected) {
-					return;
-				}
-				for (const uri of selected) {
-					try {
-						const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
-						if (isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules)) {
-							continue;
-						}
-						await vscode.workspace.fs.stat(uri);
-						const id = makeAttachmentId("file", uri);
-						this.attachments.set(id, {
-							kind: "file",
-							relPath,
-							label: path.posix.basename(relPath),
-							uri: uri.toString(),
-						});
-					} catch {
+			const isFileKind = kind === "file";
+			const selected = await vscode.window.showOpenDialog({
+				canSelectFiles: isFileKind,
+				canSelectFolders: !isFileKind,
+				canSelectMany: true,
+				defaultUri: workspaceFolder.uri,
+				openLabel: vscode.l10n.t("Attach"),
+			});
+			if (!selected) {
+				return;
+			}
+			for (const uri of selected) {
+				try {
+					const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
+					// Folders are attached as a whole, so per-file filters do not apply.
+					if (
+						isFileKind &&
+						(isSensitiveContextPath(relPath) || isIgnoredByGitIgnore(relPath, gitIgnoreRules))
+					) {
 						continue;
 					}
-				}
-			} else {
-				const selected = await vscode.window.showOpenDialog({
-					canSelectFiles: false,
-					canSelectFolders: true,
-					canSelectMany: true,
-					defaultUri: workspaceFolder.uri,
-					openLabel: vscode.l10n.t("Attach"),
-				});
-				if (!selected) {
-					return;
-				}
-				for (const uri of selected) {
-					try {
-						const relPath = toPosixPath(vscode.workspace.asRelativePath(uri, false));
-						await vscode.workspace.fs.stat(uri);
-						const id = makeAttachmentId("folder", uri);
-						this.attachments.set(id, {
-							kind: "folder",
-							relPath,
-							label: relPath,
-							uri: uri.toString(),
-						});
-					} catch {
-						continue;
-					}
+					await vscode.workspace.fs.stat(uri);
+					this.attachments.set(makeAttachmentId(kind, uri), {
+						kind,
+						relPath,
+						label: isFileKind ? path.posix.basename(relPath) : relPath,
+						uri: uri.toString(),
+					});
+				} catch {
+					continue;
 				}
 			}
 			this.postAttachmentsUpdated();
@@ -772,13 +751,19 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		return this.sessionPendingEdits.get(sessionId);
 	}
 
-	private resetSessionState(
-		operation: () => unknown,
-		resetSearch = false,
-		cancelActiveRequest = false,
-		affectedSessionId?: string,
-	): void {
-		if (cancelActiveRequest) {
+	/**
+	 * Applies a session mutation and then re-posts the resulting state.
+	 * `cancelInFlight` aborts the running request instead of merely denying its
+	 * pending approvals, which is what `affectedSessionId` alone does.
+	 */
+	private resetSessionState(options: {
+		mutate: () => unknown;
+		resetSearch?: boolean;
+		cancelInFlight?: boolean;
+		affectedSessionId?: string;
+	}): void {
+		const { mutate, resetSearch = false, cancelInFlight = false, affectedSessionId } = options;
+		if (cancelInFlight) {
 			this.resetActiveRequest();
 		} else if (affectedSessionId !== undefined && affectedSessionId === this.activeRequestSessionId) {
 			this.approvals.denyAllPending(affectedSessionId);
@@ -791,7 +776,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.sessionSearchQuery = "";
 		}
 		try {
-			operation();
+			mutate();
 		} finally {
 			this.postHydratedState();
 			if (this.sessionSearchQuery) {
@@ -881,7 +866,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		try {
 			await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
 		} catch (error) {
-			const text = error instanceof Error ? error.message : "Unknown export error";
+			const text = toErrorMessage(error, "Unknown export error");
 			this.output.logError(`Chat export failed: ${text}`);
 			void vscode.window.showErrorMessage(vscode.l10n.t("Could not export the chat."));
 		}
@@ -1208,7 +1193,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.sessions.removeLastMessage(requestSessionId, "user");
 			}
 			this.postSessionSummaries();
-			const text = error instanceof Error ? error.message : "Unknown Beget AI error";
+			const text = toErrorMessage(error, "Unknown Beget AI error");
 			if (!isActiveRequestSession) {
 				this.output.logError(`Chat request failed in inactive session ${requestSessionId}: ${text}`);
 			}
@@ -1360,17 +1345,17 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			}
 			this.attachments.clear();
 			let session: ChatSession | undefined;
-			this.resetSessionState(
-				() => {
+			this.resetSessionState({
+				mutate: () => {
 					session = this.sessions.clearActiveMessages();
 					if (session) {
 						this.getPendingEdits(session.id).clear();
 					}
 				},
-				true,
-				true,
-				previousSessionId,
-			);
+				resetSearch: true,
+				cancelInFlight: true,
+				affectedSessionId: previousSessionId,
+			});
 			this.postAttachmentsUpdated();
 			if (session) {
 				const text = vscode.l10n.t("Context closed. Starting a new conversation.");
@@ -1750,11 +1735,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private async revertAllPendingEdits(): Promise<void> {
 		const reverted = await this.getPendingEdits(this.sessions.activeSession?.id).revert();
 		if (!reverted) {
-			void vscode.window.showWarningMessage(
-				vscode.l10n.t(
-					"Could not revert one or more pending edits. Files were changed or formatted after the agent edits. You can accept them with Save (Keep).",
-				),
-			);
+			void vscode.window.showWarningMessage(chatStrings.couldNotRevertAny());
 		}
 	}
 
@@ -1782,11 +1763,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 		if (choice === discardLabel) {
 			const reverted = await tracker.revert();
 			if (!reverted) {
-				void vscode.window.showWarningMessage(
-					vscode.l10n.t(
-						"Could not revert one or more pending edits. Files were changed or formatted after the agent edits. You can accept them with Save (Keep).",
-					),
-				);
+				void vscode.window.showWarningMessage(chatStrings.couldNotRevertAny());
 				return false;
 			}
 			return true;
@@ -1795,14 +1772,22 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	}
 
 	private postLimitsUpdated(): void {
-		const session = this.sessions.activeSession;
-		this.bridge.postLimitsUpdated({
+		this.bridge.postLimitsUpdated(this.readChatLimits(this.sessions.activeSession));
+	}
+
+	/**
+	 * Builds the limits payload shared by `limitsUpdated` and `hydrate` so both
+	 * events always report the same numbers.
+	 */
+	private readChatLimits(session?: ChatSession): ChatLimits {
+		const maxAgentIterations = getMaxAgentIterations();
+		return {
 			maxTokens: getMaxTokens(),
 			maxContextTokens: getMaxContextTokens(),
-			maxAgentIterations: getMaxAgentIterations(),
-			sessionMaxAgentIterations: session?.maxAgentIterations ?? getMaxAgentIterations(),
+			maxAgentIterations,
+			sessionMaxAgentIterations: session?.maxAgentIterations ?? maxAgentIterations,
 			sessionMaxAgentIterationsOverride: session?.maxAgentIterations,
-		});
+		};
 	}
 
 	private postHydratedState(): void {
@@ -1811,13 +1796,9 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			return;
 		}
 		this.bridge.postHydratedState({
+			...this.readChatLimits(session),
 			activeModel: this.activeModelCode,
 			reasoningEffort: getReasoningEffort(this.context),
-			maxTokens: getMaxTokens(),
-			maxContextTokens: getMaxContextTokens(),
-			maxAgentIterations: getMaxAgentIterations(),
-			sessionMaxAgentIterations: session.maxAgentIterations ?? getMaxAgentIterations(),
-			sessionMaxAgentIterationsOverride: session.maxAgentIterations,
 			sessions: this.visibleSessions.map((item) => this.toSessionSummary(item)),
 			activeSessionId: session.id,
 			messages: session.messages,
