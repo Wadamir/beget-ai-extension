@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { migrateLegacyContextTokens, normalizeAgentIterations } from "../utils/chatPure";
+import type { EditConfirmMode } from "../utils/pathPolicy";
 
 export interface ModelDefinition {
 	name: string;
@@ -17,11 +18,20 @@ export const API_KEY_SECRET = "begetAi.apiKey";
 export const BASE_SYSTEM_PROMPT =
 	"You are a senior software engineer. Give clear, concise answers and include code when useful.";
 
+function getGlobalSetting<T>(section: string, fallback: T): T {
+	const inspected = vscode.workspace.getConfiguration("begetAi").inspect<T>(section);
+	if (inspected?.globalValue !== undefined) {
+		return inspected.globalValue;
+	}
+	if (inspected?.defaultValue !== undefined) {
+		return inspected.defaultValue;
+	}
+	return fallback;
+}
+
 export function getBaseSystemPrompt(): string {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<string>("systemPrompt");
-	const applicationValue = inspected?.globalValue?.trim();
-	return applicationValue || BASE_SYSTEM_PROMPT;
+	const globalValue = getGlobalSetting<string>("systemPrompt", BASE_SYSTEM_PROMPT).trim();
+	return globalValue || BASE_SYSTEM_PROMPT;
 }
 
 export function getSystemPrompt(baseInstruction: string): string {
@@ -40,54 +50,58 @@ export function getApiUrl(): string {
 }
 
 export function getModel(_context?: vscode.ExtensionContext): string {
-	return (
-		vscode.workspace.getConfiguration("begetAi").get<string>("model")?.trim() ||
-		"deepseek-v4.1-flash-1017"
-	);
+	return getGlobalSetting("model", "deepseek-v4.1-flash-1017").trim();
 }
 
 export function getMaxTokens(): number {
-	return vscode.workspace.getConfiguration("begetAi").get<number>("maxTokens", 2000);
+	const configured = getGlobalSetting("maxTokens", 2000);
+	return Number.isInteger(configured) ? Math.min(100_000, Math.max(1, configured)) : 2000;
 }
 
 export function getMaxContextTokens(): number {
 	const configuration = vscode.workspace.getConfiguration("begetAi");
 	const contextTokensInspection = configuration.inspect<number>("maxContextTokens");
-	const configuredTokens =
-		contextTokensInspection?.workspaceValue ?? contextTokensInspection?.globalValue;
+	const configuredTokens = contextTokensInspection?.globalValue;
 	if (Number.isInteger(configuredTokens) && configuredTokens !== undefined) {
 		return Math.min(250_000, Math.max(100, configuredTokens));
 	}
 
 	const legacyInspection = configuration.inspect<number>("maxContextChars");
-	const legacyChars = legacyInspection?.workspaceValue ?? legacyInspection?.globalValue;
+	const legacyChars = legacyInspection?.globalValue;
 	if (Number.isInteger(legacyChars) && legacyChars !== undefined) {
 		return migrateLegacyContextTokens(legacyChars);
 	}
 
-	return 40_000;
+	return getGlobalSetting("maxContextTokens", 40_000);
 }
 
 export function getMaxAgentIterations(): number {
-	const configured = vscode.workspace
-		.getConfiguration("begetAi")
-		.get<number>("agent.maxIterations", 15);
+	const configured = getGlobalSetting("agent.maxIterations", 15);
 	return normalizeAgentIterations(configured);
 }
 
+export function getMaxAgentReadChars(): number {
+	const configured = getGlobalSetting("agent.maxReadChars", 200_000);
+	return Number.isInteger(configured)
+		? Math.min(1_000_000, Math.max(1000, configured))
+		: 200_000;
+}
+
+export function getAgentConfirmEdits(): EditConfirmMode {
+	const configured = getGlobalSetting<EditConfirmMode>(
+		"agent.confirmEdits",
+		"protected",
+	);
+	return configured === "never" || configured === "always" ? configured : "protected";
+}
+
 export async function setMaxAgentIterations(maxIterations: number): Promise<void> {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const target =
-		vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
-			? vscode.ConfigurationTarget.Workspace
-			: vscode.ConfigurationTarget.Global;
-	await configuration.update("agent.maxIterations", maxIterations, target);
+	const clamped = normalizeAgentIterations(maxIterations);
+	await updateGlobalSetting("agent.maxIterations", clamped);
 }
 
 export function getReasoningEffort(_context?: vscode.ExtensionContext): ReasoningEffort {
-	const configured = vscode.workspace
-		.getConfiguration("begetAi")
-		.get<string>("reasoningEffort", "auto");
+	const configured = getGlobalSetting("reasoningEffort", "auto");
 	return (REASONING_EFFORTS as readonly string[]).includes(configured)
 		? (configured as ReasoningEffort)
 		: "auto";

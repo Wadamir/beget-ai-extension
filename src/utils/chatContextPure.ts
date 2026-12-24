@@ -20,7 +20,7 @@ export interface ChatRequestMessage {
 export interface HistoryChatMessage {
 	role: "system" | "user" | "assistant";
 	content: string;
-	metadata?: { cancelled?: boolean };
+	metadata?: { cancelled?: boolean; service?: boolean };
 }
 
 export type ContextBlockReason = "sensitive" | "ignored" | "size";
@@ -247,6 +247,9 @@ export function buildRequestMessages(
 	historyBudget = 300_000,
 ): ChatRequestMessage[] {
 	const filtered = messages.filter((message) => {
+		if (message.metadata?.service) {
+			return false;
+		}
 		if (message.metadata?.cancelled) {
 			return false;
 		}
@@ -254,10 +257,32 @@ export function buildRequestMessages(
 		if (!normalized) {
 			return false;
 		}
-		if (normalized.startsWith("/remember ") || normalized.startsWith("/rules ")) {
+		if (
+			normalized === "/clear" ||
+			normalized.startsWith("/remember ") ||
+			normalized.startsWith("/rules ")
+		) {
 			return false;
 		}
-		return !["Context closed.", "Context closed. Starting a new conversation."].includes(normalized);
+		if (
+			normalized === "Context closed." ||
+			normalized === "Context closed. Starting a new conversation." ||
+			normalized === "\u041a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u0437\u0430\u043a\u0440\u044b\u0442. \u041d\u0430\u0447\u0438\u043d\u0430\u0435\u043c \u043d\u043e\u0432\u044b\u0439 \u0434\u0438\u0430\u043b\u043e\u0433."
+		) {
+			return false;
+		}
+		if (
+			normalized === "Rule saved." ||
+			normalized === "\u041f\u0440\u0430\u0432\u0438\u043b\u043e \u0441\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u043e." ||
+			normalized === "No saved rules yet." ||
+			normalized === "\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u043d\u044b\u0445 \u043f\u0440\u0430\u0432\u0438\u043b \u043f\u043e\u043a\u0430 \u043d\u0435\u0442." ||
+			normalized.startsWith("Saved rules:\n") ||
+			normalized.startsWith("\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u043d\u044b\u0435 \u043f\u0440\u0430\u0432\u0438\u043b\u0430:\n") ||
+			normalized.startsWith("\u0421\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u044b\u0435 \u043f\u0440\u0430\u0432\u0438\u043b\u0430:\n")
+		) {
+			return false;
+		}
+		return true;
 	});
 
 	const budget = Number.isInteger(historyBudget)

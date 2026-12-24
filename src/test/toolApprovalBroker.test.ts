@@ -51,6 +51,34 @@ test("ToolApprovalBroker remembers allow_all per session", async () => {
 	assert.equal(await otherSession, "deny");
 });
 
+test("ToolApprovalBroker does not cache allow_all for always-confirm edits", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const first = broker.requestPathApproval(
+		"src/app.ts",
+		"always",
+		"diff",
+		"session-a",
+		"propose_edit",
+	);
+	const firstRequestId = posted[0]?.type === "toolPermissionRequest" ? posted[0].requestId : "";
+	broker.resolveResponse(firstRequestId, "allow_all");
+	assert.equal(await first, true);
+
+	const second = broker.requestPathApproval(
+		"src/app.ts",
+		"always",
+		"diff",
+		"session-a",
+		"propose_edit",
+	);
+	assert.equal(posted.length, 2);
+	const secondRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(secondRequestId, "deny");
+	assert.equal(await second, false);
+});
+
 test("ToolApprovalBroker separates read and write path approvals", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));

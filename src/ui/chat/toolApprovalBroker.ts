@@ -10,6 +10,7 @@ export type ApprovalPostRequest = (message: ChatToWebviewMessage) => void;
 export interface PendingToolApproval {
 	sessionId: string;
 	approvalKey: string;
+	reason?: string;
 	resolve: (decision: AgentApprovalDecision) => void;
 }
 
@@ -71,6 +72,7 @@ export class ToolApprovalBroker {
 			this.pendingApprovals.set(requestId, {
 				sessionId,
 				approvalKey,
+				reason,
 				resolve,
 			});
 			this.postRequest({
@@ -92,7 +94,10 @@ export class ToolApprovalBroker {
 		this.pendingApprovals.delete(requestId);
 
 		if (decision === "allow_all") {
-			if (pending.approvalKey.startsWith("request_budget_increase:")) {
+			if (
+				pending.approvalKey.startsWith("request_budget_increase:") ||
+				pending.reason === "always"
+			) {
 				pending.resolve("allow");
 				return;
 			}

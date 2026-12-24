@@ -2,7 +2,7 @@
 	"name": "beget-ai-extension",
 	"displayName": "Beget AI Extension",
 	"description": "VS Code commands for asking Beget AI about selected code",
-	"version": "2.2.22",
+	"version": "2.2.23",
 	"publisher": "Wadamir",
 	"license": "MIT",
 	"icon": "media/icon.png",
@@ -65,18 +65,18 @@
 				"begetAi.apiUrl": {
 					"type": "string",
 					"default": "https://api-llm.beget.com/v1",
-					"scope": "window",
+					"scope": "application",
 					"description": "OpenAI-compatible Beget AI API base URL"
 				},
 				"begetAi.model": {
 					"type": "string",
 					"default": "deepseek-v4.1-flash-1017",
-					"scope": "window",
+					"scope": "application",
 					"description": "Beget AI model identifier"
 				},
 				"begetAi.models": {
 					"type": "array",
-					"scope": "window",
+					"scope": "application",
 					"default": [
 						{
 							"name": "DeepSeek V4.1 Flash 1017",
@@ -120,6 +120,7 @@
 					"type": "integer",
 					"minimum": 1,
 					"default": 2000,
+					"scope": "application",
 					"description": "Maximum response tokens"
 				},
 				"begetAi.maxContextChars": {
@@ -135,6 +136,7 @@
 					"minimum": 100,
 					"maximum": 250000,
 					"default": 40000,
+					"scope": "application",
 					"description": "Maximum context length in estimated tokens"
 				},
 				"begetAi.reasoningEffort": {
@@ -146,6 +148,7 @@
 						"high"
 					],
 					"default": "auto",
+					"scope": "application",
 					"description": "Reasoning effort for chat completion requests"
 				},
 				"begetAi.timeoutSeconds": {
@@ -179,6 +182,7 @@
 					"minimum": 1,
 					"maximum": 32,
 					"default": 15,
+					"scope": "application",
 					"description": "Maximum model/tool iterations in Agent mode"
 				},
 				"begetAi.agent.maxReadChars": {
@@ -186,6 +190,7 @@
 					"minimum": 1000,
 					"maximum": 1000000,
 					"default": 200000,
+					"scope": "application",
 					"description": "Maximum total characters read by Agent mode tools"
 				},
 				"begetAi.agent.confirmEdits": {
@@ -196,7 +201,7 @@
 						"always"
 					],
 					"default": "protected",
-					"scope": "window",
+					"scope": "application",
 					"description": "Control explicit confirmation for agent file edits"
 				},
 				"begetAi.debugNetwork": {
@@ -208,7 +213,7 @@
 				"begetAi.systemPrompt": {
 					"type": "string",
 					"default": "You are a senior software engineer. Give clear, concise answers and include code when useful.",
-					"scope": "window",
+					"scope": "application",
 					"description": "Base system instruction used for Beget AI chat requests"
 				},
 				"begetAi.maxChatSessions": {
@@ -309,7 +314,7 @@
 		"@eslint/js": "^9.39.2",
 		"@types/node": "^20.17.0",
 		"@types/vscode": "^1.85.0",
-		"@vscode/vsce": "^2.32.0",
+		"@vscode/vsce": "3.9.2",
 		"esbuild": "^0.28.2",
 		"eslint": "^9.39.2",
 		"prettier": "^3.10.3",

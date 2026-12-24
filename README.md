@@ -4,6 +4,13 @@
 
 A VS Code extension that connects the editor to the OpenAI-compatible Beget AI API. It provides a side-panel chat, code-aware commands, model management, persistent workspace rules, and a diff preview for proposed code changes.
 
+## What's new in 2.2.23
+
+- Fixed duplicate insertion of the current question into Ask and Agent request history.
+- Filtered slash-command service messages from subsequent model context.
+- Added global user-level scopes for model, API, context, Agent, and edit-confirmation settings.
+- Added one-time confirmation behavior for `always` edit confirmations and protected edit approval tests.
+
 ## What's new in 2.0.0
 
 - **Agent mode:** autonomous tool-assisted workspace analysis and editing with approval controls, iteration budgets, and bounded reads.

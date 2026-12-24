@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed duplicate question insertion in Ask and Agent chat history.
+- Added structural filtering for `/remember`, `/rules`, and `/clear` service messages.
+- Moved user-level Agent limits and edit confirmation settings to global scope.
+- Prevented protected and `always-confirm` edits from being cached as `Allow all`.
+- Updated `@vscode/vsce` to a Node 20-compatible release.
 - Protected `.git`, `.hg`, and `.svn` metadata from Agent reads and writes.
 - Added path-scoped confirmation for protected configuration and executable files.
 - Masked credentials in Git remote URLs returned to the AI provider.

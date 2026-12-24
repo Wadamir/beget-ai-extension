@@ -188,6 +188,46 @@ test("buildRequestMessages applies history budget and final merge", () => {
 	]);
 });
 
+test("buildRequestMessages adds a pre-append question exactly once", () => {
+	const historyBeforeAppend = [
+		{ role: "user" as const, content: "previous question" },
+		{ role: "assistant" as const, content: "previous answer" },
+	];
+	const question = "Explain this function";
+
+	const result = buildRequestMessages(historyBeforeAppend, question, "");
+	const questionMessages = result.filter(
+		(message) => message.role === "user" && message.content === question,
+	);
+
+	assert.equal(questionMessages.length, 1);
+	assert.equal(result[result.length - 1].content, question);
+});
+
+test("buildRequestMessages filters service messages by metadata and legacy localized text", () => {
+	const result = buildRequestMessages(
+		[
+			{ role: "user", content: "/remember secret", metadata: { service: true } },
+			{ role: "assistant", content: "Rule saved.", metadata: { service: true } },
+			{ role: "user", content: "/rules", metadata: { service: true } },
+			{ role: "assistant", content: "Правило сохранено." },
+			{ role: "assistant", content: "Сохраненные правила:\n• правило" },
+			{ role: "assistant", content: "Сохраненных правил пока нет." },
+			{ role: "assistant", content: "Контекст закрыт. Начинаем новый диалог." },
+			{ role: "assistant", content: "Context closed. Starting a new conversation.", metadata: { service: true } },
+			{ role: "user", content: "/clear", metadata: { service: true } },
+			{ role: "user", content: "real question" },
+		],
+		"next question",
+		"",
+	);
+
+	assert.deepEqual(result, [
+		{ role: "user", content: "real question" },
+		{ role: "user", content: "next question" },
+	]);
+});
+
 test("buildAssistantMetadata assembles cost, edits and read files", () => {
 	const metadata = buildAssistantMetadata({
 		now: new Date("2026-01-02T03:04:05.000Z"),

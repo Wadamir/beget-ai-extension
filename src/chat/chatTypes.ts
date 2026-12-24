@@ -19,6 +19,7 @@ export type ChatMode = "ask" | "agent" | "agent-readonly";
 
 export interface ChatMessageMetadata {
 	timestamp?: string;
+	service?: boolean;
 	model?: string;
 	tokens?: number;
 	promptTokens?: number;

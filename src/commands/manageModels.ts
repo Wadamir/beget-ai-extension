@@ -9,6 +9,8 @@ import {
 	setActiveModel,
 	setMaxTokens,
 	setMaxContextTokens,
+	getMaxAgentIterations,
+	setMaxAgentIterations,
 } from "../config/settings";
 import { ensureConfig } from "../config/ensureConfig";
 import { BegetAiService } from "../services/begetAi";
@@ -73,9 +75,7 @@ export async function runSetMaxContextLength(output: OutputChannel): Promise<voi
 }
 
 export async function runSetMaxAgentIterations(output: OutputChannel): Promise<void> {
-	const currentMaxIterations = vscode.workspace
-		.getConfiguration("begetAi")
-		.get<number>("agent.maxIterations", 15);
+	const currentMaxIterations = getMaxAgentIterations();
 	const input = await vscode.window.showInputBox({
 		prompt: vscode.l10n.t("Maximum Agent iterations"),
 		value: String(currentMaxIterations),
@@ -96,9 +96,7 @@ export async function runSetMaxAgentIterations(output: OutputChannel): Promise<v
 		return;
 	}
 
-	await vscode.workspace
-		.getConfiguration("begetAi")
-		.update("agent.maxIterations", maxIterations, vscode.ConfigurationTarget.Workspace);
+	await setMaxAgentIterations(maxIterations);
 	output.logInfo(`Maximum Agent iterations set to ${maxIterations}`);
 	void vscode.window.showInformationMessage(
 		vscode.l10n.t("Maximum Agent iterations set to {0}.", maxIterations),

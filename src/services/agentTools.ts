@@ -19,10 +19,17 @@ import {
 	isSensitiveContextPath,
 	maskGitCredentials,
 } from "../utils/contextSecurity";
-import { classifyPath, PathAccessMode, validateRealTarget } from "../utils/pathPolicy";
+import {
+	classifyPath,
+	PathAccessMode,
+	resolveEditApprovalReason,
+	shouldConfirmEdit,
+	validateRealTarget,
+} from "../utils/pathPolicy";
 import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import { normalizeBudgetIncreaseArgs, toToolFailure } from "./agentRunnerPure";
+import { getAgentConfirmEdits } from "../config/settings";
 import {
 	decodeSearchableText,
 	hasCatastrophicBacktracking,
@@ -883,10 +890,8 @@ const proposeEdit: AgentTool = {
 		const resolvedUri = resolved.ok ? resolved.uri : resolved.uri!;
 		const resolvedRelPath = resolved.ok ? resolved.relPath : resolved.relPath!;
 		const creating = completeContentMode && !(await pathExists(resolvedUri));
-		const confirmMode = vscode.workspace
-			.getConfiguration("begetAi")
-			.get<"never" | "protected" | "always">("agent.confirmEdits", "protected");
-		const shouldConfirm = needsConfirm || confirmMode === "always";
+		const confirmMode = getAgentConfirmEdits();
+		const shouldConfirm = shouldConfirmEdit(needsConfirm, confirmMode);
 		const openDocumentBeforeApproval = creating
 			? undefined
 			: vscode.workspace.textDocuments.find(
@@ -937,9 +942,14 @@ const proposeEdit: AgentTool = {
 
 		if (shouldConfirm) {
 			const diff = buildPreviewDiff(resolvedRelPath, fullText, proposedText);
+			const approvalReason = resolveEditApprovalReason({
+				creating,
+				needsConfirm,
+				confirmMode,
+			});
 			const approved = await extra.requestPathApproval(
 				resolvedRelPath,
-				creating ? "create" : needsConfirm ? "protected" : "any",
+				approvalReason,
 				diff,
 				"propose_edit",
 			);

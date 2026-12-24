@@ -13,6 +13,7 @@ import {
 	getReasoningEffort,
 	setReasoningEffort,
 	getMaxAgentIterations,
+	getMaxAgentReadChars,
 	setMaxAgentIterations,
 	ReasoningEffort,
 } from "../../config/settings";
@@ -948,7 +949,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				);
 				this.sessions.rename(requestSessionId, smartTitle);
 			}
-			this.sessions.appendMessage(session.id, {
+			const historyBeforeAppend = [...targetSession.messages];
+			this.sessions.appendMessage(targetSession.id, {
 				role: "user",
 				content: displayQuestion,
 				createdAt: requestStartedAt,
@@ -968,10 +970,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			this.output.logInfo(`Sending chat request to ${config.model} (${config.apiUrl})`);
 
 			const service = this.createService(config);
-			const requestSession =
-				this.sessions.sessions.find((item) => item.id === requestSessionId) ?? targetSession;
 			const messagesForRequest = buildRequestMessages(
-				requestSession.messages,
+				historyBeforeAppend,
 				promptQuestion,
 				codeContext,
 				vscode.workspace
@@ -1278,6 +1278,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					role: "assistant",
 					content: text,
 					createdAt: Date.now(),
+					metadata: { service: true },
 				});
 				this.bridge.post({
 					type: "message",
@@ -1308,12 +1309,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				role: "user",
 				content: `/remember ${argument}`,
 				createdAt: Date.now(),
-				metadata: { timestamp: new Date().toISOString() },
+				metadata: { timestamp: new Date().toISOString(), service: true },
 			});
 			this.sessions.appendMessage(session.id, {
 				role: "assistant",
 				content: vscode.l10n.t("Rule saved."),
 				createdAt: Date.now(),
+				metadata: { service: true },
 			});
 			this.postSessionSummaries();
 			this.bridge.post({
@@ -1336,6 +1338,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					role: "assistant",
 					content: text,
 					createdAt: Date.now(),
+					metadata: { service: true },
 				});
 				this.postSessionSummaries();
 			}
@@ -1406,9 +1409,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			(session) => session.id === args.requestSessionId,
 		);
 		const maxIterations = requestSession?.maxAgentIterations ?? getMaxAgentIterations();
-		const maxReadChars = vscode.workspace
-			.getConfiguration(BEGET_AI_CONFIG_SECTION)
-			.get<number>("agent.maxReadChars", 200_000);
 		const maxContextTokens = getMaxContextTokens();
 		const maxContextChars = Math.max(4_000, maxContextTokens * 4);
 		const runEdits = this.getPendingEdits(args.requestSessionId);
@@ -1428,10 +1428,8 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			signal: args.requestController.signal,
 			maxTokens: getMaxTokens(),
 			maxContextChars,
-			maxIterations: Number.isInteger(maxIterations) ? Math.min(32, Math.max(1, maxIterations)) : 15,
-			maxReadChars: Number.isInteger(maxReadChars)
-				? Math.min(1_000_000, Math.max(1000, maxReadChars))
-				: 200_000,
+			maxIterations,
+			maxReadChars: getMaxAgentReadChars(),
 			initialContextPaths: this.getInitialAgentContextPaths(
 				args.loadFullActiveFileForReview,
 				args.contextTruncated,

@@ -5,6 +5,33 @@ export type PathAccessMode = "read" | "write";
 
 export type PathClassification = "allow" | "confirm" | "deny";
 
+export type EditConfirmMode = "never" | "protected" | "always";
+export type EditApprovalReason = "create" | "protected" | "always" | "any";
+
+export function shouldConfirmEdit(
+	needsConfirm: boolean,
+	confirmMode: EditConfirmMode,
+): boolean {
+	return needsConfirm || confirmMode === "always";
+}
+
+export function resolveEditApprovalReason(options: {
+	creating: boolean;
+	needsConfirm: boolean;
+	confirmMode: EditConfirmMode;
+}): EditApprovalReason {
+	if (options.confirmMode === "always") {
+		return "always";
+	}
+	if (options.creating) {
+		return "create";
+	}
+	if (options.needsConfirm) {
+		return "protected";
+	}
+	return "any";
+}
+
 function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): string {
 	if (platform === "win32") {
 		const normalized = inputPath.replace(/[\\/]+/g, "\\");

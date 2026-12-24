@@ -46,6 +46,8 @@ import {
 import {
 	classifyPath,
 	isInsideRealRoot,
+	resolveEditApprovalReason,
+	shouldConfirmEdit,
 	toRealRelativePath,
 	validateRealTarget,
 } from "../utils/pathPolicy";
@@ -640,6 +642,15 @@ test("approved edits use direct filesystem save instead of a dirty buffer", () =
 	assert.doesNotMatch(source.slice(source.indexOf("if (shouldConfirm)")), /showTextDocument/);
 });
 
+test("shouldConfirmEdit applies the complete confirmation matrix", () => {
+	assert.equal(shouldConfirmEdit(true, "never"), true);
+	assert.equal(shouldConfirmEdit(false, "never"), false);
+	assert.equal(shouldConfirmEdit(true, "protected"), true);
+	assert.equal(shouldConfirmEdit(false, "protected"), false);
+	assert.equal(shouldConfirmEdit(true, "always"), true);
+	assert.equal(shouldConfirmEdit(false, "always"), true);
+});
+
 test("propose_edit supports append and creation source paths", () => {
 	const source = readFileSync("src/services/agentTools.ts", "utf8");
 	assert.match(source, /description: "Text to append at the end of an existing file\."/);
@@ -650,7 +661,30 @@ test("propose_edit supports append and creation source paths", () => {
 		/const creating = completeContentMode && !\(await pathExists\(resolvedUri\)\)/,
 	);
 	assert.match(source, /setEdit\([\s\S]*?creating/);
-	assert.match(source, /creating \? "create" : needsConfirm \? "protected" : "any"/);
+	assert.match(source, /resolveEditApprovalReason\(\{\s*creating,\s*needsConfirm,\s*confirmMode,\s*\}\)/);
+});
+
+test("resolveEditApprovalReason prioritizes always mode and protected edit reasons", () => {
+	assert.equal(
+		resolveEditApprovalReason({ creating: false, needsConfirm: true, confirmMode: "always" }),
+		"always",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: true, needsConfirm: true, confirmMode: "always" }),
+		"always",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: true, needsConfirm: false, confirmMode: "protected" }),
+		"create",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: false, needsConfirm: true, confirmMode: "protected" }),
+		"protected",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: false, needsConfirm: false, confirmMode: "protected" }),
+		"any",
+	);
 });
 
 test("created pending edits record and revert creation state", () => {
