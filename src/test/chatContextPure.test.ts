@@ -5,6 +5,7 @@ import {
 	buildRequestMessages,
 	classifyContextBlockReason,
 	countNonTrailingLines,
+	applyAppendText,
 	applySearchReplaceText,
 	formatActiveFileBlock,
 	formatAttachmentBlock,
@@ -38,6 +39,19 @@ test("countNonTrailingLines excludes only an empty trailing line", () => {
 	assert.equal(countNonTrailingLines("a\nb\n"), 2);
 	assert.equal(countNonTrailingLines(""), 0);
 	assert.equal(countNonTrailingLines("\n"), 1);
+});
+
+test("applyAppendText joins and normalizes appended text safely", () => {
+	assert.equal(applyAppendText("const a = 1;", "const b = 2;", "\n"), "const a = 1;\nconst b = 2;");
+	assert.equal(
+		applyAppendText("const a = 1;\n", "const b = 2;", "\n"),
+		"const a = 1;\nconst b = 2;",
+	);
+	assert.equal(applyAppendText("", "const b = 2;\r\nnext();", "\n"), "const b = 2;\nnext();");
+	assert.equal(
+		applyAppendText("const a = 1;", "const b = 2;\r\nnext();", "\r\n"),
+		"const a = 1;\r\nconst b = 2;\r\nnext();",
+	);
 });
 
 test("isBinaryExtension uses a constant extension set", () => {
@@ -251,6 +265,8 @@ test("chat prompt constants and builder preserve all modes", () => {
 	assert.match(AGENT_READONLY_SYSTEM_PROMPT, /read-only Agent mode/);
 	assert.match(AGENT_READONLY_SYSTEM_PROMPT, /without a :N or :N-M suffix/);
 	assert.match(AGENT_SYSTEM_PROMPT, /oldText \(exact verbatim lines copied from read_file/);
+	assert.match(AGENT_SYSTEM_PROMPT, /use append to add text at the end/);
+	assert.match(AGENT_SYSTEM_PROMPT, /Use content for creating a new file/);
 	assert.match(AGENT_SYSTEM_PROMPT, /never accepts line numbers/);
 
 	const prompt = buildSystemPrompt("agent", "Base", ["Use tabs"]);

@@ -17,8 +17,9 @@ export const AGENT_SYSTEM_PROMPT = [
 	"- When modifying multiple files, batch independent propose_edit calls in a single turn.",
 	"Stop calling tools once edits are applied and enough facts are collected; do not spend extra turns over-verifying small files.",
 	"When the user asks to modify, fix, or create code in a workspace file, ALWAYS call propose_edit instead of returning the code only in a text response.",
-	"To edit an existing file, call propose_edit with path, oldText (exact verbatim lines copied from read_file, including indentation), and newText. Pass content alone only when rewriting the entire file.",
-	"propose_edit never accepts line numbers or a :N / :N-M path suffix; the only two edit modes are oldText+newText and content for a full rewrite.",
+	"To edit an existing file, call propose_edit with path, oldText (exact verbatim lines copied from read_file, including indentation), and newText for targeted edits; use append to add text at the end.",
+	"Use content for creating a new file or fully rewriting an existing file.",
+	"propose_edit never accepts line numbers or a :N / :N-M path suffix.",
 
 	"When list_files returns not_found, call list_files('**/filename') once and reuse the found path prefix for subsequent calls.",
 	"All propose_edit modes apply the change immediately and record an undo snapshot.",

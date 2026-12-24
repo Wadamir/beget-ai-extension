@@ -113,5 +113,11 @@
 	"Open a workspace to add attachments.": "Open a workspace to add attachments.",
 	"Price not set": "Price not set",
 	"Select Beget AI model": "Select Beget AI model",
-	"User": "User"
+	"User": "User",
+	"Iteration {0}/{1}": "Iteration {0}/{1}",
+	"Tool denied: {0}": "Tool denied: {0}",
+	"Edit saved; confirm Keep or Revert in the panel.": "Edit saved; confirm Keep or Revert in the panel.",
+	"File changed or could not be saved; confirm Keep or Revert in the panel.": "File changed or could not be saved; confirm Keep or Revert in the panel.",
+	"Could not save one or more pending edits. They remain in the Keep or Revert panel.": "Could not save one or more pending edits. They remain in the Keep or Revert panel.",
+	"Could not save {0}. It remains in the Keep or Revert panel.": "Could not save {0}. It remains in the Keep or Revert panel."
 }

@@ -462,7 +462,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.approvals.resolveResponse(message.requestId, message.decision);
 				break;
 			case "applyAllEdits":
-				this.getPendingEdits(this.sessions.activeSession?.id).keep();
+				if (!(await this.getPendingEdits(this.sessions.activeSession?.id).keep())) {
+					void vscode.window.showWarningMessage(
+						vscode.l10n.t(
+							"Could not save one or more pending edits. They remain in the Keep or Revert panel.",
+						),
+					);
+				}
 				this.postPendingEditsUpdated();
 				break;
 			case "discardAllEdits":
@@ -470,7 +476,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.postPendingEditsUpdated();
 				break;
 			case "applyPendingEdit":
-				this.getPendingEdits(this.sessions.activeSession?.id).keep(message.relPath);
+				if (!(await this.getPendingEdits(this.sessions.activeSession?.id).keep(message.relPath))) {
+					void vscode.window.showWarningMessage(
+						vscode.l10n.t("Could not save {0}. It remains in the Keep or Revert panel.", message.relPath),
+					);
+				}
 				this.postPendingEditsUpdated();
 				break;
 			case "discardPendingEdit": {
@@ -1438,7 +1448,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				if (event.type === "iteration") {
 					this.bridge.post({
 						type: "agentStatus",
-						text: `Iteration ${event.index}/${event.max}`,
+						text: vscode.l10n.t("Iteration {0}/{1}", event.index, event.max),
 					});
 				} else if (event.type === "assistant") {
 					this.bridge.post({
@@ -1465,15 +1475,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				} else if (event.type === "permission_denied") {
 					this.bridge.post({
 						type: "agentStatus",
-						text: `Tool denied: ${event.name}`,
+						text: vscode.l10n.t("Tool denied: {0}", event.name),
 					});
 				} else if (event.type === "dirty") {
 					this.bridge.post({
 						type: "agentStatus",
 						text:
 							event.statusKind === "pending"
-								? "Edit saved; confirm Keep or Revert in the panel."
-								: "File changed or could not be saved. Please save or close the file and retry.",
+								? vscode.l10n.t("Edit saved; confirm Keep or Revert in the panel.")
+								: vscode.l10n.t("File changed or could not be saved; confirm Keep or Revert in the panel."),
 					});
 				} else if (event.type === "pendingEditsUpdated") {
 					this.postPendingEditsUpdated();

@@ -13,6 +13,7 @@ import {
 import { DiffPreviewProvider } from "../ui/diffPreview";
 import { GitIgnoreRule } from "../utils/contextSecurity";
 import { PendingEditsStore } from "../agent/pendingEdits";
+import { normalizeWorkspaceSubpath } from "../utils/chatContextPure";
 import {
 	addUsage,
 	agentIterationNotice,
@@ -166,9 +167,7 @@ function clampResponseTokenLimit(value: number | undefined): number | undefined 
 
 // Normalizes the optional path argument used by read_file and propose_edit.
 function argPath(args: Record<string, unknown>): string | undefined {
-	return typeof args.path === "string"
-		? args.path.replace(/\\/g, "/").replace(/^\.\/+/, "")
-		: undefined;
+	return typeof args.path === "string" ? normalizeWorkspaceSubpath(args.path) : undefined;
 }
 
 // Message that is pushed for the first truncated assistant answer.
@@ -224,9 +223,12 @@ const reactToEditOutcome: ToolEffect = async (state, args, toolResult) => {
 	state.readCache.clear();
 	const relPath = argPath(args);
 	if (relPath) {
+		context.userModifiedPaths.delete(relPath);
+		context.initialContextPaths.delete(relPath);
 		const resolved = await resolveSafeUri(relPath, context);
 		if (resolved.ok) {
 			context.initialContextPaths.delete(resolved.relPath);
+			context.userModifiedPaths.delete(resolved.relPath);
 		}
 	}
 };
@@ -262,6 +264,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	} catch {
 		// Keep the workspace path as a conservative fallback.
 	}
+	const userModifiedPaths = new Set<string>();
 	const context: AgentToolContext = {
 		signal: options.signal,
 		workspaceFolder: options.workspaceFolder,
@@ -273,9 +276,73 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		initialContextPaths: new Set(
 			options.initialContextPaths.map((value) => value.replace(/\\/g, "/").replace(/^\.\/+/, "")),
 		),
+		userModifiedPaths,
 	};
 	const readCache = new Map<string, AgentToolResult>();
 	const readFiles = new Set<string>();
+	let applyingEditPath: string | undefined;
+	const markUserModifiedPath = (uri: vscode.Uri): void => {
+		if (uri.scheme !== "file") {
+			return;
+		}
+		const relative = vscode.workspace.asRelativePath(uri, false);
+		if (!relative || relative === uri.fsPath) {
+			return;
+		}
+		const relPath = normalizeWorkspaceSubpath(relative);
+		if (!relPath) {
+			return;
+		}
+		if (applyingEditPath === relPath) {
+			return;
+		}
+		readCache.clear();
+		context.initialContextPaths.delete(relPath);
+		context.userModifiedPaths.add(relPath);
+	};
+	const subscriptions: vscode.Disposable[] = [];
+	if (typeof vscode.Disposable?.from === "function") {
+		if (typeof vscode.workspace.onDidChangeTextDocument === "function") {
+			subscriptions.push(
+				vscode.workspace.onDidChangeTextDocument((event) => {
+					if (event.document.uri.scheme === "file" && event.contentChanges.length > 0) {
+						markUserModifiedPath(event.document.uri);
+					}
+				}),
+			);
+		}
+		if (typeof vscode.workspace.onDidSaveTextDocument === "function") {
+			subscriptions.push(
+				vscode.workspace.onDidSaveTextDocument((document) => {
+					if (document.uri.scheme === "file") {
+						markUserModifiedPath(document.uri);
+					}
+				}),
+			);
+		}
+		if (typeof vscode.workspace.onDidCreateFiles === "function") {
+			subscriptions.push(
+				vscode.workspace.onDidCreateFiles((event) => {
+					for (const uri of event.files) {
+						markUserModifiedPath(uri);
+					}
+				}),
+			);
+		}
+		if (typeof vscode.workspace.onDidDeleteFiles === "function") {
+			subscriptions.push(
+				vscode.workspace.onDidDeleteFiles((event) => {
+					for (const uri of event.files) {
+						markUserModifiedPath(uri);
+					}
+				}),
+			);
+		}
+	}
+	const runSubscriptions =
+		subscriptions.length > 0
+			? vscode.Disposable.from(...subscriptions)
+			: { dispose: () => undefined };
 	// Shared mutable view of the run passed to the tool effect handlers.
 	const effectState: ToolEffectState = { options, context, readCache, readFiles };
 
@@ -425,6 +492,10 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			context.callsRemaining -= 1;
 		}
 		let toolResult: AgentToolResult;
+		if (call.function.name === WRITE_TOOL_NAME) {
+			applyingEditPath =
+				typeof args.path === "string" ? normalizeWorkspaceSubpath(args.path) : undefined;
+		}
 		try {
 			toolResult = await tool.execute(args, context, extra);
 		} catch (error) {
@@ -440,6 +511,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 		// Tool-specific bookkeeping lives in the TOOL_EFFECTS table, not in the loop.
 		await applyToolEffects(effectState, call.function.name, args, toolResult);
+		applyingEditPath = undefined;
 
 		if (cacheKey && toolResult.ok) {
 			readCache.set(cacheKey, toolResult);
@@ -495,238 +567,242 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		throw new Error("The response reached the token limit and the retry was denied.");
 	};
 
-	let iteration = 0;
-	while (iteration < iterationLimit) {
-		enforceMessageBudget();
-		if (options.signal.aborted) {
-			throw new DOMException("Aborted", "AbortError");
-		}
-		options.onEvent({ type: "iteration", index: iteration + 1, max: iterationLimit });
-		const requestMessages: ChatMessage[] = [
-			...messages,
-			{ role: "user", content: agentIterationNotice(iteration + 1, iterationLimit) },
-		];
-		let result;
-		try {
-			result = await options.service.chatWithTools(
-				requestMessages,
-				{
-					tools: getAgentToolSpecs(Boolean(options.readOnly)),
-					toolChoice: "auto",
-					maxTokens: responseTokenLimit,
-				},
-				options.signal,
-			);
-		} catch (error) {
-			if ((error as { isContextOverflow?: boolean }).isContextOverflow) {
-				throw error;
-			}
-			const message = error instanceof Error ? error.message : String(error);
-			if (!TOKEN_LIMIT_ERROR_PATTERN.test(message)) {
-				throw error;
-			}
-			if (catchRetryUsed) {
-				throw new Error(TOKEN_RETRY_BLOCKED_MESSAGE);
-			}
-			catchRetryUsed = true;
-			if (!(await requestTokenRetry("budget-tokens"))) {
-				throw error;
-			}
-			continue;
-		}
-		logUsage(options.log, `iteration ${iteration + 1}`, result.usage, result.finishReason);
-
-		if (result.toolCalls.length === 0) {
-			const outcome = await handleAssistantAnswer(result);
-			if (outcome) {
-				return outcome;
-			}
-			continue;
-		}
-
-		messages.push(assistantToolCallMessage(result.content, result.toolCalls));
-		if (result.content.trim()) {
-			options.onEvent({ type: "assistant", text: result.content, isFinal: false });
-		}
-
-		for (const call of result.toolCalls) {
-			const iterPrefix = `iter ${iteration + 1}/${iterationLimit}`;
+	try {
+		let iteration = 0;
+		while (iteration < iterationLimit) {
+			enforceMessageBudget();
 			if (options.signal.aborted) {
 				throw new DOMException("Aborted", "AbortError");
 			}
-			options.log(
-				`${iterPrefix} -> ${formatAgentToolCallForLog(call.function.name, call.function.arguments)}`,
-			);
-			let args: Record<string, unknown> = {};
+			options.onEvent({ type: "iteration", index: iteration + 1, max: iterationLimit });
+			const requestMessages: ChatMessage[] = [
+				...messages,
+				{ role: "user", content: agentIterationNotice(iteration + 1, iterationLimit) },
+			];
+			let result;
 			try {
-				args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
-			} catch {
-				const content = "Invalid JSON arguments for tool call.";
+				result = await options.service.chatWithTools(
+					requestMessages,
+					{
+						tools: getAgentToolSpecs(Boolean(options.readOnly)),
+						toolChoice: "auto",
+						maxTokens: responseTokenLimit,
+					},
+					options.signal,
+				);
+			} catch (error) {
+				if ((error as { isContextOverflow?: boolean }).isContextOverflow) {
+					throw error;
+				}
+				const message = error instanceof Error ? error.message : String(error);
+				if (!TOKEN_LIMIT_ERROR_PATTERN.test(message)) {
+					throw error;
+				}
+				if (catchRetryUsed) {
+					throw new Error(TOKEN_RETRY_BLOCKED_MESSAGE);
+				}
+				catchRetryUsed = true;
+				if (!(await requestTokenRetry("budget-tokens"))) {
+					throw error;
+				}
+				continue;
+			}
+			logUsage(options.log, `iteration ${iteration + 1}`, result.usage, result.finishReason);
+
+			if (result.toolCalls.length === 0) {
+				const outcome = await handleAssistantAnswer(result);
+				if (outcome) {
+					return outcome;
+				}
+				continue;
+			}
+
+			messages.push(assistantToolCallMessage(result.content, result.toolCalls));
+			if (result.content.trim()) {
+				options.onEvent({ type: "assistant", text: result.content, isFinal: false });
+			}
+
+			for (const call of result.toolCalls) {
+				const iterPrefix = `iter ${iteration + 1}/${iterationLimit}`;
+				if (options.signal.aborted) {
+					throw new DOMException("Aborted", "AbortError");
+				}
+				options.log(
+					`${iterPrefix} -> ${formatAgentToolCallForLog(call.function.name, call.function.arguments)}`,
+				);
+				let args: Record<string, unknown> = {};
+				try {
+					args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+				} catch {
+					const content = "Invalid JSON arguments for tool call.";
+					options.log(
+						`${iterPrefix} <- ${call.function.name}: ${formatAgentToolResultForLog(
+							false,
+							"Invalid JSON arguments",
+							{ reason: "invalid_json" },
+						)}`,
+					);
+					options.onEvent({
+						type: "tool_result",
+						id: call.id,
+						ok: false,
+						content,
+					});
+					messages.push({ role: "tool", tool_call_id: call.id, content });
+					continue;
+				}
+				options.onEvent({
+					type: "tool_call",
+					id: call.id,
+					name: call.function.name,
+					args: call.function.arguments,
+				});
+
+				if (call.function.name === BUDGET_INCREASE_TOOL_NAME) {
+					const guardState = {
+						currentIteration: iteration + 1,
+						iterationLimit,
+						manualBudgetIncreaseUsed,
+						budgetIncreaseDenied,
+						manualIncreaseBlocked,
+					};
+					const allowed = canRequestAgentBudgetIncrease(guardState);
+					options.log(
+						`budget guard: ${guardState.currentIteration}/${iterationLimit} allowed=${allowed} ` +
+							`(used=${manualBudgetIncreaseUsed}, denied=${budgetIncreaseDenied}, blocked=${manualIncreaseBlocked}, limitEscalated=${limitEscalationUsed})`,
+					);
+					if (!allowed) {
+						const content = budgetGuardMessage(guardState);
+						options.log(
+							`${iterPrefix} <- request_budget_increase: ${formatAgentToolResultForLog(false, content, {
+								reason: "guard",
+							})}`,
+						);
+						options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
+						messages.push({ role: "tool", tool_call_id: call.id, content });
+						enforceMessageBudget();
+						continue;
+					}
+				}
+
+				let toolResult: AgentToolResult;
+				try {
+					toolResult = await invokeTool(call, args);
+				} catch (error) {
+					toolResult = toToolFailure(error);
+				}
+
+				const isBudgetApproved = call.function.name === BUDGET_INCREASE_TOOL_NAME && toolResult.ok;
 				options.log(
 					`${iterPrefix} <- ${call.function.name}: ${formatAgentToolResultForLog(
-						false,
-						"Invalid JSON arguments",
-						{ reason: "invalid_json" },
+						toolResult.ok,
+						toolResult.content,
+						{
+							cached: toolResult.cached,
+							reason: toolResult.ok ? undefined : (toolResult.reason ?? "failed"),
+							detail: isBudgetApproved
+								? `iterLimit=${iterationLimit}, maxResponseTokens=${responseTokenLimit ?? "default"}`
+								: undefined,
+						},
 					)}`,
 				);
+
+				const content = toolResult.cached ? `${toolResult.content}\n[cache hit]` : toolResult.content;
 				options.onEvent({
 					type: "tool_result",
 					id: call.id,
-					ok: false,
+					ok: toolResult.ok,
 					content,
 				});
-				messages.push({ role: "tool", tool_call_id: call.id, content });
-				continue;
+				messages.push({
+					role: "tool",
+					tool_call_id: call.id,
+					content,
+				});
+				enforceMessageBudget();
 			}
-			options.onEvent({
-				type: "tool_call",
-				id: call.id,
-				name: call.function.name,
-				args: call.function.arguments,
-			});
 
-			if (call.function.name === BUDGET_INCREASE_TOOL_NAME) {
-				const guardState = {
-					currentIteration: iteration + 1,
-					iterationLimit,
-					manualBudgetIncreaseUsed,
-					budgetIncreaseDenied,
-					manualIncreaseBlocked,
-				};
-				const allowed = canRequestAgentBudgetIncrease(guardState);
+			// Spends one iteration slot; the last slot tries to buy more budget first.
+			iteration += 1;
+			if (context.callsRemaining <= 0) {
 				options.log(
-					`budget guard: ${guardState.currentIteration}/${iterationLimit} allowed=${allowed} ` +
-						`(used=${manualBudgetIncreaseUsed}, denied=${budgetIncreaseDenied}, blocked=${manualIncreaseBlocked}, limitEscalated=${limitEscalationUsed})`,
+					`[agent] tool-call budget exhausted (remaining=${context.callsRemaining}, iter=${iteration}/${iterationLimit})`,
 				);
-				if (!allowed) {
-					const content = budgetGuardMessage(guardState);
-					options.log(
-						`${iterPrefix} <- request_budget_increase: ${formatAgentToolResultForLog(false, content, {
-							reason: "guard",
-						})}`,
-					);
-					options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
-					messages.push({ role: "tool", tool_call_id: call.id, content });
-					enforceMessageBudget();
-					continue;
+				if (!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))) {
+					break;
 				}
 			}
-
-			let toolResult: AgentToolResult;
-			try {
-				toolResult = await invokeTool(call, args);
-			} catch (error) {
-				toolResult = toToolFailure(error);
-			}
-
-			const isBudgetApproved = call.function.name === BUDGET_INCREASE_TOOL_NAME && toolResult.ok;
-			options.log(
-				`${iterPrefix} <- ${call.function.name}: ${formatAgentToolResultForLog(
-					toolResult.ok,
-					toolResult.content,
-					{
-						cached: toolResult.cached,
-						reason: toolResult.ok ? undefined : (toolResult.reason ?? "failed"),
-						detail: isBudgetApproved
-							? `iterLimit=${iterationLimit}, maxResponseTokens=${responseTokenLimit ?? "default"}`
-							: undefined,
-					},
-				)}`,
-			);
-
-			const content = toolResult.cached ? `${toolResult.content}\n[cache hit]` : toolResult.content;
-			options.onEvent({
-				type: "tool_result",
-				id: call.id,
-				ok: toolResult.ok,
-				content,
-			});
-			messages.push({
-				role: "tool",
-				tool_call_id: call.id,
-				content,
-			});
-			enforceMessageBudget();
-		}
-
-		// Spends one iteration slot; the last slot tries to buy more budget first.
-		iteration += 1;
-		if (context.callsRemaining <= 0) {
-			options.log(
-				`[agent] tool-call budget exhausted (remaining=${context.callsRemaining}, iter=${iteration}/${iterationLimit})`,
-			);
-			if (!(await tryEscalateIterations(TOOL_CALL_LIMIT_REASON))) {
+			if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
 				break;
 			}
 		}
-		if (iteration >= iterationLimit && !(await tryEscalateIterations())) {
-			break;
-		}
-	}
 
-	const finalToolSpecs = getAgentToolSpecs(Boolean(options.readOnly));
-	const chatFinal = async (finalMessages: ChatMessage[]) => {
-		try {
-			return await options.service.chatWithTools(
-				finalMessages,
-				{ tools: finalToolSpecs, toolChoice: "none", maxTokens: responseTokenLimit },
-				options.signal,
-			);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			if (
-				!shouldRetryFinalWithoutTools(message, {
-					aborted: options.signal.aborted,
-					isContextOverflow: (error as { isContextOverflow?: boolean }).isContextOverflow,
-				})
-			) {
-				throw error;
-			}
-			options.log(`final tools+tool_choice=none rejected; retrying without tools`);
+		const finalToolSpecs = getAgentToolSpecs(Boolean(options.readOnly));
+		const chatFinal = async (finalMessages: ChatMessage[]) => {
 			try {
 				return await options.service.chatWithTools(
 					finalMessages,
-					{ tools: [], toolChoice: "none", maxTokens: responseTokenLimit },
+					{ tools: finalToolSpecs, toolChoice: "none", maxTokens: responseTokenLimit },
 					options.signal,
 				);
-			} catch (fallbackError) {
-				if ((fallbackError as { isContextOverflow?: boolean }).isContextOverflow) {
-					throw fallbackError;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (
+					!shouldRetryFinalWithoutTools(message, {
+						aborted: options.signal.aborted,
+						isContextOverflow: (error as { isContextOverflow?: boolean }).isContextOverflow,
+					})
+				) {
+					throw error;
 				}
-				const details = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-				throw new Error(`Final retry without tools failed: ${details}`, { cause: fallbackError });
+				options.log(`final tools+tool_choice=none rejected; retrying without tools`);
+				try {
+					return await options.service.chatWithTools(
+						finalMessages,
+						{ tools: [], toolChoice: "none", maxTokens: responseTokenLimit },
+						options.signal,
+					);
+				} catch (fallbackError) {
+					if ((fallbackError as { isContextOverflow?: boolean }).isContextOverflow) {
+						throw fallbackError;
+					}
+					const details = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+					throw new Error(`Final retry without tools failed: ${details}`, { cause: fallbackError });
+				}
+			}
+		};
+
+		const finalResult = await chatFinal([
+			...messages,
+			{ role: "user", content: FINAL_SUMMARY_PROMPT },
+		]);
+		totalUsage = addUsage(totalUsage, finalResult.usage);
+		logUsage(options.log, "final response", finalResult.usage, finalResult.finishReason);
+		let finalAnswerContent = finalResult.content;
+		if (finalResult.finishReason === "length" && finalAnswerContent.trim()) {
+			const continuedResult = await chatFinal([
+				...messages,
+				{ role: "assistant", content: finalAnswerContent },
+				{ role: "user", content: CONTINUE_PROMPT },
+			]);
+			totalUsage = addUsage(totalUsage, continuedResult.usage);
+			logUsage(
+				options.log,
+				"continued final response",
+				continuedResult.usage,
+				continuedResult.finishReason,
+			);
+			finalAnswerContent = appendAnswerChunk(finalAnswerContent, continuedResult.content);
+			if (continuedResult.finishReason === "length") {
+				finalAnswerContent = markTruncatedAnswer(finalAnswerContent, TRUNCATION_MARKER());
 			}
 		}
-	};
-
-	const finalResult = await chatFinal([
-		...messages,
-		{ role: "user", content: FINAL_SUMMARY_PROMPT },
-	]);
-	totalUsage = addUsage(totalUsage, finalResult.usage);
-	logUsage(options.log, "final response", finalResult.usage, finalResult.finishReason);
-	let finalAnswerContent = finalResult.content;
-	if (finalResult.finishReason === "length" && finalAnswerContent.trim()) {
-		const continuedResult = await chatFinal([
-			...messages,
-			{ role: "assistant", content: finalAnswerContent },
-			{ role: "user", content: CONTINUE_PROMPT },
-		]);
-		totalUsage = addUsage(totalUsage, continuedResult.usage);
-		logUsage(
-			options.log,
-			"continued final response",
-			continuedResult.usage,
-			continuedResult.finishReason,
-		);
-		finalAnswerContent = appendAnswerChunk(finalAnswerContent, continuedResult.content);
-		if (continuedResult.finishReason === "length") {
-			finalAnswerContent = markTruncatedAnswer(finalAnswerContent, TRUNCATION_MARKER());
+		const answer = joinAnswerSections(partialAnswerPrefix, finalAnswerContent);
+		if (!answer) {
+			throw new Error("Beget AI could not produce a final answer after the iteration limit.");
 		}
+		return finishRun(answer);
+	} finally {
+		runSubscriptions.dispose();
 	}
-	const answer = joinAnswerSections(partialAnswerPrefix, finalAnswerContent);
-	if (!answer) {
-		throw new Error("Beget AI could not produce a final answer after the iteration limit.");
-	}
-	return finishRun(answer);
 }

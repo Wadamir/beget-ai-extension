@@ -92,6 +92,15 @@ export function applySearchReplaceText(
 	return { ok: true, text: replaced.replace(/\n/g, eol) };
 }
 
+export function applyAppendText(baseText: string, appendText: string, eol: "\n" | "\r\n"): string {
+	const normalizedAppend = appendText.replace(/\r\n|\r|\n/g, eol);
+	if (baseText === "" || normalizedAppend === "") {
+		return `${baseText}${normalizedAppend}`;
+	}
+	const separator = baseText.endsWith("\n") || baseText.endsWith("\r") ? "" : eol;
+	return `${baseText}${separator}${normalizedAppend}`;
+}
+
 export interface ContextBlockOptions {
 	readonly relPath?: string;
 	readonly size?: number;

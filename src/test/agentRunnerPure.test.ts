@@ -36,6 +36,18 @@ function loadRunAgentForTest(): (options: Record<string, unknown>) => Promise<{
 		if (id === "fs") return fs;
 		if (id === "./agentTools") return agentToolsStub;
 		if (id === "./agentRunnerPure") return agentRunnerPureModule;
+		if (id === "../utils/chatContextPure") {
+			return {
+				normalizeWorkspaceSubpath: (value: unknown) =>
+					typeof value === "string"
+						? value
+								.replace(/\\/g, "/")
+								.replace(/^\.\/+/, "")
+								.replace(/\/+/g, "/")
+								.replace(/^\/+|\/+$/g, "")
+						: undefined,
+			};
+		}
 		throw new Error(`Unexpected VM require: ${id}`);
 	};
 	vm.runInNewContext(source, {

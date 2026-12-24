@@ -32,6 +32,7 @@ import {
 	type SearchTextPackage,
 } from "../utils/searchTextPure";
 import {
+	applyAppendText,
 	applySearchReplaceText,
 	formatNotFoundPathHint,
 	normalizeRelativePath,
@@ -54,6 +55,7 @@ export interface AgentToolContext {
 	callsRemaining: number;
 	log: (message: string) => void;
 	initialContextPaths: Set<string>;
+	userModifiedPaths: Set<string>;
 }
 
 export interface AgentToolExtra {
@@ -70,6 +72,7 @@ export interface AgentToolExtra {
 
 interface ResolveSafeUriOptions {
 	skipExistenceCheck?: boolean;
+	allowCreate?: boolean;
 }
 
 export type ResolveSafeUriResult = Awaited<ReturnType<typeof resolveSafeUri>>;
@@ -143,6 +146,62 @@ export async function resolveSafeUri(
 		}
 	}
 	if (!exists) {
+		if (mode === "write" && options.allowCreate) {
+			const resolvedClassification = classifyPath(resolvedRelPath, mode);
+			if (
+				resolvedClassification === "deny" ||
+				isSensitiveContextPath(resolvedRelPath) ||
+				isIgnoredByGitIgnore(resolvedRelPath, context.gitIgnoreRules)
+			) {
+				return { ok: false, reason: "sensitive", relPath: resolvedRelPath };
+			}
+			const parentRelPath = path.posix.dirname(resolvedRelPath);
+			if (parentRelPath === "." || parentRelPath === "") {
+				return { ok: false, reason: "not_found", relPath: resolvedRelPath };
+			}
+			const parentUri = vscode.Uri.joinPath(context.workspaceFolder.uri, ...parentRelPath.split("/"));
+			try {
+				const parentStat = await vscode.workspace.fs.stat(parentUri);
+				if ((parentStat.type & vscode.FileType.Directory) === 0) {
+					return { ok: false, reason: "not_found", relPath: resolvedRelPath };
+				}
+				if (parentUri.scheme === "file") {
+					const parentRealPath = await fs.promises.realpath(parentUri.fsPath);
+					const validation = validateRealTarget({
+						rootRealPath: context.rootRealPath,
+						targetRealPath: parentRealPath,
+						logicalRelPath: parentRelPath,
+						mode,
+						gitIgnoreRules: context.gitIgnoreRules,
+					});
+					if (validation.classification === "outside") {
+						return { ok: false, reason: "outside", relPath: resolvedRelPath };
+					}
+					if (validation.classification === "sensitive") {
+						return { ok: false, reason: "sensitive", relPath: resolvedRelPath };
+					}
+					if (validation.classification === "denied") {
+						return { ok: false, reason: "denied", relPath: resolvedRelPath };
+					}
+				}
+			} catch (error) {
+				const code =
+					error && typeof error === "object" && "code" in error
+						? String((error as { code?: unknown }).code)
+						: "";
+				return {
+					ok: false,
+					reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "denied",
+					relPath: resolvedRelPath,
+				};
+			}
+			return {
+				ok: false,
+				reason: "needsConfirm",
+				uri: resolvedUri,
+				relPath: resolvedRelPath,
+			};
+		}
 		return { ok: false, reason: "not_found", relPath: resolvedRelPath };
 	}
 	const resolvedClassification = classifyPath(resolvedRelPath, mode);
@@ -317,7 +376,11 @@ const readFile: AgentTool = {
 			typeof args.endLine === "number" ||
 			parsedPath.startLine !== undefined ||
 			parsedPath.endLine !== undefined;
-		if (!hasRequestedRange && context.initialContextPaths.has(resolved.relPath)) {
+		if (
+			!hasRequestedRange &&
+			!context.userModifiedPaths.has(resolved.relPath) &&
+			context.initialContextPaths.has(resolved.relPath)
+		) {
 			return {
 				ok: true,
 				content: "This file is already included in the context above.",
@@ -358,7 +421,13 @@ const readFile: AgentTool = {
 		const charsConsumed = Math.min(text.length, limit);
 		const lines = limited.split(/\r\n|\r|\n/);
 		const numbered = lines.map((line, index) => `${from + index} | ${line}`).join("\n");
-		return { ok: true, content: numbered, charsConsumed };
+		const modifiedNote = context.userModifiedPaths.has(resolved.relPath)
+			? "[Note: this file was modified in the editor since the run started; showing updated contents]\n"
+			: "";
+		if (modifiedNote) {
+			context.userModifiedPaths.delete(resolved.relPath);
+		}
+		return { ok: true, content: `${modifiedNote}${numbered}`, charsConsumed };
 	},
 };
 
@@ -722,7 +791,7 @@ const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
 		description:
-			"Edit an existing file. Pass path with oldText and newText for targeted edits (copy exact verbatim lines including indentation from read_file). Pass content alone only to rewrite the entire file.",
+			"Edit or create a workspace file. Pass path with oldText and newText for targeted edits, append text for appending, or content for a new file or full rewrite.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -740,7 +809,11 @@ const proposeEdit: AgentTool = {
 				},
 				content: {
 					type: "string",
-					description: "Complete new file content; use only when rewriting the entire file.",
+					description: "Complete content for a new file or full rewrite of an existing file.",
+				},
+				append: {
+					type: "string",
+					description: "Text to append at the end of an existing file.",
 				},
 			},
 			required: ["path"],
@@ -754,23 +827,31 @@ const proposeEdit: AgentTool = {
 		const hasOldText = typeof args.oldText === "string";
 		const hasNewText = typeof args.newText === "string";
 		const hasContent = typeof args.content === "string";
-		const textReplacementMode = hasOldText && hasNewText;
+		const hasAppend = typeof args.append === "string";
+		const textReplacementMode =
+			hasOldText && hasNewText && !(args.oldText === "" && (args.newText as string).length > 0);
 		const completeContentMode = hasContent && !textReplacementMode;
+		const appendMode =
+			hasAppend ||
+			(hasOldText && hasNewText && args.oldText === "" && (args.newText as string).length > 0);
 		if (hasOldText !== hasNewText) {
 			return { ok: false, content: "oldText and newText must be provided together." };
 		}
-		if (!textReplacementMode && !completeContentMode) {
+		if (!textReplacementMode && !completeContentMode && !appendMode) {
 			return {
 				ok: false,
 				content:
-					"Provide oldText and newText for a targeted edit, or content alone to rewrite the entire file.",
+					"Provide oldText and newText for a targeted edit, append for appending, or content for a new file/full rewrite.",
 			};
 		}
-		if (textReplacementMode && hasContent) {
+		if ((textReplacementMode || appendMode) && hasContent) {
 			return {
 				ok: false,
-				content: "oldText/newText cannot be combined with content.",
+				content: "oldText/newText/append cannot be combined with content.",
 			};
+		}
+		if (hasAppend && (hasOldText || hasNewText)) {
+			return { ok: false, content: "append cannot be combined with oldText/newText." };
 		}
 		if (hasPathLineRange && !textReplacementMode) {
 			return {
@@ -780,15 +861,16 @@ const proposeEdit: AgentTool = {
 			};
 		}
 
-		const resolved = await resolveSafeUri(parsedPath.path, context, "write");
+		const resolved = await resolveSafeUri(parsedPath.path, context, "write", {
+			allowCreate: completeContentMode,
+		});
 		const needsConfirm = resolved.ok ? false : resolved.reason === "needsConfirm";
 		if (!resolved.ok) {
 			if (resolved.reason !== "needsConfirm") {
 				if (resolved.reason === "not_found") {
 					return {
 						ok: false,
-						content:
-							"Cannot edit: the file does not exist inside the workspace (this tool cannot create new files).",
+						content: "Cannot edit: the file does not exist inside the workspace.",
 						reason: "not_found",
 					};
 				}
@@ -800,13 +882,16 @@ const proposeEdit: AgentTool = {
 		}
 		const resolvedUri = resolved.ok ? resolved.uri : resolved.uri!;
 		const resolvedRelPath = resolved.ok ? resolved.relPath : resolved.relPath!;
+		const creating = completeContentMode && !(await pathExists(resolvedUri));
 		const confirmMode = vscode.workspace
 			.getConfiguration("begetAi")
 			.get<"never" | "protected" | "always">("agent.confirmEdits", "protected");
 		const shouldConfirm = needsConfirm || confirmMode === "always";
-		const openDocumentBeforeApproval = vscode.workspace.textDocuments.find(
-			(document) => document.uri.toString() === resolvedUri.toString(),
-		);
+		const openDocumentBeforeApproval = creating
+			? undefined
+			: vscode.workspace.textDocuments.find(
+					(document) => document.uri.toString() === resolvedUri.toString(),
+				);
 		if (openDocumentBeforeApproval?.isDirty) {
 			return {
 				ok: false,
@@ -814,15 +899,18 @@ const proposeEdit: AgentTool = {
 				reason: "dirty",
 			};
 		}
-		const document = await openTextDocument(resolvedUri);
-		if (!document) {
+		const document = creating ? undefined : await openTextDocument(resolvedUri);
+		if (!creating && !document) {
 			return { ok: false, content: "File not found." };
 		}
-		const fullText = document.getText();
+		const fullText = creating ? "" : document!.getText();
 		const existing = extra.pendingEdits.get(resolvedRelPath);
 		let proposedText = existing?.proposedContent ?? fullText;
-		if (textReplacementMode) {
-			const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+		const eol = !creating && document!.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+		if (appendMode) {
+			const appendText = hasAppend ? (args.append as string) : (args.newText as string);
+			proposedText = applyAppendText(proposedText, appendText, eol);
+		} else if (textReplacementMode) {
 			const replacement = applySearchReplaceText(
 				proposedText,
 				args.oldText as string,
@@ -851,7 +939,7 @@ const proposeEdit: AgentTool = {
 			const diff = buildPreviewDiff(resolvedRelPath, fullText, proposedText);
 			const approved = await extra.requestPathApproval(
 				resolvedRelPath,
-				needsConfirm ? "protected" : "any",
+				creating ? "create" : needsConfirm ? "protected" : "any",
 				diff,
 				"propose_edit",
 			);
@@ -918,7 +1006,7 @@ const proposeEdit: AgentTool = {
 				}
 				const saved = await openDocumentAfterWrite.save();
 				if (!saved) {
-					extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText);
+					extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText, creating);
 					extra.onPendingEditsUpdated();
 					return {
 						ok: false,
@@ -928,14 +1016,20 @@ const proposeEdit: AgentTool = {
 					};
 				}
 			}
-			const edit = extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText);
+			const edit = extra.pendingEdits.setEdit(
+				resolvedRelPath,
+				resolvedUri,
+				fullText,
+				proposedText,
+				creating,
+			);
 			extra.onPendingEditsUpdated();
 			return {
 				ok: true,
 				content: `Saved ${resolvedRelPath} after approval (+${edit.addedLines} -${edit.removedLines}).`,
 			};
 		}
-		if (document.isDirty) {
+		if (document?.isDirty) {
 			return {
 				ok: false,
 				reason: "dirty",

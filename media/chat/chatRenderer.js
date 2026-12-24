@@ -496,7 +496,11 @@
                 }
                 let pathDetail = String(message.path || "");
                 if (typeof args.reason === "string" && args.reason.trim()) {
-                    pathDetail += `\nReason: ${args.reason.trim()}`;
+                    const reason = args.reason.trim();
+                    const reasonLabel = reason === "create"
+                        ? t("permissionReasonCreate", "Creating a new file")
+                        : reason;
+                    pathDetail += `\n${t("permissionReasonLabel", "Reason")}: ${reasonLabel}`;
                 }
                 detail.textContent = pathDetail;
             } else {

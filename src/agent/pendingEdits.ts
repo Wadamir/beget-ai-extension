@@ -10,6 +10,7 @@ export interface PendingFileEdit {
 	proposedContent: string;
 	addedLines: number;
 	removedLines: number;
+	created?: boolean;
 }
 
 export class AgentEditTracker {
@@ -28,6 +29,7 @@ export class AgentEditTracker {
 		uri: vscode.Uri,
 		originalContent: string,
 		proposedContent: string,
+		created = false,
 	): PendingFileEdit {
 		const existing = this.edits.get(relPath);
 		const counts = countLineChanges(existing?.originalContent ?? originalContent, proposedContent);
@@ -38,6 +40,7 @@ export class AgentEditTracker {
 			proposedContent,
 			addedLines: counts.addedLines,
 			removedLines: counts.removedLines,
+			created: existing?.created ?? created,
 		};
 		this.edits.set(relPath, edit);
 		return edit;
@@ -112,12 +115,40 @@ export class AgentEditTracker {
 		this.edits.clear();
 	}
 
-	keep(relPath?: string): void {
+	async keep(relPath?: string): Promise<boolean> {
 		if (relPath) {
+			const edit = this.edits.get(relPath);
+			if (!edit) {
+				return true;
+			}
+			const document = vscode.workspace.textDocuments.find(
+				(doc) => doc.uri.toString() === edit.uri.toString(),
+			);
+			if (document?.isDirty) {
+				const saved = await document.save();
+				if (!saved) {
+					return false;
+				}
+			}
 			this.discard(relPath);
-		} else {
-			this.clear();
+			return true;
 		}
+
+		let allSaved = true;
+		for (const edit of this.getAll()) {
+			const document = vscode.workspace.textDocuments.find(
+				(doc) => doc.uri.toString() === edit.uri.toString(),
+			);
+			if (document?.isDirty) {
+				const saved = await document.save();
+				if (!saved) {
+					allSaved = false;
+					continue;
+				}
+			}
+			this.discard(edit.relPath);
+		}
+		return allSaved;
 	}
 
 	async revert(relPath?: string): Promise<boolean> {
@@ -146,6 +177,10 @@ export class AgentEditTracker {
 
 	private async revertEdit(edit: PendingFileEdit): Promise<boolean> {
 		try {
+			if (edit.created) {
+				await vscode.workspace.fs.delete(edit.uri);
+				return true;
+			}
 			const document = await vscode.workspace.openTextDocument(edit.uri);
 			let matchesProposedContent = document.getText() === edit.proposedContent;
 			if (!document.isDirty) {

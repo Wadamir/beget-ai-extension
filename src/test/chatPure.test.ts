@@ -640,6 +640,45 @@ test("approved edits use direct filesystem save instead of a dirty buffer", () =
 	assert.doesNotMatch(source.slice(source.indexOf("if (shouldConfirm)")), /showTextDocument/);
 });
 
+test("propose_edit supports append and creation source paths", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /description: "Text to append at the end of an existing file\."/);
+	assert.match(source, /allowCreate: completeContentMode/);
+	assert.match(source, /applyAppendText\(proposedText, appendText, eol\)/);
+	assert.match(
+		source,
+		/const creating = completeContentMode && !\(await pathExists\(resolvedUri\)\)/,
+	);
+	assert.match(source, /setEdit\([\s\S]*?creating/);
+	assert.match(source, /creating \? "create" : needsConfirm \? "protected" : "any"/);
+});
+
+test("created pending edits record and revert creation state", () => {
+	const source = readFileSync("src/agent/pendingEdits.ts", "utf8");
+	assert.match(source, /created\?: boolean/);
+	assert.match(source, /if \(edit\.created\)/);
+	assert.match(source, /workspace\.fs\.delete\(edit\.uri\)/);
+});
+
+test("agent runner invalidates cache and tracks user modifications", () => {
+	const source = readFileSync("src/services/agentRunner.ts", "utf8");
+	assert.match(source, /const userModifiedPaths/);
+	assert.match(source, /onDidChangeTextDocument/);
+	assert.match(source, /onDidSaveTextDocument/);
+	assert.match(source, /onDidCreateFiles/);
+	assert.match(source, /onDidDeleteFiles/);
+	assert.match(source, /readCache\.clear\(\)/);
+	assert.match(source, /runSubscriptions\.dispose\(\)/);
+	assert.match(source, /context\.userModifiedPaths\.delete\(relPath\)/);
+	assert.match(source, /applyingEditPath === relPath/);
+});
+
+test("read_file reports and consumes user modification state", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	assert.match(source, /modified in the editor since the run started/);
+	assert.match(source, /context\.userModifiedPaths\.delete\(resolved\.relPath\)/);
+});
+
 test("approved edits reject open dirty documents before direct write", () => {
 	const source = readFileSync("src/services/agentTools.ts", "utf8");
 	assert.match(source, /workspace\.textDocuments\.find/);
@@ -669,7 +708,18 @@ test("dirty pending edits show Keep or Revert instead of retry guidance", () => 
 		runnerSource,
 		/statusKind: toolResult\.reason === "dirty_pending" \? "pending" : "blocked"/,
 	);
-	assert.match(chatSource, /Edit saved; confirm Keep or Revert in the panel/);
+	assert.match(chatSource, /vscode\.l10n\.t\("Edit saved; confirm Keep or Revert in the panel\."\)/);
+});
+
+test("keep saves dirty open documents and preserves tracking when save fails", () => {
+	const source = readFileSync("src/agent/pendingEdits.ts", "utf8");
+	assert.match(source, /async keep\(relPath\?: string\): Promise<boolean>/);
+	assert.match(source, /const document = vscode\.workspace\.textDocuments\.find/);
+	assert.match(source, /if \(document\?\.isDirty\)/);
+	assert.match(source, /const saved = await document\.save\(\)/);
+	assert.match(source, /if \(!saved\)/);
+	assert.match(source, /allSaved = false/);
+	assert.match(source, /this\.discard\(edit\.relPath\)/);
 });
 
 test("agent runner converts tool exceptions into tool failures", () => {
@@ -1121,6 +1171,19 @@ test("duration formatting stays in parity between TypeScript and Webview", () =>
 		assert.ok(ruTranslations[key]?.trim());
 		assert.ok(enTranslations[key]?.trim());
 	}
+});
+
+test("create permission reason is localized and edit paths are normalized", () => {
+	assert.equal(ruTranslations.permissionReasonCreate, "Создание нового файла");
+	assert.equal(enTranslations.permissionReasonCreate, "Creating a new file");
+	assert.equal(ruTranslations.permissionReasonLabel, "Причина");
+	assert.equal(enTranslations.permissionReasonLabel, "Reason");
+	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
+	assert.match(runnerSource, /normalizeWorkspaceSubpath\(relative\)/);
+	assert.match(runnerSource, /normalizeWorkspaceSubpath\(args\.path\)/);
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(rendererSource, /reason === "create"/);
+	assert.match(rendererSource, /permissionReasonCreate/);
 });
 
 test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
