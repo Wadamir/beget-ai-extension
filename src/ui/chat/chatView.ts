@@ -297,13 +297,12 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			receiveMessageDisposable,
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
+			this.createGitIgnoreWatcher(),
 			vscode.workspace.onDidSaveTextDocument((document) => {
 				const savedUri = document.uri.toString();
 				const isGitIgnore = path.posix.basename(document.uri.path) === ".gitignore";
 				if (isGitIgnore) {
-					this.gitIgnoreRulesCache = undefined;
-					this.editorContext.clearBlocked();
-					this.pushEditorContext();
+					this.invalidateGitIgnoreRules();
 				} else {
 					const reason = this.editorContext.getBlockedReason(savedUri);
 					if (reason === "size" || reason === "error") {
@@ -779,6 +778,33 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				this.attachments.delete(id);
 			}
 		}
+	}
+
+	/**
+	 * Drops the cached `.gitignore` rules and re-evaluates the current editor
+	 * context, so a new rule takes effect without reopening the chat.
+	 */
+	private invalidateGitIgnoreRules(): void {
+		this.gitIgnoreRulesCache = undefined;
+		this.editorContext.clearBlocked();
+		this.pushEditorContext();
+	}
+
+	/**
+	 * `.gitignore` files also change without a save event: `git checkout`,
+	 * agent edits and terminal commands rewrite them directly on disk, so the
+	 * cache is refreshed from a file system watcher instead of only from
+	 * `onDidSaveTextDocument`.
+	 */
+	private createGitIgnoreWatcher(): vscode.Disposable {
+		const watcher = vscode.workspace.createFileSystemWatcher("**/.gitignore");
+		const invalidate = () => this.invalidateGitIgnoreRules();
+		return vscode.Disposable.from(
+			watcher,
+			watcher.onDidChange(invalidate),
+			watcher.onDidCreate(invalidate),
+			watcher.onDidDelete(invalidate),
+		);
 	}
 
 	private async loadGitIgnoreRules(): Promise<GitIgnoreRule[]> {

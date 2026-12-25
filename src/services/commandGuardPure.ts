@@ -283,6 +283,21 @@ export function isBlockedCommand(command: string): boolean {
 	return assessCommand(command).verdict === "block";
 }
 
+/** Tool arguments `run_command` accepts; anything else is a protocol mistake. */
+export const RUN_COMMAND_ARG_NAMES: readonly string[] = ["command", "timeoutSeconds"];
+
+/**
+ * Keys the model sent that the tool does not declare.
+ *
+ * The approval card renders `args.command`, so a stray `path` argument is
+ * invisible in the prompt while the command still runs. Rejecting unknown keys
+ * keeps "what the user approves" and "what executes" the same object, and tells
+ * the model to put the whole script into `command`.
+ */
+export function unsupportedCommandArgs(args: Record<string, unknown>): string[] {
+	return Object.keys(args).filter((key) => !RUN_COMMAND_ARG_NAMES.includes(key));
+}
+
 // Clamps a model supplied timeout (seconds) into the configured bounds.
 export function clampCommandTimeout(input: unknown): number {
 	return typeof input === "number" && Number.isFinite(input)

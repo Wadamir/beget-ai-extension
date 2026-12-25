@@ -475,7 +475,9 @@ export class SessionStore implements vscode.Disposable {
 		// Deletion order comes from the shared retention rule: unpinned sessions
 		// first, pinned ones only when nothing else is left to shrink.
 		while (this.state.sessions.length > 1 && serializedLength > this.maxStateChars) {
-			const victimId = pickSessionToEvict(this.state.sessions);
+			// Pinned and active sessions are protected: when nothing is left to
+			// delete, the loop falls through to message-history shrinking.
+			const victimId = pickSessionToEvict(this.state.sessions, this.state.activeSessionId);
 			if (victimId === undefined) {
 				break;
 			}
@@ -487,7 +489,7 @@ export class SessionStore implements vscode.Disposable {
 		}
 
 		while (serializedLength > this.maxStateChars) {
-			const shrinkId = pickSessionToShrink(this.state.sessions);
+			const shrinkId = pickSessionToShrink(this.state.sessions, this.state.activeSessionId);
 			const session = shrinkId ? this.state.sessions.find((item) => item.id === shrinkId) : undefined;
 			if (!session) {
 				break;
@@ -501,7 +503,9 @@ export class SessionStore implements vscode.Disposable {
 		if (this.state.sessions.length <= this.maxSessions) {
 			return;
 		}
-		const droppedIds = new Set(selectSessionIdsToDrop(this.state.sessions, this.maxSessions));
+		const droppedIds = new Set(
+			selectSessionIdsToDrop(this.state.sessions, this.maxSessions, this.state.activeSessionId),
+		);
 		if (droppedIds.size === 0) {
 			return;
 		}

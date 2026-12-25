@@ -55,7 +55,12 @@ import {
 	normalizeBudgetIncreaseArgs,
 	toToolFailure,
 } from "./agentRunnerPure";
-import { assessCommand, clampCommandTimeout, formatShellCommandResult } from "./commandGuardPure";
+import {
+	assessCommand,
+	clampCommandTimeout,
+	formatShellCommandResult,
+	unsupportedCommandArgs,
+} from "./commandGuardPure";
 import { runShellCommand, buildRestrictedEnv } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
@@ -931,6 +936,18 @@ const runCommand: AgentTool = {
 	},
 	requiresApproval: true,
 	execute: async (args, context) => {
+		// Reject undeclared arguments instead of silently ignoring them: the
+		// approval card shows `command`, so an extra key must not be able to make
+		// the run differ from what the user just approved.
+		const unexpectedArgs = unsupportedCommandArgs(args);
+		if (unexpectedArgs.length > 0) {
+			return {
+				ok: false,
+				content: `run_command accepts only "command" and "timeoutSeconds"; unexpected argument(s): ${unexpectedArgs.join(
+					", ",
+				)}. Put the whole shell script into "command" and call the tool again.`,
+			};
+		}
 		const command = typeof args.command === "string" ? args.command.trim() : "";
 		if (!command) {
 			return { ok: false, content: "command is required." };

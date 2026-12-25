@@ -3931,3 +3931,23 @@ test("search_text skips a symlink that resolves outside the workspace", async ()
 	assert.doesNotMatch(result.content, /needle outside/);
 	rmSync(base, { recursive: true, force: true });
 });
+
+test(".gitignore rule cache is invalidated by saved files and by disk changes", () => {
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	// The cache is stored behind a single invalidation helper so both the save
+	// event and the watcher reset the same state.
+	assert.match(
+		viewSource,
+		/private invalidateGitIgnoreRules\(\): void \{[\s\S]*?this\.gitIgnoreRulesCache = undefined;/,
+	);
+	assert.match(viewSource, /this\.invalidateGitIgnoreRules\(\);/);
+	// `git checkout`, agent edits and terminal commands rewrite `.gitignore`
+	// without triggering onDidSaveTextDocument, so a watcher is required.
+	assert.match(viewSource, /createFileSystemWatcher\("\*\*\/\.gitignore"\)/);
+	assert.match(viewSource, /watcher\.onDidChange\(invalidate\)/);
+	assert.match(viewSource, /watcher\.onDidCreate\(invalidate\)/);
+	assert.match(viewSource, /watcher\.onDidDelete\(invalidate\)/);
+	assert.match(viewSource, /this\.createGitIgnoreWatcher\(\),/);
+	// The watcher is part of the view disposables, so it dies with the webview.
+	assert.match(viewSource, /private createGitIgnoreWatcher\(\): vscode\.Disposable/);
+});

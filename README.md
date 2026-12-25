@@ -189,11 +189,11 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 
 Storage pressure is handled by three independent rules, applied in this order:
 
-1. **Session count** (`begetAi.maxChatSessions`) — when more sessions exist than the limit, the oldest unpinned sessions are removed one by one until only the limit remains.
+1. **Session count** (`begetAi.maxChatSessions`) — when more sessions exist than the limit, the oldest unprotected sessions are removed one by one until only the limit remains.
 2. **Per-session messages** (`begetAi.maxMessagesPerSession`) — every session keeps only its newest messages; older ones are dropped when a message is appended.
-3. **Serialized size** (`begetAi.maxChatHistoryChars`) — when the persisted state exceeds the character budget, the oldest unpinned sessions are deleted first, then message histories are halved.
+3. **Serialized size** (`begetAi.maxChatHistoryChars`) — when the persisted state exceeds the character budget, archived sessions go first, then the oldest unprotected ones, and only then are message histories halved.
 
-Pinned sessions are never removed automatically by rules 1 and 3, and they are always the last candidates for rule 3's message shrinking (a pinned session is only shortened when nothing else can free enough space, so that saving does not fail). Rule 2 still applies to every session, including pinned ones, because it bounds a single session rather than the number of sessions.
+Rules 1 and 3 never remove the session you pinned or the session currently open in the chat view, and both are the last candidates for rule 3's message shrinking (a protected session is only shortened when nothing else can free enough space, so that saving does not fail). Rule 2 still applies to every session, because it bounds a single session rather than the number of sessions.
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 

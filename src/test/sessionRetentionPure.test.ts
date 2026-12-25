@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	compareRetentionPriority,
+	isRetentionProtected,
 	pickSessionToEvict,
 	pickSessionToShrink,
 	selectSessionIdsToDrop,
@@ -9,8 +10,13 @@ import {
 	type RetentionSession,
 } from "../chat/sessionRetentionPure";
 
-function session(id: string, updatedAt: number, pinned = false): RetentionSession {
-	return { id, updatedAt, pinned };
+function session(
+	id: string,
+	updatedAt: number,
+	pinned = false,
+	archived = false,
+): RetentionSession {
+	return { id, updatedAt, pinned, archived };
 }
 
 function holder(
@@ -95,6 +101,42 @@ test("pickSessionToShrink prefers unpinned sessions but can shrink a pinned one"
 	// Single-message sessions have nothing to drop and are skipped.
 	assert.equal(pickSessionToShrink([holder("single", 1, 1, true)]), undefined);
 	assert.equal(pickSessionToShrink([]), undefined);
+});
+
+test("isRetentionProtected covers pinned sessions and the active session", () => {
+	assert.equal(isRetentionProtected(session("a", 1, true)), true);
+	assert.equal(isRetentionProtected(session("a", 1), "a"), true);
+	assert.equal(isRetentionProtected(session("a", 1), "b"), false);
+	assert.equal(isRetentionProtected(session("a", 1), null), false);
+});
+
+test("unpinned active session is never evicted automatically", () => {
+	// The active chat is the oldest one: without the guard it would be the victim.
+	const sessions = [session("active", 100), session("other", 900)];
+	assert.equal(pickSessionToEvict(sessions), "active");
+	assert.equal(pickSessionToEvict(sessions, "active"), "other");
+	assert.deepEqual(selectSessionIdsToDrop(sessions, 1), ["active"]);
+	assert.deepEqual(selectSessionIdsToDrop(sessions, 1, "active"), ["other"]);
+	// Everything protected: the caller must shrink history instead of deleting.
+	assert.equal(pickSessionToEvict([session("active", 100)], "active"), undefined);
+});
+
+test("archived sessions are evicted before live ones", () => {
+	const sessions = [
+		session("live-old", 100),
+		session("live-new", 300),
+		session("archived-new", 900, false, true),
+	];
+	assert.deepEqual(selectSessionIdsToDrop(sessions, 2), ["archived-new"]);
+	assert.equal(pickSessionToEvict(sessions), "archived-new");
+	// The active session keeps its protection even when it is archived.
+	assert.equal(pickSessionToEvict(sessions, "archived-new"), "live-old");
+});
+
+test("pickSessionToShrink protects the active session while others can shrink", () => {
+	const candidates = [holder("active", 1, 10), holder("other", 900, 10)];
+	assert.equal(pickSessionToShrink(candidates), "active");
+	assert.equal(pickSessionToShrink(candidates, "active"), "other");
 });
 
 test("a full rotation cycle keeps pinned sessions and the active pick valid", () => {

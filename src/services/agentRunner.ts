@@ -249,13 +249,13 @@ const reactToEditOutcome: ToolEffect = async (state, args, toolResult) => {
 };
 
 // A shell command can run formatters, code generators or git operations, so a
-// successful run makes every cached read stale for exactly the same reason a
-// write does. Commands are also the main way the tree changes behind our back
-// without a matching editor change event.
-const reactToCommandOutcome: ToolEffect = async (state, _args, toolResult) => {
-	if (!toolResult.ok) {
-		return;
-	}
+// run makes every cached read stale for exactly the same reason a write does.
+// Commands are also the main way the tree changes behind our back without a
+// matching editor change event. A failing command is invalidated too: a partly
+// applied `npm run build`, a `git checkout` that aborted half-way or a script
+// killed by its timeout has already written to disk, and the rejected ones cost
+// only one extra read because the cache is rebuilt lazily.
+const reactToCommandOutcome: ToolEffect = async (state) => {
 	state.readCache.clear();
 	// The run may have rewritten files the user attached as context: offering
 	// their pre-run text back as "the user's edits" would be wrong.
