@@ -339,3 +339,33 @@ test("ToolApprovalBroker still caches allow_all for path-scoped tools", async ()
 	);
 	assert.equal(posted.length, 1);
 });
+
+test("ToolApprovalBroker keeps the long run_command text and ignores a stray path", async () => {
+	const posted: Array<Record<string, unknown>> = [];
+	const broker = new ToolApprovalBroker((message) => {
+		posted.push(message as unknown as Record<string, unknown>);
+	});
+	// Longer than MAX_AGENT_COMMAND_CHARS (2000 in config/limits.ts). The card is
+	// what the user approves, so the whole command must reach it instead of a
+	// short preview.
+	const command = `npm run build ${"a".repeat(2_100)}`;
+	const args = { command, path: "src/app.ts" };
+	const call = {
+		id: "call_long_command",
+		type: "function",
+		function: { name: "run_command", arguments: JSON.stringify(args) },
+	} as never;
+
+	const decision = broker.requestToolApproval(call, args, "session-long");
+	const request = posted[0];
+	assert.equal(request?.type, "toolPermissionRequest");
+	const shown = typeof request?.command === "string" ? request.command : "";
+	assert.ok(shown.length > 200, "the card must not cut the command at 200 characters");
+	assert.equal(shown.length, 2_000);
+	assert.equal(shown, command.slice(0, 2_000));
+	// A stray `path` is not what the user approves: it must not leak into the card
+	// and must not become the approval key.
+	assert.equal(request?.path, "");
+	broker.resolveResponse(String(request?.requestId), "deny");
+	assert.equal(await decision, "deny");
+});

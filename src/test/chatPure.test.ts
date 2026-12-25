@@ -3488,3 +3488,206 @@ test("read_file treats a single startLine as an open range", async () => {
 		rmSync(base, { recursive: true, force: true });
 	}
 });
+
+test("propose_edit rebases a second edit on the formatted file text", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-rebase-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const target = join(root, "raw.txt");
+	writeFileSync(target, "line one\nline two\n");
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async () => {},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "never");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	let discarded = 0;
+	const pendingEdits = {
+		// Stale record: a formatter rewrote the file after the first edit, so the
+		// previous proposal no longer matches the on-disk text.
+		get: () => ({
+			originalContent: "line one\nline two\n",
+			proposedContent: "line one\nline two\nline three\n",
+		}),
+		discard: () => {
+			discarded += 1;
+		},
+		setEdit: () => ({ addedLines: 1, removedLines: 0 }),
+		applyWithTracking: async (_uri: unknown, relPath: string, nextText: string) => {
+			writeFileSync(join(root, relPath), nextText);
+			return { addedLines: 1, removedLines: 0 };
+		},
+	};
+	const result = await proposeEdit.execute(
+		{ path: "raw.txt", oldText: "line two", newText: "line 2" },
+		context,
+		{
+			pendingEdits: pendingEdits as never,
+			onPendingEditsUpdated: () => {},
+			requestPathApproval: async () => true,
+			diffPreview: {} as never,
+		},
+	);
+	assert.equal(result.ok, true);
+	// The axis is the current file: the formatter output survives and the stale
+	// proposal (`line three`) is never written back.
+	assert.equal(readFileSync(target, "utf8"), "line one\nline 2\n");
+	assert.equal(discarded, 1);
+	rmSync(base, { recursive: true, force: true });
+});
+
+test("case-insensitive roots keep the on-disk casing in the relative path", () => {
+	// darwin: the root is written with different casing than the resolved target
+	// (a symlinked or differently-cased user directory), including a trailing
+	// separator. Containment is decided case-insensitively, the result is not.
+	assert.equal(
+		toRealRelativePath("/Users/Repo/", "/users/repo/src/ChatView.ts", "darwin"),
+		"src/ChatView.ts",
+	);
+	assert.equal(isInsideRealRoot("/Users/Repo/", "/users/repo/src/ChatView.ts", "darwin"), true);
+	assert.equal(isInsideRealRoot("/Users/Repo/", "/users/repository/x.ts", "darwin"), false);
+	// win32: same contract, and the separators are converted to posix.
+	assert.equal(toRealRelativePath("C:\\Repo\\", "c:\\repo\\src\\App.ts", "win32"), "src/App.ts");
+	assert.equal(isInsideRealRoot("C:\\Repo\\", "C:\\Repo2\\App.ts", "win32"), false);
+	// Linux is case-sensitive: the same pair is outside the root, not merely folded.
+	assert.equal(isInsideRealRoot("/Users/Repo", "/users/repo/src/ChatView.ts", "linux"), false);
+
+	// End to end through the policy: the logical path only drives the policy class,
+	// the returned real path keeps the casing that exists on disk.
+	const darwinTarget = validateRealTarget({
+		rootRealPath: "/Users/Repo",
+		targetRealPath: "/users/repo/src/UI/ChatView.ts",
+		logicalRelPath: "src/ui/chatview.ts",
+		mode: "read",
+		gitIgnoreRules: [],
+		platform: "darwin",
+	});
+	assert.equal(darwinTarget.classification, "allow");
+	assert.equal(
+		darwinTarget.classification === "allow" && darwinTarget.realRelPath,
+		"src/UI/ChatView.ts",
+	);
+
+	const win32Target = validateRealTarget({
+		rootRealPath: "C:\\Repo",
+		targetRealPath: "c:\\repo\\src\\App.ts",
+		logicalRelPath: "src/app.ts",
+		mode: "read",
+		gitIgnoreRules: [],
+		platform: "win32",
+	});
+	assert.equal(win32Target.classification, "allow");
+	assert.equal(win32Target.classification === "allow" && win32Target.realRelPath, "src/App.ts");
+});
+
+test("search_text skips a symlink that resolves outside the workspace", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-search-symlink-"));
+	const root = join(base, "root");
+	const external = join(base, "external");
+	mkdirSync(root);
+	mkdirSync(external);
+	writeFileSync(join(root, "inside.txt"), "needle inside\n");
+	writeFileSync(join(external, "outside.txt"), "needle outside\n");
+	symlinkSync(join(external, "outside.txt"), join(root, "link.txt"));
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const listedUris = [uriFile(join(root, "inside.txt")), uriFile(join(root, "link.txt"))];
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		RelativePattern: class {
+			constructor(
+				public base: unknown,
+				public pattern: string,
+			) {}
+		},
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			findFiles: async () => listedUris,
+			asRelativePath: (uri: { fsPath: string }) => relative(root, uri.fsPath).replace(/\\/g, "/"),
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				readFile: async (uri: { fsPath: string }) =>
+					Buffer.from(readFileSync(uri.fsPath, "utf8"), "utf8"),
+			},
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "never");
+	const searchText = tools.find((tool) => tool.spec.name === "search_text")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 10_000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+
+	const result = await searchText.execute({ query: "needle" }, context, {} as never);
+	assert.equal(result.ok, true);
+	assert.match(result.content, /inside\.txt:1: needle inside/);
+	// The lenient realpath path of `skipExistenceCheck` must not turn a symlink to
+	// an out-of-workspace file into a search hit.
+	assert.doesNotMatch(result.content, /link\.txt/);
+	assert.doesNotMatch(result.content, /needle outside/);
+	rmSync(base, { recursive: true, force: true });
+});
