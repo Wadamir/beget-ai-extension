@@ -1,5 +1,13 @@
 import { toPosixPath } from "./paths";
 
+// Placeholder used inside the sanitizer bodies below; rewritten to
+// `MASKED_SECRET_MARKER` by `unifyMaskMarker` before the text leaves the module.
+const LEGACY_MASK = "*".repeat(3);
+
+function unifyMaskMarker(text: string): string {
+	return text.split(LEGACY_MASK).join(MASKED_SECRET_MARKER);
+}
+
 export interface GitIgnoreRule {
 	baseDir: string;
 	pattern: string;
@@ -78,6 +86,13 @@ const UPPER_SECRET_ASSIGNMENT = new RegExp(
 	`\\b([A-Z0-9_.-]*(?:${SECRET_KEY_WORDS})[A-Z0-9_.-]*)(\\s*[:=]\\s*)("[^"\\n]*"|'[^'\\n]*'|[^\\s"',;]{3,})`,
 	"g",
 );
+// Lowercase `.env`/`config` names (`password=hunter2secret`) are not covered by
+// the SHOUTING_SNAKE rule. This variant is case-insensitive but requires a
+// longer bare value, so `this.password = hash;` in code stays readable.
+const MIXED_CASE_SECRET_ASSIGNMENT = new RegExp(
+	`\\b([A-Za-z0-9_.-]*(?:${SECRET_KEY_WORDS})[A-Za-z0-9_.-]*)(\\s*[:=]\\s*)("[^"\\n]*"|'[^'\\n]*'|[^\\s"',;]{6,})`,
+	"gi",
+);
 // Mixed case names are only masked for quoted literals, so code such as
 // `this.password = hash;` stays readable while `apiKey: "abc123"` is masked.
 const QUOTED_SECRET_ASSIGNMENT = new RegExp(
@@ -129,9 +144,14 @@ export function maskGitCredentials(text: string): string {
 		);
 }
 
-/** Alias kept for call sites that mask non-URL secrets; same behaviour as `maskGitCredentials`. */
+/**
+ * Alias kept for call sites that mask non-URL secrets; same behavior as
+ * `maskGitCredentials`, but every placeholder is rewritten to
+ * `MASKED_SECRET_MARKER`, so command output, logs and diagnostics expose the
+ * same marker as file contents and `propose_edit` can refuse to write it back.
+ */
 export function maskSecrets(text: string): string {
-	return maskGitCredentials(text);
+	return unifyMaskMarker(maskGitCredentials(text));
 }
 
 /**
@@ -314,4 +334,137 @@ export function isIgnoredByGitIgnore(relativePath: string, rules: GitIgnoreRule[
 		ignored = !rule.negated;
 	}
 	return ignored;
+}
+
+/**
+ * Marker substituted for a masked secret in **file contents** returned to the
+ * model. It is deliberately unique: `propose_edit` refuses to write it back, so
+ * a masked copy can never replace the real value on disk.
+ */
+export const MASKED_SECRET_MARKER = "[[BEGET_MASKED]]";
+
+const CONFIG_LIKE_EXTENSIONS =
+	/\.(?:json|jsonc|json5|ya?ml|toml|ini|cfg|conf|properties|env|sh|bash|zsh|ps1|bat|cmd|xml|plist)$/;
+
+/**
+ * Config-style files keep the looser `NAME = value` rules; source code only
+ * gets exact credential shapes. Masking identifiers and types in code both
+ * hides the truth from the model and makes the file impossible to rewrite.
+ */
+export function isConfigLikeContextPath(relativePath: string): boolean {
+	const base = normalizeContextPath(relativePath).toLowerCase().split("/").pop() ?? "";
+	if (!base) {
+		return false;
+	}
+	if (base.startsWith(".env") || base === ".envrc" || base === ".npmrc" || base === ".pypirc") {
+		return true;
+	}
+	// Extension-less files (`Dockerfile`, `Makefile`, `Procfile`) are config-like too.
+	return CONFIG_LIKE_EXTENSIONS.test(base) || !base.includes(".");
+}
+
+export function countMaskedMarkers(text: string): number {
+	if (!text) {
+		return 0;
+	}
+	let count = 0;
+	let index = text.indexOf(MASKED_SECRET_MARKER);
+	while (index !== -1) {
+		count += 1;
+		index = text.indexOf(MASKED_SECRET_MARKER, index + MASKED_SECRET_MARKER.length);
+	}
+	return count;
+}
+
+/**
+ * True when an edit would copy a mask marker into the file. `read_file` hands
+ * the model masked text, so rewriting the file from that copy must be refused
+ * instead of writing the marker over the real secret.
+ */
+export function wouldWriteMaskedPlaceholder(currentText: string, proposedText: string): boolean {
+	return countMaskedMarkers(proposedText) > countMaskedMarkers(currentText);
+}
+
+// Keeps the newline count of a masked block, so reported line numbers still match the file on disk.
+function keepLineCount(match: string): string {
+	const newlines = match.split("\n").length - 1;
+	return newlines > 0 ? `${MASKED_SECRET_MARKER}${"\n".repeat(newlines)}` : MASKED_SECRET_MARKER;
+}
+
+// Keeps the original quoting style so masked JSON/YAML stays parseable.
+function maskFileLiteral(value: string): string {
+	if (value.startsWith('"')) {
+		return `"${MASKED_SECRET_MARKER}"`;
+	}
+	if (value.startsWith("'")) {
+		return `'${MASKED_SECRET_MARKER}'`;
+	}
+	return MASKED_SECRET_MARKER;
+}
+
+export interface MaskFileContentResult {
+	text: string;
+	/** Number of replacements, so the caller can warn the model that the text changed. */
+	maskedCount: number;
+}
+
+/**
+ * Masks credentials in workspace file contents sent to the model.
+ *
+ * Both this function and `maskSecrets` (command output, logs, diagnostics)
+ * return the same placeholder, so the model sees one marker everywhere:
+ * - `MASKED_SECRET_MARKER` is unique, so `propose_edit` detects a write that
+ *   would copy it into the file;
+ * - newlines inside a match are preserved, so reported line numbers stay valid;
+ * - `NAME = value` rules are limited to config-like files and command output:
+ *   masking `MAX_TOKEN: number` or `token expiration` in source code hid the
+ *   real text and made the file impossible to edit.
+ */
+export function maskFileContent(
+	text: string,
+	options: { configLike?: boolean } = {},
+): MaskFileContentResult {
+	let maskedCount = 0;
+	let masked = text.replace(URL_CREDENTIALS, () => {
+		maskedCount += 1;
+		return `//${MASKED_SECRET_MARKER}@`;
+	});
+	masked = masked.replace(PRIVATE_KEY_BLOCK, (match) => {
+		maskedCount += 1;
+		return keepLineCount(match);
+	});
+	for (const pattern of KNOWN_SECRET_TOKENS) {
+		masked = masked.replace(pattern, () => {
+			maskedCount += 1;
+			return MASKED_SECRET_MARKER;
+		});
+	}
+	if (options.configLike) {
+		// Header rules are also limited to config-like files: in code `token expiration`
+		// is an identifier pair, not a credential. Real tokens in code still match the
+		// exact shapes handled above (JWTs, `sk-…`, `ghp_…`).
+		masked = masked.replace(AUTH_HEADER, (_match, scheme: string) => {
+			maskedCount += 1;
+			return `${scheme} ${MASKED_SECRET_MARKER}`;
+		});
+		const maskAssignment = (key: string, separator: string, value: string): string => {
+			// An already masked value must not be masked again (and must not inflate the count).
+			if (value.includes(MASKED_SECRET_MARKER)) {
+				return `${key}${separator}${value}`;
+			}
+			maskedCount += 1;
+			return `${key}${separator}${maskFileLiteral(value)}`;
+		};
+		masked = masked
+			.replace(UPPER_SECRET_ASSIGNMENT, (match, key: string, separator: string, value: string) =>
+				isReferenceLikeValue(value) ? match : maskAssignment(key, separator, value),
+			)
+			.replace(QUOTED_SECRET_ASSIGNMENT, (match, key: string, separator: string, value: string) =>
+				isReferenceLikeValue(value) ? match : maskAssignment(key, separator, value),
+			)
+			.replace(MIXED_CASE_SECRET_ASSIGNMENT, (match, key: string, separator: string, value: string) =>
+				isReferenceLikeValue(value) ? match : maskAssignment(key, separator, value),
+			);
+	}
+	return { text: masked, maskedCount };
 }

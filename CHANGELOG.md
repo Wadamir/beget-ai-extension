@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.48
+
+- Credential masking no longer corrupts source code (`src/utils/contextSecurity.ts`): added `maskFileContent`, used by `read_file` and `search_text`, which keeps `NAME = value` rules for config-like files and command output only. Code read by the agent keeps identifiers and types (`MAX_TOKEN: number`, `token expiration`, `API_KEY = config.apiKey`) instead of being rewritten to `***`.
+- One placeholder now leaves the extension everywhere: `maskSecrets` (command output, logs, diagnostics, attached context) rewrites its placeholder to `[[BEGET_MASKED]]`, so the model sees the same marker as in file contents.
+- Masked file contents now use the unique placeholder `[[BEGET_MASKED]]` instead of `***`, and `read_file` tells the model how many values were masked and that the placeholder must not be written back.
+- `propose_edit` refuses an edit whose result would add `[[BEGET_MASKED]]` to the file (`wouldWriteMaskedPlaceholder`), so a masked re-read can no longer overwrite the real secret on disk. Existing markers are never masked twice, so the check is not triggered by the file itself.
+- Multi-line secrets (PEM blocks) keep their newline count when masked, so the line numbers reported by `read_file` still match the file on disk.
+- `isConfigLikeContextPath` plus tests for the source/config split, marker idempotence and line-count preservation (`src/test/chatPure.test.ts`).
+
 ## 2.2.44
 
 - `Allow all in this chat` is no longer remembered for `run_command`: since a command is an arbitrary shell script, the decision is downgraded to a one-time allow and every new command asks again (`src/ui/chat/toolApprovalBroker.ts`).

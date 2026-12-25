@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as limits from "../config/limits";
+import { MASKED_SECRET_MARKER } from "../utils/contextSecurity";
 import {
 	ALLOWED_BINARIES,
 	assessCommand,
@@ -147,7 +148,7 @@ test("formatShellCommandResult masks credentials and bounds output", () => {
 		30,
 	);
 	assert.ok(!masked.content.includes("user:secret@"));
-	assert.ok(masked.content.includes("//***@"));
+	assert.ok(masked.content.includes(`//${MASKED_SECRET_MARKER}@`));
 
 	const huge = formatShellCommandResult("cat big", result({ stdout: "x".repeat(50_000) }), 30);
 	assert.ok(huge.charsConsumed <= limits.MAX_AGENT_COMMAND_OUTPUT_CHARS + 32);
@@ -162,7 +163,7 @@ test("formatShellCommandResult masks credentials in captured streams", () => {
 		30,
 	);
 	assert.ok(!streamed.content.includes("user:secret@"));
-	assert.ok(streamed.content.includes("//***@"));
+	assert.ok(streamed.content.includes(`//${MASKED_SECRET_MARKER}@`));
 
 	const errStream = formatShellCommandResult(
 		"git fetch",
@@ -170,7 +171,7 @@ test("formatShellCommandResult masks credentials in captured streams", () => {
 		30,
 	);
 	assert.ok(!errStream.content.includes("user:secret@"));
-	assert.ok(errStream.content.includes("//***@"));
+	assert.ok(errStream.content.includes(`//${MASKED_SECRET_MARKER}@`));
 });
 
 // `printenv`, `cat .env` and failing HTTP clients echo bare secrets back.
@@ -208,7 +209,7 @@ test("formatShellCommandResult masks secrets that are not part of a URL", () => 
 		30,
 	);
 	assert.ok(!failed.content.includes("abcdef0123456789abcdef"));
-	assert.ok(failed.content.includes("***"));
+	assert.ok(failed.content.includes(MASKED_SECRET_MARKER));
 });
 
 // Exported credentials come in quoted, spaced and mixed-case flavours.

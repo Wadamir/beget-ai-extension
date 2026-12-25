@@ -7,6 +7,7 @@ import vm from "node:vm";
 import * as agentRunnerPureModule from "../services/agentRunnerPure";
 import * as limitsModule from "../config/limits";
 import { stripRelativePrefix, toPosixPath } from "../utils/paths";
+import { MASKED_SECRET_MARKER } from "../utils/contextSecurity";
 import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
@@ -440,7 +441,9 @@ test("formatAgentToolCallForLog protects invalid arguments", () => {
 		"https://username:password@github.com/repo",
 	);
 	assert.doesNotMatch(invalidSearch, /username|password/);
-	assert.match(invalidSearch, /\/\/\*\*\*@github\.com/);
+	// `maskSecrets` rewrites every mask to the shared marker, so logs and file
+	// contents expose the same placeholder.
+	assert.ok(invalidSearch.includes(`//${MASKED_SECRET_MARKER}@github.com`));
 });
 
 test("expectedEditPath normalizes line ranges and ignores invalid args", () => {

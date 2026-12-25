@@ -39,10 +39,14 @@ import {
 	normalizeApiBaseUrl,
 } from "../utils/chatPure";
 import {
+	isConfigLikeContextPath,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
-	parseGitIgnoreRules,
+	MASKED_SECRET_MARKER,
+	maskFileContent,
 	maskGitCredentials,
+	parseGitIgnoreRules,
+	wouldWriteMaskedPlaceholder,
 } from "../utils/contextSecurity";
 import {
 	enTranslations,
@@ -552,6 +556,76 @@ test("context credential mask covers non-URL secrets", () => {
 		"const author = 'Ada';",
 	].join("\n");
 	assert.equal(maskGitCredentials(source), source);
+});
+
+// File contents need a placeholder that cannot be written back and a stable line count.
+test("maskFileContent uses a unique marker and keeps source code readable", () => {
+	const code = [
+		"const token expiration is handled below",
+		"MAX_TOKEN: number;",
+		"API_KEY = config.apiKey;",
+		"const literal = 'ghp_aaaaaaaaaaaaaaaaaaaa';",
+	].join("\n");
+	const masked = maskFileContent(code);
+	assert.equal(masked.maskedCount, 1);
+	// Code keeps identifiers and types; only the exact token shape is masked.
+	assert.ok(masked.text.includes("token expiration"));
+	assert.ok(masked.text.includes("MAX_TOKEN: number"));
+	assert.ok(masked.text.includes("API_KEY = config.apiKey"));
+	assert.ok(masked.text.includes(MASKED_SECRET_MARKER));
+	assert.ok(!masked.text.includes("ghp_aaaaaaaaaaaaaaaaaaaa"));
+	assert.ok(!masked.text.includes("***"));
+
+	// The loose `NAME = value` rules still apply to config-like files.
+	const env = maskFileContent("GITHUB_TOKEN=ghp_aaaaaaaaaaaaaaaaaaaa\nPORT=3000", {
+		configLike: true,
+	});
+	assert.ok(env.text.includes(`${MASKED_SECRET_MARKER}`));
+	assert.ok(env.text.includes("PORT=3000"));
+
+	// Lowercase names are masked in config files too.
+	const lower = maskFileContent("password=hunter2secret", { configLike: true });
+	assert.ok(!lower.text.includes("hunter2secret"));
+	assert.equal(lower.maskedCount, 1);
+});
+
+test("maskFileContent keeps the line count of multi-line blocks", () => {
+	const pem = [
+		"before",
+		"-----BEGIN RSA PRIVATE KEY-----",
+		"AAAA",
+		"BBBB",
+		"-----END RSA PRIVATE KEY-----",
+		"after",
+	].join("\n");
+	const masked = maskFileContent(pem).text;
+	assert.equal(masked.split("\n").length, pem.split("\n").length);
+	assert.ok(masked.startsWith("before\n"));
+	assert.ok(masked.trimEnd().endsWith("after"));
+});
+
+test("maskFileContent is idempotent and never counts an existing marker twice", () => {
+	const once = maskFileContent("GITHUB_TOKEN=ghp_aaaaaaaaaaaaaaaaaaaa", { configLike: true });
+	const twice = maskFileContent(once.text, { configLike: true });
+	assert.equal(twice.text, once.text);
+	assert.equal(wouldWriteMaskedPlaceholder(once.text, twice.text), false);
+	assert.equal(wouldWriteMaskedPlaceholder("", once.text), true);
+	assert.equal(wouldWriteMaskedPlaceholder(once.text, "GITHUB_TOKEN="), false);
+});
+
+test("context paths decide whether the loose assignment rules apply", () => {
+	for (const relPath of [
+		".env",
+		".env.local",
+		"config/settings.json",
+		"docker-compose.yml",
+		"Dockerfile",
+	]) {
+		assert.equal(isConfigLikeContextPath(relPath), true, relPath);
+	}
+	for (const relPath of ["src/App.ts", "src/utils/contextSecurity.ts", "README.md", "index.js"]) {
+		assert.equal(isConfigLikeContextPath(relPath), false, relPath);
+	}
 });
 
 test("path policy recalculates protected targets for symlink-relative paths", () => {
@@ -1632,7 +1706,7 @@ test("agent runner converts tool exceptions into tool failures", () => {
 	assert.ok(failureIndex > catchIndex);
 	assert.deepEqual(toToolFailure(new Error("https://ghp_1234567890abcdef@example.com failed")), {
 		ok: false,
-		content: "https://***@example.com failed",
+		content: `https://${MASKED_SECRET_MARKER}@example.com failed`,
 	});
 	assert.deepEqual(toToolFailure(Object.assign(new Error("Failed to save"), { reason: "dirty" })), {
 		ok: false,

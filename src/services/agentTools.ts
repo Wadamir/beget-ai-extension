@@ -26,9 +26,13 @@ import {
 } from "../config/limits";
 import {
 	GitIgnoreRule,
+	MASKED_SECRET_MARKER,
+	isConfigLikeContextPath,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
+	maskFileContent,
 	maskSecrets,
+	wouldWriteMaskedPlaceholder,
 } from "../utils/contextSecurity";
 import {
 	classifyPath,
@@ -514,7 +518,13 @@ const readFile: AgentTool = {
 			};
 		}
 		const from = Math.max(1, Math.min(lineCount, requestedFrom));
-		const text = maskSecrets(decoded.lines.join("\n"));
+		// Masked file contents use a unique marker (`[[BEGET_MASKED]]`) and keep the
+		// line count, so line numbers stay valid and `propose_edit` can refuse to
+		// write the placeholder back over the real secret.
+		const maskedContent = maskFileContent(decoded.lines.join("\n"), {
+			configLike: isConfigLikeContextPath(resolved.relPath),
+		});
+		const text = maskedContent.text;
 		const renderedLines = text.split(/\r\n|\r|\n/);
 		const numbered = renderedLines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		const modifiedNote = context.userModifiedPaths.has(resolved.relPath)
@@ -523,9 +533,13 @@ const readFile: AgentTool = {
 		if (modifiedNote) {
 			context.userModifiedPaths.delete(resolved.relPath);
 		}
+		const maskedNote =
+			maskedContent.maskedCount > 0
+				? `[Note: ${maskedContent.maskedCount} credential value(s) were replaced by ${MASKED_SECRET_MARKER}. That is a placeholder, not the file content: never write it back, use oldText/newText that avoids the masked lines or ask the user.]\n`
+				: "";
 		// Bill exactly the characters the model sees, including line numbers and the note.
 		const content = truncateText(
-			`${modifiedNote}${numbered}`,
+			`${modifiedNote}${maskedNote}${numbered}`,
 			Math.min(16_000, context.charsRemaining),
 		);
 		return { ok: true, content, charsConsumed: content.length };
@@ -746,7 +760,11 @@ const searchText: AgentTool = {
 				continue;
 			}
 			const text = file.lines[hit.lineIndex];
-			const hitText = `${hit.path}:${hit.lineIndex + 1}: ${maskSecrets(text).slice(0, 200)}`;
+			// Same masking policy as read_file: code keeps its identifiers, config-like files get the loose rules.
+			const maskedLine = maskFileContent(text, {
+				configLike: isConfigLikeContextPath(hit.path),
+			}).text;
+			const hitText = `${hit.path}:${hit.lineIndex + 1}: ${maskedLine.slice(0, 200)}`;
 			const hitLength = hitText.length + (hitLines.length > 0 ? 1 : 0);
 			if (hitLength > charsRemaining) {
 				break;
@@ -1130,6 +1148,15 @@ const proposeEdit: AgentTool = {
 			proposedText = replacement.text;
 		} else {
 			proposedText = args.content as string;
+		}
+
+		// `read_file` hands the model masked text. Writing it back would store the
+		// placeholder instead of the real secret, so such an edit is refused.
+		if (wouldWriteMaskedPlaceholder(fullText, proposedText)) {
+			return {
+				ok: false,
+				content: `Refused: the new content contains ${MASKED_SECRET_MARKER}, which is a placeholder added by read_file, not the real file content. Write the real value or leave that line untouched (use oldText/newText that does not include the masked line).`,
+			};
 		}
 
 		if (shouldConfirm) {
