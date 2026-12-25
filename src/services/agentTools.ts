@@ -54,7 +54,7 @@ import { runShellCommand, buildRestrictedEnv } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
 	decodeSearchableText,
-	hasCatastrophicBacktracking,
+	hasBacktrackingRisk,
 	MAX_READ_FILE_BYTES,
 	MAX_SEARCH_FILE_BYTES,
 	searchTextPackageWithTimeout,
@@ -638,14 +638,11 @@ const searchText: AgentTool = {
 			} catch {
 				return { ok: false, content: "Invalid regular expression." };
 			}
-			if (hasCatastrophicBacktracking(args.query)) {
-				return {
-					ok: false,
-					content:
-						"Regular expression rejected: nested quantifiers can cause catastrophic backtracking.",
-				};
-			}
 		}
+		// Advisory only: the worker timeout below is the real protection, so a
+		// risky-looking pattern is still executed and merely annotated in the
+		// result. Rejecting here would block valid queries on false positives.
+		const backtrackingRisk = isRegex && hasBacktrackingRisk(args.query);
 		const maxResults =
 			typeof args.maxResults === "number"
 				? Math.min(200, Math.max(1, Math.floor(args.maxResults)))
@@ -754,8 +751,11 @@ const searchText: AgentTool = {
 			charsConsumed += hitLength;
 			charsRemaining -= hitLength;
 		}
+		const body = hitLines.length ? hitLines.join("\n") : "No matches found.";
 		const limited = truncateToolText(
-			hitLines.length ? hitLines.join("\n") : "No matches found.",
+			backtrackingRisk
+				? `Note: this pattern contains nested quantifiers and may time out on large files. Simplify the regex if the search is slow.\n${body}`
+				: body,
 			8_000,
 		);
 		return {

@@ -8,6 +8,7 @@
 - Path-scoped tools (`read_file`, `propose_edit`) still honor `Allow all` per path, and `always-confirm` edits still re-ask.
 - Documented the deliberate case/`trailing-dot` folding in `normalizePolicyPath`: the policy may be stricter than a case-sensitive file system (`A.ts` and `a.ts` share a class), never looser, and covered it with tests (`src/utils/pathPolicy.ts`).
 - Documented the limits of `isInsideRealRoot`: it compares already-resolved paths as strings and does not canonicalize Windows 8.3 short names or UNC network aliases.
+- Turned `hasCatastrophicBacktracking` into `hasBacktrackingRisk` (`src/utils/searchTextPure.ts`): the heuristic is documented and used as an advisory hint only. `search_text` no longer rejects a pattern because of it — the heuristic both misses real shapes (`(a|aa)+$`, `\w*\w*`) and over-reports harmless nesting — so the risky pattern runs with a note in the result while the worker plus its timeout remains the real protection. Tests cover the misses and the advisory behaviour (`src/test/searchTextPure.test.ts`, `src/test/chatPure.test.ts`).
 - Brought the `.gitignore` guard closer to git (`src/utils/contextSecurity.ts`): escaped `\#`/`\!` prefixes, anchoring for leading-`/` and slash-containing patterns (a bare name still matches at any depth), `[...]` character classes, `**` crossing directory boundaries, and git-style trailing-whitespace stripping. Rules are exported with an `anchored` flag.
 
 ## 2.2.38

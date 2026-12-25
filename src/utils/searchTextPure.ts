@@ -20,7 +20,17 @@ export function decodeSearchableText(
 		.map((line) => (options.maxLineChars === undefined ? line : line.slice(0, options.maxLineChars)));
 }
 
-export function hasCatastrophicBacktracking(pattern: string): boolean {
+/**
+ * Heuristic hint about a regular expression that is likely to backtrack
+ * catastrophically. It is deliberately NOT a validity filter and must not be
+ * used to reject a query:
+ * - it has blind spots, e.g. `(a|aa)+$` or `\w*\w*` are reported as safe;
+ * - it has false positives on harmless nested groups.
+ * The real protection is the search worker plus its timeout, which kills a
+ * pattern that hangs. Callers should only use this signal to warn the model or
+ * the user that a timeout is possible.
+ */
+export function hasBacktrackingRisk(pattern: string): boolean {
 	if (!pattern) {
 		return false;
 	}

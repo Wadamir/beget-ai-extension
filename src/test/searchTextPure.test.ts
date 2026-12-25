@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	decodeSearchableText,
-	hasCatastrophicBacktracking,
+	hasBacktrackingRisk,
 	MAX_SEARCH_LINE_CHARS,
 	searchLinesWithTimeout,
 	searchTextPackageWithTimeout,
@@ -31,15 +31,22 @@ test("decodeSearchableText preserves long lines for read_file", () => {
 	assert.equal(lines[0].length, longLine.length);
 });
 
-test("hasCatastrophicBacktracking rejects nested quantifiers", () => {
-	assert.equal(hasCatastrophicBacktracking("(a+)+"), true);
-	assert.equal(hasCatastrophicBacktracking("(.*)*"), true);
-	assert.equal(hasCatastrophicBacktracking("hello.*world"), false);
+test("hasBacktrackingRisk flags nested quantifiers", () => {
+	assert.equal(hasBacktrackingRisk("(a+)+"), true);
+	assert.equal(hasBacktrackingRisk("(.*)*"), true);
+	assert.equal(hasBacktrackingRisk("hello.*world"), false);
 });
 
-test("hasCatastrophicBacktracking allows safe quantified groups", () => {
-	assert.equal(hasCatastrophicBacktracking("(get|set)+"), false);
-	assert.equal(hasCatastrophicBacktracking("(v\\d+\\.\\d+)+"), false);
+test("hasBacktrackingRisk allows safe quantified groups", () => {
+	assert.equal(hasBacktrackingRisk("(get|set)+"), false);
+	assert.equal(hasBacktrackingRisk("(v\\d+\\.\\d+)+"), false);
+});
+
+// The heuristic is a hint, not a filter: these patterns are reported as safe,
+// which is exactly why the worker timeout - not this check - is the guard.
+test("hasBacktrackingRisk misses known backtracking shapes", () => {
+	assert.equal(hasBacktrackingRisk("(a|aa)+$"), false);
+	assert.equal(hasBacktrackingRisk("\\w*\\w*"), false);
 });
 
 test("regex worker times out on catastrophic backtracking", async () => {

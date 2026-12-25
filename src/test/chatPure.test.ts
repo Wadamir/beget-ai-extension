@@ -1004,13 +1004,15 @@ test("search_text reports mode-aware length errors and validates glob", async ()
 		assert.equal(invalidRegex.ok, false);
 		assert.match(invalidRegex.content, /Invalid regular expression/);
 
-		const catastrophic = await searchText.execute(
+		// A risky-looking pattern is no longer rejected: the heuristic only adds
+		// an advisory note and the worker timeout stays the actual guard.
+		const riskyPattern = await searchText.execute(
 			{ query: "(a+)+", isRegex: true },
 			context,
 			{} as never,
 		);
-		assert.equal(catastrophic.ok, false);
-		assert.match(catastrophic.content, /catastrophic backtracking/);
+		assert.equal(riskyPattern.ok, true);
+		assert.match(riskyPattern.content, /nested quantifiers/);
 
 		for (const invalidGlob of ["../outside/**", "/abs/**"]) {
 			relativePatterns.length = 0;
