@@ -398,16 +398,74 @@
             return `${target.path}:${start ?? 1}-${end ?? ""}`;
         }
 
+        // Only the last path segment is shown in the collapsed header: the
+        // workspace path is long and repeated, so it moves into the hover title.
+        function fileNameOf(path) {
+            const text = String(path || "");
+            return text.split(/[\\/]/).pop() || text;
+        }
+
         // The collapsed header shows the file name only: the workspace path is long
         // and repeated, so it moves into the hover title and the "Command" block.
         function formatReadFileHint(target) {
-            const name = target.path.split(/[\\/]/).pop() || target.path;
+            const name = fileNameOf(target.path);
             const start = target.startLine;
             const end = target.endLine;
             if (start === undefined && end === undefined) return name;
             const from = start ?? 1;
             if (end === undefined || end === from) return `${name} ${from}`;
             return `${name} ${from} ... ${end}`;
+        }
+
+        // propose_edit has three shapes: a whole file rewrite (content), an
+        // appended block (append) and a fragment replacement (oldText/newText).
+        // The header names the shape only, so a long diff never leaks into the
+        // collapsed step list.
+        function resolveProposeEditTarget(args) {
+            const text = typeof args === "string" ? args.trim() : "";
+            if (!text) return null;
+            let parsed = null;
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                // A truncated payload still carries the shape of the call: the key
+                // names are enough, so the mode and the path are read with a regex.
+            }
+            let path = "";
+            let hasOldText = false;
+            let hasAppend = false;
+            let hasContent = false;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                path = typeof parsed.path === "string" ? parsed.path.trim() : "";
+                hasOldText = typeof parsed.oldText === "string" && parsed.oldText.length > 0;
+                hasAppend = typeof parsed.append === "string" && parsed.append.length > 0;
+                hasContent = typeof parsed.content === "string" && parsed.content.length > 0;
+            } else {
+                const pathMatch = text.match(/"path"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+                if (pathMatch) path = pathMatch[1].replace(/\\(.)/g, "$1").trim();
+                hasOldText = /"oldText"\s*:/.test(text);
+                hasAppend = /"append"\s*:/.test(text);
+                hasContent = /"content"\s*:/.test(text);
+            }
+            const mode = hasOldText ? "replace" : hasAppend ? "append" : hasContent ? "full" : "";
+            if (!path && !mode) return null;
+            return { path, mode };
+        }
+
+        // The mode label is a fixed short caption ("OldText -> NewText", "Full"),
+        // never the snippet itself, so repeated edits of one file stay readable.
+        const PROPOSE_EDIT_MODE_KEYS = {
+            replace: ["toolHintEditReplace", "OldText -> NewText"],
+            append: ["toolHintEditAppend", "Append"],
+            full: ["toolHintEditFull", "Full"],
+        };
+
+        function formatProposeEditHint(target) {
+            const modeKeys = PROPOSE_EDIT_MODE_KEYS[target.mode];
+            const mode = modeKeys ? t(...modeKeys) : "";
+            const name = fileNameOf(target.path);
+            if (!mode) return name;
+            return name ? `${name} ${mode}` : mode;
         }
 
         // Whitelisted argument keys win; anything else falls back to the first
@@ -506,6 +564,14 @@
             if (readFileTarget) {
                 hintText = formatReadFileHint(readFileTarget);
                 hintTitle = formatReadFileTarget(readFileTarget);
+            }
+            // propose_edit hides both the snippet and the workspace path: the header
+            // names the file and the edit shape, the full path stays in the title.
+            const editTarget =
+                String(step.name || "") === "propose_edit" ? resolveProposeEditTarget(step.args) : null;
+            if (editTarget) {
+                hintText = formatProposeEditHint(editTarget);
+                hintTitle = editTarget.path ? `${editTarget.path} ${hintText}`.trim() : hintText;
             }
             // A diagnostics run without a path checks the whole project, so the
             // collapsed header says so instead of staying empty.

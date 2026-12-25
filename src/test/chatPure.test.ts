@@ -3237,6 +3237,9 @@ test("agent step localization keys exist and the renderer wires the step list", 
 		"toolSearchText",
 		"toolRequestBudgetIncrease",
 		"toolHintWorkspace",
+		"toolHintEditReplace",
+		"toolHintEditAppend",
+		"toolHintEditFull",
 		"toolRunCommand",
 	] as const) {
 		assert.ok(ruTranslations[key]?.trim());
@@ -3295,11 +3298,17 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	assert.match(rendererSource, /function resolveReadFileTarget\(args\)/);
 	assert.match(rendererSource, /function formatReadFileTarget\(target\)/);
 	assert.match(rendererSource, /function formatReadFileHint\(target\)/);
-	assert.match(
-		rendererSource,
-		/const name = target\.path\.split\(\/\[\\\\\/\]\/\)\.pop\(\) \|\| target\.path;/,
-	);
+	assert.match(rendererSource, /function fileNameOf\(path\)/);
+	assert.match(rendererSource, /const name = fileNameOf\(target\.path\);/);
 	assert.match(rendererSource, /return `\$\{name\} \$\{from\} \.\.\. \$\{end\}`;/);
+	// propose_edit hides both the snippet and the workspace path: the hint names
+	// the file and the edit shape only ("OldText -> NewText", "Full").
+	assert.match(rendererSource, /function resolveProposeEditTarget\(args\)/);
+	assert.match(rendererSource, /function formatProposeEditHint\(target\)/);
+	assert.match(rendererSource, /const PROPOSE_EDIT_MODE_KEYS = \{/);
+	assert.match(rendererSource, /replace: \["toolHintEditReplace", "OldText -> NewText"\]/);
+	assert.match(rendererSource, /full: \["toolHintEditFull", "Full"\]/);
+	assert.match(rendererSource, /hintText = formatProposeEditHint\(editTarget\);/);
 	assert.match(rendererSource, /hintTitle = formatReadFileTarget\(readFileTarget\);/);
 	assert.match(rendererSource, /hint\.title = hintTitle;/);
 	assert.match(rendererSource, /const commandText = readFileTarget/);

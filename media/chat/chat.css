@@ -780,8 +780,9 @@ button.secondary {
     margin-bottom: 6px;
 }
 
+/* The card spans the whole action bar, matching the composer width below it. */
 .tool-permission-card {
-    width: min(520px, 100%);
+    width: 100%;
     margin: 0 0 2px;
     padding: 7px 8px;
     border: 1px solid var(--vscode-focusBorder);
