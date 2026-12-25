@@ -2699,9 +2699,19 @@ test("run_command approval offers session caching only when replayable", () => {
 	);
 
 	const brokerSource = readFileSync("src/ui/chat/toolApprovalBroker.ts", "utf8");
-	assert.match(brokerSource, /ONE_TIME_APPROVAL_TOOLS/);
+	// The set no longer holds `run_command`: the decision moved to
+	// `isReplayableCommand`, and only the budget tool stays one-time by definition.
+	const oneTimeSet = /const ONE_TIME_APPROVAL_TOOLS = new Set<string>\(\[([\s\S]*?)\]\);/.exec(
+		brokerSource,
+	);
+	assert.ok(oneTimeSet, "the one-time tool set must exist");
+	const oneTimeMembers = oneTimeSet[1] ?? "";
+	assert.match(oneTimeMembers, /BUDGET_INCREASE_TOOL_NAME/);
+	assert.doesNotMatch(oneTimeMembers, /RUN_COMMAND_TOOL_NAME/);
 	assert.match(brokerSource, /cacheInSession/);
+	// Raw text goes to the predicate, the normalized text is the approval key.
 	assert.match(brokerSource, /isReplayableCommand\(args\.command\)/);
+	assert.match(brokerSource, /normalizeCommandText\(args\.command\)/);
 	assert.match(brokerSource, /sessionApprovable/);
 });
 
