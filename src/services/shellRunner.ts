@@ -106,7 +106,7 @@ export interface RestrictedEnv {
 
 // Builds the child environment: allowlist first, then a secret-name filter.
 // Without this a single `printenv`/`env` call would leak every secret the
-// extension host inherited (CI tokens, cloud keys), and `maskGitCredentials`
+// extension host inherited (CI tokens, cloud keys), and `maskSecrets`
 // would not catch them.
 export function buildRestrictedEnv(source: NodeJS.ProcessEnv = process.env): RestrictedEnv {
 	const env: NodeJS.ProcessEnv = {};

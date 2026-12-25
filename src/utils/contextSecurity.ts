@@ -36,29 +36,90 @@ export function isSensitiveContextPath(relativePath: string): boolean {
 	);
 }
 
-export function maskGitCredentials(text: string): string {
-	return text.replace(/\/\/(?:[A-Za-z0-9._-]{16,}|[^/@\s]+:[^@\s]+)@/g, "//***@");
+// Credentials embedded in a URL: `https://user:password@host` or `https://<token>@host`.
+const URL_CREDENTIALS = /\/\/(?:[A-Za-z0-9._-]{16,}|[^/@\s]+:[^@\s]+)@/g;
+// PEM encoded private keys pasted verbatim into a file or echoed by a command.
+const PRIVATE_KEY_BLOCK =
+	/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+// Well-known credential shapes: GitHub/GitLab, OpenAI, AWS, Slack, Google, npm, JWT.
+const KNOWN_SECRET_TOKENS: readonly RegExp[] = [
+	/\bgh[pousr]_[A-Za-z0-9]{16,}\b/g,
+	/\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
+	/\bglpat-[A-Za-z0-9_-]{16,}\b/g,
+	/\bsk-[A-Za-z0-9_-]{16,}\b/g,
+	/\bAKIA[0-9A-Z]{16}\b/g,
+	/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+	/\bAIza[0-9A-Za-z_-]{20,}\b/g,
+	/\bnpm_[A-Za-z0-9]{20,}\b/g,
+	/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+];
+// Authorization header values echoed by curl or a failing HTTP client.
+const AUTH_HEADER = /\b(Bearer|Basic|token|Token)\s+[A-Za-z0-9._~+/=-]{8,}/g;
+
+// Name fragments that mark a value as a credential. The trailing lookahead keeps
+// innocuous names readable (`author`, `passwordHash`, `tokenizer`).
+const SECRET_KEY_WORDS =
+	"(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?|AUTHORIZATION|AUTH_(?:TOKEN|KEY))(?![A-Za-z])";
+
+// `PRINTENV` / `.env` dumps use SHOUTING_SNAKE names; `export FOO_TOKEN=...` too.
+const UPPER_SECRET_ASSIGNMENT = new RegExp(
+	`\\b([A-Z0-9_.-]*(?:${SECRET_KEY_WORDS})[A-Z0-9_.-]*)(\\s*[:=]\\s*)("[^"\\n]*"|'[^'\\n]*'|[^\\s"',;]{3,})`,
+	"g",
+);
+// Mixed case names are only masked for quoted literals, so code such as
+// `this.password = hash;` stays readable while `apiKey: "abc123"` is masked.
+const QUOTED_SECRET_ASSIGNMENT = new RegExp(
+	`\\b([A-Za-z0-9_.-]*(?:${SECRET_KEY_WORDS})[A-Za-z0-9_.-]*)(\\s*[:=]\\s*)("[^"\\n]{4,}"|'[^'\\n]{4,}')`,
+	"gi",
+);
+// Values that only point at the real secret (`process.env.API_KEY`,
+// `os.environ[...]`, `getToken()`, `${TOKEN}`) must stay readable, otherwise
+// reading source code becomes useless. Only literals are masked.
+const REFERENCE_LIKE_VALUE =
+	/^(?:process\.env|os\.environ|import\.meta|this\.|self\.|env\.|\$|%|<|\()/i;
+
+function isReferenceLikeValue(value: string): boolean {
+	const bare = value.replace(/^["']|["']$/g, "").trim();
+	return bare.length === 0 || REFERENCE_LIKE_VALUE.test(bare) || bare.includes("(");
 }
 
-// `NAME=value` / `NAME: value` assignments whose name looks like a credential.
-const SECRET_ASSIGNMENT =
-	/\b([A-Za-z0-9_.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|AUTH)[A-Za-z0-9_.-]*)(\s*[:=]\s*)("?)([^\s"',;]{4,})\3/gi;
-// Well-known token shapes (GitHub, OpenAI, AWS, Slack).
-const KNOWN_SECRET_TOKEN =
-	/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g;
-// Authorization header values echoed by curl or a failing HTTP client.
-const AUTH_HEADER = /\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi;
+// Keeps the original quoting style so masked JSON/YAML stays parseable.
+function maskLiteral(value: string): string {
+	if (value.startsWith('"')) {
+		return '"***"';
+	}
+	if (value.startsWith("'")) {
+		return "'***'";
+	}
+	return "***";
+}
 
 /**
- * Masks credentials that are not part of a URL: chapter used for command output
- * and log lines, where `printenv`, `cat .env` or a failing request echo secrets.
- * `maskGitCredentials` stays the narrower URL-only variant.
+ * Masks credentials in any text that leaves the extension: command
+ * stdout/stderr (`printenv`, `cat .env`, failing HTTP clients), file contents
+ * sent as context, log lines and diagnostics.
+ *
+ * Covers URL credentials, auth headers, well-known token shapes, PEM private
+ * keys and `NAME=value` / `NAME: value` secret assignments.
  */
-export function maskSecrets(text: string): string {
-	return maskGitCredentials(text)
+export function maskGitCredentials(text: string): string {
+	let masked = text.replace(URL_CREDENTIALS, "//***@").replace(PRIVATE_KEY_BLOCK, "***");
+	for (const pattern of KNOWN_SECRET_TOKENS) {
+		masked = masked.replace(pattern, "***");
+	}
+	return masked
 		.replace(AUTH_HEADER, (_match, scheme: string) => `${scheme} ***`)
-		.replace(KNOWN_SECRET_TOKEN, "***")
-		.replace(SECRET_ASSIGNMENT, (_match, key: string, separator: string) => `${key}${separator}***`);
+		.replace(UPPER_SECRET_ASSIGNMENT, (match, key: string, separator: string, value: string) =>
+			isReferenceLikeValue(value) ? match : `${key}${separator}${maskLiteral(value)}`,
+		)
+		.replace(QUOTED_SECRET_ASSIGNMENT, (match, key: string, separator: string, value: string) =>
+			isReferenceLikeValue(value) ? match : `${key}${separator}${maskLiteral(value)}`,
+		);
+}
+
+/** Alias kept for call sites that mask non-URL secrets; same behaviour as `maskGitCredentials`. */
+export function maskSecrets(text: string): string {
+	return maskGitCredentials(text);
 }
 
 export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRule[] {

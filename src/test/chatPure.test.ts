@@ -522,6 +522,37 @@ test("context credential mask replaces git remote passwords and tokens", () => {
 	);
 });
 
+// Anything read from the workspace or printed by a command can reach the API.
+test("context credential mask covers non-URL secrets", () => {
+	const cases: Array<[string, string]> = [
+		["Authorization: Bearer abcdef0123456789abcdef", "Bearer ***"],
+		["key=ghp_abcdefghijklmnopqrstuv", "***"],
+		["key=github_pat_11ABCDEFG0123456789", "***"],
+		["key=sk-proj-1234567890abcdef", "***"],
+		["key=AKIAIOSFODNN7EXAMPLE", "***"],
+		["key=xoxb-1234567890-abcdefghijkl", "***"],
+		["key=AIzaSyD-1234567890abcdefghijklmnop", "***"],
+		["key=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijklmnop", "***"],
+		["export API_TOKEN=abc123def456", "API_TOKEN=***"],
+		['apiKey: "abc123def456"', 'apiKey: "***"'],
+		["password: 'hunter2hunter2'", "password: '***'"],
+		["-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----", "***"],
+	];
+	for (const [input, expected] of cases) {
+		const masked = maskGitCredentials(input);
+		assert.ok(masked.includes(expected), `${input} -> ${masked}`);
+	}
+
+	// References and innocent identifiers must stay readable.
+	const source = [
+		"const key = process.env.API_KEY;",
+		"this.passwordHash = hash;",
+		"const tokenizer = createTokenizer();",
+		"const author = 'Ada';",
+	].join("\n");
+	assert.equal(maskGitCredentials(source), source);
+});
+
 test("path policy recalculates protected targets for symlink-relative paths", () => {
 	assert.equal(classifyPath(".git/config", "read"), "deny");
 	assert.equal(classifyPath(".vscode/tasks.json", "write"), "confirm");

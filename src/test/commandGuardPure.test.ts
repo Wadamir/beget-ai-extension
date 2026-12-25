@@ -159,3 +159,23 @@ test("formatShellCommandResult masks secrets that are not part of a URL", () => 
 	assert.ok(!failed.content.includes("abcdef0123456789abcdef"));
 	assert.ok(failed.content.includes("***"));
 });
+
+// Exported credentials come in quoted, spaced and mixed-case flavours.
+test("formatShellCommandResult masks mixed-style secret assignments", () => {
+	const mixed = formatShellCommandResult(
+		"printenv",
+		result({
+			stdout: [
+				"SLACK_BOT_TOKEN=xoxb-1234567890-abcdefghijkl",
+				'export NPM_TOKEN="npm_abcdefghijklmnopqrstuv"',
+				"DB_PASSWORD: hunter2hunter2",
+				"NODE_ENV=production",
+			].join("\n"),
+		}),
+		30,
+	);
+	assert.ok(!mixed.content.includes("xoxb-1234567890-abcdefghijkl"));
+	assert.ok(!mixed.content.includes("npm_abcdefghijklmnopqrstuv"));
+	assert.ok(!mixed.content.includes("hunter2hunter2"));
+	assert.ok(mixed.content.includes("NODE_ENV=production"));
+});

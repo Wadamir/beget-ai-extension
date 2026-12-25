@@ -64,7 +64,7 @@ import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
-	maskGitCredentials,
+	maskSecrets,
 	parseGitIgnoreRules,
 } from "../../utils/contextSecurity";
 import { classifyPath } from "../../utils/pathPolicy";
@@ -1365,7 +1365,7 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				truncated,
 				kind: isSelection ? "selection" : "file",
 			});
-			codeContext += `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${maskGitCredentials(code)}\n\`\`\``;
+			codeContext += `\n\nLanguage: ${target.document.languageId}\nCode:\n\`\`\`${target.document.languageId}\n${maskSecrets(code)}\n\`\`\``;
 		}
 
 		return { codeContext, target, reviewSources, contextTruncated, contextChanged };

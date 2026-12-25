@@ -27,7 +27,6 @@ import {
 	GitIgnoreRule,
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
-	maskGitCredentials,
 	maskSecrets,
 } from "../utils/contextSecurity";
 import {
@@ -519,7 +518,7 @@ const readFile: AgentTool = {
 		const from = Math.max(1, Math.min(lineCount, startLine ?? 1));
 		// An omitted endLine means "read to the end of the file", never a single line.
 		const to = Math.max(from, Math.min(lineCount, endLine ?? lineCount));
-		const text = maskGitCredentials(decodedLines.slice(from - 1, to).join("\n"));
+		const text = maskSecrets(decodedLines.slice(from - 1, to).join("\n"));
 		const renderedLines = text.split(/\r\n|\r|\n/);
 		const numbered = renderedLines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		const modifiedNote = context.userModifiedPaths.has(resolved.relPath)
@@ -750,7 +749,7 @@ const searchText: AgentTool = {
 				continue;
 			}
 			const text = file.lines[hit.lineIndex];
-			const hitText = `${hit.path}:${hit.lineIndex + 1}: ${maskGitCredentials(text).slice(0, 200)}`;
+			const hitText = `${hit.path}:${hit.lineIndex + 1}: ${maskSecrets(text).slice(0, 200)}`;
 			const hitLength = hitText.length + (hitLines.length > 0 ? 1 : 0);
 			if (hitLength > charsRemaining) {
 				break;
@@ -825,7 +824,7 @@ const getDiagnostics: AgentTool = {
 			for (const diagnostic of diagnostics) {
 				const severity = vscode.DiagnosticSeverity[diagnostic.severity];
 				lines.push(
-					`${safeUri.relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${maskGitCredentials(diagnostic.message)}`,
+					`${safeUri.relPath}:${diagnostic.range.start.line + 1}: [${severity}] ${maskSecrets(diagnostic.message)}`,
 				);
 			}
 		}

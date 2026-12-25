@@ -4,7 +4,7 @@ import type { GitIgnoreRule } from "../../utils/contextSecurity";
 import {
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
-	maskGitCredentials,
+	maskSecrets,
 } from "../../utils/contextSecurity";
 import { classifyPath } from "../../utils/pathPolicy";
 import { toPosixPath } from "../../utils/paths";
@@ -121,7 +121,7 @@ export async function appendAttachmentsContext({
 				}
 				const attachmentTruncated = truncatedContent !== originalContent;
 				attachmentTokens += estimateTextTokens(content);
-				codeContext += formatAttachmentBlock(relPath, maskGitCredentials(content));
+				codeContext += formatAttachmentBlock(relPath, maskSecrets(content));
 				reviewSources.push({
 					filePath: relPath,
 					lineCount: countNonTrailingLines(content),

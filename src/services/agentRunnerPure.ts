@@ -1,4 +1,4 @@
-import { maskGitCredentials } from "../utils/contextSecurity";
+import { maskSecrets } from "../utils/contextSecurity";
 import {
 	normalizeWorkspaceSubpath,
 	parsePathWithLineRange,
@@ -62,9 +62,7 @@ function formatProposeEditCall(parsed: Record<string, unknown>): string {
 
 function formatRunCommandCall(parsed: Record<string, unknown>): string {
 	const command =
-		typeof parsed.command === "string"
-			? maskGitCredentials(parsed.command).replace(/\s+/g, " ").trim()
-			: "";
+		typeof parsed.command === "string" ? maskSecrets(parsed.command).replace(/\s+/g, " ").trim() : "";
 	const preview = command.length > 80 ? `${command.slice(0, 80)}…` : command;
 	return `run_command("${preview}")`;
 }
@@ -87,7 +85,7 @@ export function formatAgentToolCallForLog(toolName: string, rawArgs: string): st
 		if (toolName === "propose_edit") {
 			return `propose_edit(<invalid args, ${rawArgs.length} chars>)`;
 		}
-		const masked = maskGitCredentials((rawArgs || "").replace(/\s+/g, " ").trim()).slice(0, 80);
+		const masked = maskSecrets((rawArgs || "").replace(/\s+/g, " ").trim()).slice(0, 80);
 		return `${toolName}(<invalid args: ${masked}>)`;
 	}
 
@@ -124,7 +122,7 @@ export function formatAgentToolResultForLog(
 		return `ok (${content.length} chars${cacheSuffix})`;
 	}
 	const reasonPart = flags?.reason ? ` (${flags.reason})` : "";
-	const preview = maskGitCredentials((content || "").replace(/\s+/g, " ").trim()).slice(0, 120);
+	const preview = maskSecrets((content || "").replace(/\s+/g, " ").trim()).slice(0, 120);
 	return `ERROR${reasonPart}: ${preview}`;
 }
 
@@ -154,7 +152,7 @@ export function toToolFailure(error: unknown): {
 		rawReason === "dirty" || rawReason === "dirty_pending"
 			? (rawReason as "dirty" | "dirty_pending")
 			: undefined;
-	const masked = maskGitCredentials(text);
+	const masked = maskSecrets(text);
 	return {
 		ok: false,
 		content: masked.slice(0, 1_000),
