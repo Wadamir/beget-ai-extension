@@ -18,6 +18,7 @@ import {
 	MAX_BUDGET_INCREASE_TOKENS,
 	MIN_BUDGET_INCREASE_TOKENS,
 	AGENT_FIND_FILES_LIMIT,
+	AGENT_SEARCH_TEXT_TIMEOUT_MS,
 	MAX_AGENT_COMMAND_CHARS,
 	MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
@@ -682,7 +683,7 @@ const searchText: AgentTool = {
 			query: args.query,
 			isRegex,
 			maxResults,
-			timeoutMs: 2500,
+			timeoutMs: AGENT_SEARCH_TEXT_TIMEOUT_MS,
 			signal: context.signal,
 		});
 		if (searchResult.status === "timeout") {
@@ -694,6 +695,12 @@ const searchText: AgentTool = {
 		}
 		if (searchResult.status === "aborted") {
 			return { ok: false, content: "Search aborted." };
+		}
+		if (searchResult.status === "error") {
+			return {
+				ok: false,
+				content: `Search failed: ${searchResult.error ?? "the search worker reported an unknown error"}.`,
+			};
 		}
 		for (const hit of searchResult.hits) {
 			if (charsRemaining <= 0) {

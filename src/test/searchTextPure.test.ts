@@ -96,3 +96,97 @@ test("batch search aborts immediately", async () => {
 	assert.equal(result.hits.length, 0);
 	assert.ok(Date.now() - startedAt < 500);
 });
+
+test("batch search reports a crashing worker as error instead of ok", async () => {
+	const startedAt = Date.now();
+	const result = await searchTextPackageWithTimeout([{ path: "one.txt", lines: ["needle"] }], {
+		query: "needle",
+		isRegex: false,
+		maxResults: 10,
+		// Simulates an OOM kill: the worker dies without message or error event.
+		workerSource: "process.exit(3);",
+		timeoutMs: 5000,
+	});
+
+	assert.equal(result.status, "error");
+	assert.equal(result.hits.length, 0);
+	assert.ok((result.error ?? "").includes("3"), `unexpected error: ${result.error}`);
+	assert.ok(Date.now() - startedAt < 2000, "crash must not wait for the timeout");
+});
+
+test("batch search reports a failing worker script as error", async () => {
+	const result = await searchTextPackageWithTimeout([{ path: "one.txt", lines: ["needle"] }], {
+		query: "(",
+		isRegex: true,
+		maxResults: 10,
+		timeoutMs: 2000,
+	});
+
+	assert.equal(result.status, "error");
+	assert.ok((result.error ?? "").length > 0, "error detail is required");
+});
+
+test("batch search returns ok for an empty file set", async () => {
+	const result = await searchTextPackageWithTimeout([], {
+		query: "needle",
+		isRegex: false,
+		maxResults: 10,
+		timeoutMs: 500,
+	});
+
+	assert.equal(result.status, "ok");
+	assert.deepEqual(result.hits, []);
+});
+
+test("searchLinesWithTimeout returns literal match indexes", async () => {
+	const result = await searchLinesWithTimeout(["alpha", "Beta", "gamma"], {
+		query: "beta",
+		isRegex: false,
+	});
+
+	assert.deepEqual(result, [1]);
+});
+
+test("regex worker reuses one compiled pattern without state leakage", async () => {
+	// The worker compiles the pattern once and reuses it for every line; a
+	// stateful flag must not skip lines after the first match.
+	const lines = ["needle 1", "needle 2", "needle 3", "needle 4"];
+	const result = await searchTextPackageWithTimeout([{ path: "one.txt", lines }], {
+		query: "needle \\d",
+		isRegex: true,
+		maxResults: 10,
+		timeoutMs: 2000,
+	});
+
+	assert.equal(result.status, "ok");
+	assert.deepEqual(
+		result.hits.map((hit) => hit.lineIndex),
+		[0, 1, 2, 3],
+	);
+});
+
+test("searchLinesWithTimeout applies the shared default timeout", async () => {
+	// The default deadline comes from config/limits (SEARCH_LINES_TIMEOUT_MS),
+	// so a catastrophic pattern must be stopped well before 2.5 s.
+	const startedAt = Date.now();
+	const result = await searchLinesWithTimeout(["a".repeat(60_000) + "!"], {
+		query: "(a+)+$",
+		isRegex: true,
+	});
+
+	assert.equal(result, "timeout");
+	assert.ok(
+		Date.now() - startedAt < 2000,
+		`default timeout is not the shared short limit: ${Date.now() - startedAt} ms`,
+	);
+});
+
+test("searchLinesWithTimeout reports worker errors as error", async () => {
+	const result = await searchLinesWithTimeout(["alpha"], {
+		query: "(",
+		isRegex: true,
+		timeoutMs: 2000,
+	});
+
+	assert.equal(result, "error");
+});

@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 
 export const MAX_SEARCH_FILE_BYTES = 512 * 1024;
-import { SEARCH_TIMEOUT_MS } from "../config/limits";
+import { AGENT_SEARCH_TEXT_TIMEOUT_MS, SEARCH_LINES_TIMEOUT_MS } from "../config/limits";
 
 export const MAX_SEARCH_LINE_CHARS = 2000;
 export const MAX_READ_FILE_BYTES = 2 * 1024 * 1024;
@@ -50,9 +50,69 @@ export interface SearchTextHit {
 	lineIndex: number;
 }
 
+export type SearchTextStatus = "ok" | "timeout" | "aborted" | "error";
+
 export interface SearchTextBatchResult {
 	hits: SearchTextHit[];
-	status: "ok" | "timeout" | "aborted";
+	status: SearchTextStatus;
+	/** Diagnostic message for status "error" (worker crash, invalid regex, startup failure). */
+	error?: string;
+}
+
+interface SearchWorkerMessage {
+	hits?: SearchTextHit[];
+	status?: SearchTextStatus;
+	error?: string;
+}
+
+// Single source for the worker body: the scan runs off the extension host
+// thread so a catastrophic regex can be killed with terminate(). Every failure
+// path reports status "error" - never "ok" with zero hits, which would be
+// indistinguishable from a real "no matches" result.
+const SEARCH_WORKER_SOURCE = `
+const { parentPort, workerData } = require("node:worker_threads");
+try {
+	const regex = workerData.isRegex ? new RegExp(workerData.query, "i") : undefined;
+	// The pattern is compiled once and reused for every line. Global/sticky
+	// regexes keep state in lastIndex, so it is reset per line; with today's
+	// flags ("i") the reset is never needed, but the check keeps the loop
+	// correct if a stateful flag is ever added.
+	const statefulRegex = regex !== undefined && /[gy]/.test(regex.flags);
+	const needle = workerData.isRegex ? undefined : workerData.query.toLowerCase();
+	const testLine = (line) => {
+		if (regex === undefined) {
+			return line.toLowerCase().includes(needle);
+		}
+		if (statefulRegex) {
+			regex.lastIndex = 0;
+		}
+		return regex.test(line);
+	};
+	const hits = [];
+searchLoop:
+	for (const file of workerData.files) {
+		for (let lineIndex = 0; lineIndex < file.lines.length; lineIndex += 1) {
+			const line = file.lines[lineIndex];
+			if (testLine(line)) {
+				hits.push({ path: file.path, lineIndex });
+				if (hits.length >= workerData.maxResults) {
+					break searchLoop;
+				}
+			}
+		}
+	}
+	parentPort.postMessage({ hits, status: "ok" });
+} catch (error) {
+	parentPort.postMessage({
+		hits: [],
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+	});
+}
+`;
+
+function describeWorkerFailure(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 export function searchTextPackageWithTimeout(
@@ -63,57 +123,38 @@ export function searchTextPackageWithTimeout(
 		maxResults: number;
 		timeoutMs?: number;
 		signal?: AbortSignal;
+		/** Test seam: replaces the worker body to simulate a crashing worker. */
+		workerSource?: string;
 	},
 ): Promise<SearchTextBatchResult> {
-	const timeoutMs = options.timeoutMs ?? 2500;
+	const timeoutMs = options.timeoutMs ?? AGENT_SEARCH_TEXT_TIMEOUT_MS;
 	if (options.signal?.aborted) {
 		return Promise.resolve({ hits: [], status: "aborted" });
+	}
+	if (files.length === 0) {
+		return Promise.resolve({ hits: [], status: "ok" });
 	}
 
 	return new Promise((resolve) => {
 		let settled = false;
 		let worker: Worker;
 		try {
-			worker = new Worker(
-				`
-const { parentPort, workerData } = require("node:worker_threads");
-try {
-	const regex = workerData.isRegex ? new RegExp(workerData.query, "i") : undefined;
-	const needle = workerData.isRegex ? undefined : workerData.query.toLowerCase();
-	const hits = [];
-searchLoop:
-	for (const file of workerData.files) {
-		for (let lineIndex = 0; lineIndex < file.lines.length; lineIndex += 1) {
-			const line = file.lines[lineIndex];
-			const matched = regex
-				? (regex.lastIndex = 0, regex.test(line))
-				: line.toLowerCase().includes(needle);
-			if (matched) {
-				hits.push({ path: file.path, lineIndex });
-				if (hits.length >= workerData.maxResults) {
-					break searchLoop;
-				}
-			}
-		}
-	}
-	parentPort.postMessage({ hits, status: "ok" });
-} catch (error) {
-	parentPort.postMessage({ hits: [], status: "ok", error: error instanceof Error ? error.message : String(error) });
-}
-`,
-				{
-					eval: true,
-					workerData: {
-						files,
-						query: options.query,
-						isRegex: options.isRegex,
-						maxResults: options.maxResults,
-					},
-					resourceLimits: { maxOldGenerationSizeMb: 64 },
+			worker = new Worker(options.workerSource ?? SEARCH_WORKER_SOURCE, {
+				eval: true,
+				workerData: {
+					files,
+					query: options.query,
+					isRegex: options.isRegex,
+					maxResults: options.maxResults,
 				},
-			);
-		} catch {
-			resolve({ hits: [], status: "ok" });
+				resourceLimits: { maxOldGenerationSizeMb: 64 },
+			});
+		} catch (error) {
+			resolve({
+				hits: [],
+				status: "error",
+				error: `Search worker could not start: ${describeWorkerFailure(error)}`,
+			});
 			return;
 		}
 
@@ -124,7 +165,7 @@ searchLoop:
 			settled = true;
 			clearTimeout(timer);
 			options.signal?.removeEventListener("abort", onAbort);
-			worker.terminate();
+			void worker.terminate();
 			resolve(result);
 		};
 
@@ -134,14 +175,25 @@ searchLoop:
 			finish({ hits: [], status: "timeout" });
 		}, timeoutMs);
 
-		worker.once("message", (message: SearchTextBatchResult) => {
+		worker.once("message", (message: SearchWorkerMessage) => {
 			finish({
 				hits: message.hits ?? [],
 				status: message.status ?? "ok",
+				error: message.error,
 			});
 		});
-		worker.once("error", () => {
-			finish({ hits: [], status: "ok" });
+		worker.once("error", (error) => {
+			finish({ hits: [], status: "error", error: describeWorkerFailure(error) });
+		});
+		// An OOM kill or explicit exit() emits neither "message" nor "error".
+		// Without this handler the promise would hang until the timeout and be
+		// misreported as a regex timeout.
+		worker.once("exit", (code) => {
+			finish({
+				hits: [],
+				status: "error",
+				error: `Search worker exited unexpectedly (exit code ${code}).`,
+			});
 		});
 	});
 }
@@ -149,8 +201,7 @@ searchLoop:
 export function searchLinesWithTimeout(
 	lines: string[],
 	options: { query: string; isRegex: boolean; timeoutMs?: number },
-): Promise<number[] | "timeout"> {
-	const timeoutMs = options.timeoutMs ?? SEARCH_TIMEOUT_MS;
+): Promise<number[] | "timeout" | "error"> {
 	if (!options.isRegex) {
 		const needle = options.query.toLowerCase();
 		const matches: number[] = [];
@@ -162,65 +213,18 @@ export function searchLinesWithTimeout(
 		return Promise.resolve(matches);
 	}
 
-	return new Promise((resolve) => {
-		let settled = false;
-		let worker: Worker;
-		try {
-			worker = new Worker(
-				`
-const { parentPort, workerData } = require("node:worker_threads");
-try {
-	const regex = new RegExp(workerData.pattern, "i");
-	const matches = [];
-	for (let index = 0; index < workerData.lines.length; index += 1) {
-		regex.lastIndex = 0;
-		if (regex.test(workerData.lines[index])) {
-			matches.push(index);
+	return searchTextPackageWithTimeout([{ path: "", lines }], {
+		query: options.query,
+		isRegex: true,
+		maxResults: Math.max(1, lines.length),
+		timeoutMs: options.timeoutMs ?? SEARCH_LINES_TIMEOUT_MS,
+	}).then((result) => {
+		if (result.status === "timeout") {
+			return "timeout" as const;
 		}
-	}
-	parentPort.postMessage({ matches });
-} catch (error) {
-	parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });
-}
-`,
-				{
-					eval: true,
-					workerData: { lines, pattern: options.query },
-					resourceLimits: { maxOldGenerationSizeMb: 64 },
-				},
-			);
-		} catch {
-			resolve([]);
-			return;
+		if (result.status === "error") {
+			return "error" as const;
 		}
-
-		const timer = setTimeout(() => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			worker.terminate();
-			resolve("timeout");
-		}, timeoutMs);
-
-		worker.once("message", (message: { matches?: number[]; error?: string }) => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			clearTimeout(timer);
-			worker.terminate();
-			resolve(message.error ? [] : (message.matches ?? []));
-		});
-
-		worker.once("error", () => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			clearTimeout(timer);
-			worker.terminate();
-			resolve([]);
-		});
+		return result.hits.map((hit) => hit.lineIndex);
 	});
 }

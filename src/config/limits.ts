@@ -194,13 +194,20 @@ export const CHAT_INPUT_MODEL_CODE_MAX_CHARS = 256;
 export const SAVE_DEBOUNCE_MS = 300;
 
 // ---------------------------------------------------------------------------
-// Regex search timeout
-// Used by: utils/searchTextPure.ts (searchLinesWithTimeout) - upper bound for a
-// single regex evaluation running in a worker thread before it is reported as
-// `timeout`. Callers may override it per call, so this is not a global run
-// deadline.
+// Regex search timeouts
+// Both are worker-thread deadlines (a "timeout" means the worker was killed),
+// not global run deadlines. They are separate values on purpose: they bound
+// different workloads and are not interchangeable.
+// SEARCH_LINES_TIMEOUT_MS - one in-memory buffer (utils/searchTextPure.ts,
+// searchLinesWithTimeout). Small input, so a short deadline is enough.
+// AGENT_SEARCH_TEXT_TIMEOUT_MS - the `search_text` tool: up to
+// AGENT_FIND_FILES_LIMIT files x MAX_SEARCH_FILE_BYTES are scanned in one
+// worker (services/agentTools.ts and the searchTextPackageWithTimeout default),
+// so it needs a larger budget than the single-buffer case.
+// Callers may still override the deadline per call.
 // ---------------------------------------------------------------------------
-export const SEARCH_TIMEOUT_MS = 500;
+export const SEARCH_LINES_TIMEOUT_MS = 500;
+export const AGENT_SEARCH_TEXT_TIMEOUT_MS = 2500;
 
 // ---------------------------------------------------------------------------
 // Agent file discovery limit
