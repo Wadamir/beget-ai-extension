@@ -1,3 +1,16 @@
+/**
+ * Webview <-> extension message protocol for the chat panel.
+ *
+ * Main contents:
+ * - `CHAT_INPUT_LIMITS` - per-field length caps (question, free text, ids, queries, model code).
+ * - `ChatWebviewMessage` - messages the webview sends to the extension host
+ *   (send, session, model, attachment, tool-permission and pending-edit actions).
+ * - `ChatLimits` / `ChatSessionSummary` - payload shapes shared by several messages.
+ * - `ChatToWebviewMessage` - messages the extension host sends to the webview
+ *   (hydrate, streamed chunks, agent status/tools, limits, models, configuration).
+ * - `parseChatWebviewMessage` - single entry point that validates untrusted
+ *   webview input and narrows it to a typed `ChatWebviewMessage` (or `undefined`).
+ */
 import type { ReasoningEffort } from "../../config/settings";
 import type { ChatMode } from "../../chat/chatTypes";
 import type { ChatMessage } from "../../chat/sessionStore";
@@ -16,6 +29,7 @@ import {
 
 export type { ChatMode } from "../../chat/chatTypes";
 
+/** Maximum accepted length for every user-controlled field of an inbound message. */
 export const CHAT_INPUT_LIMITS = {
 	question: DEFAULT_MAX_MESSAGE_CHARS,
 	text: MAX_WEBVIEW_TEXT_CHARS,
@@ -24,6 +38,7 @@ export const CHAT_INPUT_LIMITS = {
 	modelCode: CHAT_INPUT_MODEL_CODE_MAX_CHARS,
 } as const;
 
+/** Union of all messages the chat webview may post to the extension host. */
 export type ChatWebviewMessage =
 	| { type: "ready" }
 	| { type: "send"; request: { question: string; mode: ChatMode } }
@@ -67,6 +82,7 @@ export type ChatLimits = {
 	sessionMaxAgentIterationsOverride?: number;
 };
 
+/** Lightweight session entry rendered in the chat session list. */
 export type ChatSessionSummary = {
 	id: string;
 	title: string;
@@ -74,6 +90,7 @@ export type ChatSessionSummary = {
 	pinned: boolean;
 };
 
+/** Union of all messages the extension host may post to the chat webview. */
 export type ChatToWebviewMessage =
 	| ({
 			type: "hydrate";
@@ -161,14 +178,21 @@ export type ChatToWebviewMessage =
 	| { type: "reasoningEffortSelected"; effort: ReasoningEffort }
 	| { type: "error"; text: string };
 
+/** Type guard for non-null plain objects (candidate message payloads). */
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
+/** Type guard for strings that fit into the given character limit. */
 function isLimitedString(value: unknown, limit: number): value is string {
 	return typeof value === "string" && value.length <= limit;
 }
 
+/**
+ * Validates a raw webview message and converts it into a typed {@link ChatWebviewMessage}.
+ * Unknown types, wrong field types or values above `CHAT_INPUT_LIMITS` are rejected
+ * by returning `undefined`, so callers can safely ignore malformed input.
+ */
 export function parseChatWebviewMessage(raw: unknown): ChatWebviewMessage | undefined {
 	if (!isRecord(raw) || typeof raw.type !== "string") {
 		return undefined;
