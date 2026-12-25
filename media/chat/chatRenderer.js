@@ -859,6 +859,12 @@
                 notice.textContent = t("permissionCommandWarning", "The command runs at the workspace root and is NOT limited by the file access rules: it can read any file the user can read (for example .env) and reach the network. Child environment variables are filtered by an allowlist.");
                 detail.appendChild(notice);
             }
+            if (message.name === "run_command" && message.unlistedBinary) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = t("permissionUnlistedBinaryWarning", "This command runs a binary that is not part of the usual build tool chain and was not verified by the pattern guard. The guard is heuristic only: check the command yourself before allowing it.");
+                detail.appendChild(notice);
+            }
             const actions = document.createElement("div");
             actions.className = "tool-permission-actions";
             const addButton = (label, decision) => {

@@ -2190,9 +2190,16 @@ test("run_command approval card warns about the unrestricted shell", () => {
 	assert.match(ruTranslations.permissionCommandWarning ?? "", /НЕ ограничена/);
 	assert.match(ruTranslations.permissionCommandWarning ?? "", /allowlist/);
 	assert.match(enTranslations.permissionCommandWarning ?? "", /NOT limited/);
+	// The approval is the real gate: the card must not sell the pattern list as one.
+	assert.match(ruTranslations.permissionCommandWarning ?? "", /эвристика/);
+	assert.match(enTranslations.permissionCommandWarning ?? "", /heuristic/);
+	assert.ok(ruTranslations.permissionUnlistedBinaryWarning?.trim());
+	assert.ok(enTranslations.permissionUnlistedBinaryWarning?.trim());
 
 	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
 	assert.match(rendererSource, /permissionCommandWarning/);
+	assert.match(rendererSource, /permissionUnlistedBinaryWarning/);
+	assert.match(rendererSource, /unlistedBinary/);
 	assert.match(rendererSource, /unrestricted_shell/);
 	assert.match(rendererSource, /tool-permission-notice/);
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.38
+
+- Documented the real `run_command` security boundary: explicit approval plus the reduced child environment, not the pattern list, because commands run with `shell: true` and any blocklist is bypassable (`src/services/commandGuardPure.ts` header, `README.md`, `README_RU.md`).
+- Turned the blocklist into labelled rules and closed the known bypasses: `rm -rf /`, `rm -rf $HOME`/`${HOME}`/`~`, `/sbin/mkfs.ext4` and bare `mkfs`, `sudo dd of=/dev/sda` and `> /dev/sda`, the spaced fork bomb, `curl … | sh` / `wget … | sudo bash`, `chmod -R /`, `chown -R /`, and host shutdown/reboot.
+- Fixed the `--force` false positive: `git push --force-with-lease` (in either position) is no longer rejected, while `--force` and `-f` still are.
+- Added `assessCommand`, which splits a script into segments, skips `VAR=value` prefixes and `sudo`/`env`/`time` wrappers, and returns `allow`/`warn`/`block`; `isBlockedCommand` is now a thin wrapper over it.
+- Added a tool-chain binary allowlist: unlisted binaries are still allowed, but the approval card shows a localized warning so the user sees the command is not a routine build step.
+- Wired `assessCommand` into `run_command` so the model receives the block reason, and pass the unlisted-binary hint through the approval broker into the webview renderer.
+- Replaced the remaining narrow credential masking in this path with the shared `maskSecrets`.
+
 ## 2.2.37
 
 - Moved the `run_command` guard, timeout clamping and result formatting into the pure module `services/commandGuardPure.ts` and covered them with tests.

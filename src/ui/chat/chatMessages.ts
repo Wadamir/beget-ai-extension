@@ -107,6 +107,8 @@ export type ChatToWebviewMessage =
 			arguments: string;
 			/** Set when the approved tool is not governed by the file path policies. */
 			notice?: "unrestricted_shell";
+			/** Binary outside the tool-chain allowlist, shown as an extra warning. */
+			unlistedBinary?: string;
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
 	| ({ type: "limitsUpdated" } & ChatLimits)

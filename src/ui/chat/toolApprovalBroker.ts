@@ -1,6 +1,7 @@
 import type { ChatToolCall } from "../../services/begetAi";
 import type { AgentApprovalDecision } from "../../services/agentRunner";
 import { RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
+import { assessCommand } from "../../services/commandGuardPure";
 import type { ChatToWebviewMessage } from "./chatMessages";
 import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
 
@@ -43,6 +44,13 @@ export class ToolApprovalBroker {
 		}
 
 		const requestId = `req_${this.nextRequestSeq++}`;
+		// The command text is an arbitrary shell script and the pattern list in
+		// ./commandGuardPure is only heuristic: tell the user what the guard is and
+		// is not, and flag commands outside the tool-chain allowlist.
+		const assessment =
+			toolName === RUN_COMMAND_TOOL_NAME && typeof args.command === "string"
+				? assessCommand(args.command)
+				: undefined;
 		return await new Promise<AgentApprovalDecision>((resolve) => {
 			this.pendingApprovals.set(requestId, {
 				sessionId,
@@ -58,6 +66,7 @@ export class ToolApprovalBroker {
 				// A shell command is not validated against the file policies: say so
 				// explicitly so the approval is informed.
 				...(toolName === RUN_COMMAND_TOOL_NAME ? { notice: "unrestricted_shell" } : {}),
+				...(assessment?.verdict === "warn" ? { unlistedBinary: assessment.reason } : {}),
 			});
 		});
 	}

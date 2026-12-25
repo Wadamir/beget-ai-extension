@@ -49,11 +49,7 @@ import {
 	normalizeBudgetIncreaseArgs,
 	toToolFailure,
 } from "./agentRunnerPure";
-import {
-	clampCommandTimeout,
-	formatShellCommandResult,
-	isBlockedCommand,
-} from "./commandGuardPure";
+import { assessCommand, clampCommandTimeout, formatShellCommandResult } from "./commandGuardPure";
 import { runShellCommand, buildRestrictedEnv } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
@@ -841,7 +837,7 @@ const runCommand: AgentTool = {
 	spec: {
 		name: "run_command",
 		description:
-			"Run one shell command in the workspace root and return its captured stdout/stderr. Every command requires explicit user approval. Chain related steps with && in a single command (for example `npm run format && npm run lint && npm test`) instead of calling this tool repeatedly.",
+			"Run one shell command in the workspace root and return its captured stdout/stderr. Every command requires explicit user approval; the approval prompt, not the built-in pattern list, is what stops a harmful command, so never treat the guard as permission to run something risky. Chain related steps with && in a single command (for example `npm run format && npm run lint && npm test`) instead of calling this tool repeatedly.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -872,8 +868,13 @@ const runCommand: AgentTool = {
 				content: `Command is too long (maximum ${MAX_AGENT_COMMAND_CHARS} characters).`,
 			};
 		}
-		if (isBlockedCommand(command)) {
-			return { ok: false, content: "Command rejected: it is on the dangerous command list." };
+		// Heuristic pre-check only: the approval prompt is the real security gate.
+		const assessment = assessCommand(command);
+		if (assessment.verdict === "block") {
+			return {
+				ok: false,
+				content: `Command rejected: it matches the dangerous command list (${assessment.reason}).`,
+			};
 		}
 		if (context.workspaceFolder.uri.scheme !== "file") {
 			return { ok: false, content: "Commands can only run inside a local workspace." };
