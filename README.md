@@ -180,10 +180,20 @@ Open **Settings → Extensions → Beget AI** or add values to VS Code `settings
 | `begetAi.agent.confirmEdits`    | `protected`                    | Edit confirmation mode: `never`, `protected`, or `always` |
 | `begetAi.systemPrompt`          | Senior engineer prompt         | Base system instruction for chat requests                 |
 | `begetAi.debugNetwork`          | `false`                        | Log raw Beget AI network chunks                           |
-| `begetAi.maxChatSessions`       | `50`                           | Maximum saved chat sessions (1-500)                       |
-| `begetAi.maxMessagesPerSession` | `300`                          | Maximum retained messages per session                     |
-| `begetAi.maxMessageChars`       | `20000`                        | Maximum retained characters per message                   |
-| `begetAi.maxChatHistoryChars`   | `3000000`                      | Maximum serialized workspace chat history                 |
+| `begetAi.maxChatSessions`       | `100`                          | Maximum automatically saved chat sessions (1-500)         |
+| `begetAi.maxMessagesPerSession` | `200`                          | Maximum retained messages per session                     |
+| `begetAi.maxMessageChars`       | `20000`                        | Maximum retained characters per message (1000-200000)     |
+| `begetAi.maxChatHistoryChars`   | `300000`                       | Maximum serialized chat history size (10000-2000000)      |
+
+#### Chat history retention
+
+Storage pressure is handled by three independent rules, applied in this order:
+
+1. **Session count** (`begetAi.maxChatSessions`) — when more sessions exist than the limit, the oldest unpinned sessions are removed one by one until only the limit remains.
+2. **Per-session messages** (`begetAi.maxMessagesPerSession`) — every session keeps only its newest messages; older ones are dropped when a message is appended.
+3. **Serialized size** (`begetAi.maxChatHistoryChars`) — when the persisted state exceeds the character budget, the oldest unpinned sessions are deleted first, then message histories are halved.
+
+Pinned sessions are never removed automatically by rules 1 and 3, and they are always the last candidates for rule 3's message shrinking (a pinned session is only shortened when nothing else can free enough space, so that saving does not fail). Rule 2 still applies to every session, including pinned ones, because it bounds a single session rather than the number of sessions.
 
 API keys are never read from settings. Run **Beget AI: Set API Key** or use the chat panel's API-key action to save the key in `SecretStorage`.
 

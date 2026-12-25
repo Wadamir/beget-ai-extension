@@ -147,6 +147,29 @@ function killProcessTree(pid: number | undefined, signal: CommandKillSignal): vo
 	}
 }
 
+/** Marker inserted when a captured stream is clipped in the middle. */
+export const STREAM_TRUNCATION_MARKER = "\n…[output clipped]…\n";
+
+/** Share of the cap kept from the start of a stream; the rest keeps the tail. */
+const STREAM_HEAD_SHARE = 0.25;
+
+/**
+ * Appends a chunk to a bounded capture buffer, keeping the head and the tail.
+ *
+ * Command output is not uniform: the head shows what started, the tail holds the
+ * failure. Dropping the tail (the old behaviour) hid the reason a build or a test
+ * run failed, which is the most useful part of the result.
+ */
+export function appendBoundedOutput(current: string, chunk: string, maxChars: number): string {
+	const next = current + chunk;
+	if (next.length <= maxChars) {
+		return next;
+	}
+	const headChars = Math.floor(maxChars * STREAM_HEAD_SHARE);
+	const tailChars = Math.max(0, maxChars - headChars - STREAM_TRUNCATION_MARKER.length);
+	return `${next.slice(0, headChars)}${STREAM_TRUNCATION_MARKER}${tailChars > 0 ? next.slice(-tailChars) : ""}`;
+}
+
 export interface RunShellCommandOptions {
 	command: string;
 	cwd: string;
@@ -176,16 +199,30 @@ export function runShellCommand(options: RunShellCommandOptions): Promise<ShellC
 			windowsHide: true,
 			detached: shouldSpawnDetached(process.platform),
 		});
-		const append = (current: string, chunk: unknown): string =>
-			current.length >= maxChars ? current : current + String(chunk);
+		// `String(chunk)` is deliberately not used here: chunks arrive as Buffers,
+		// and decoding each chunk on its own cuts multi-byte UTF-8 characters that
+		// straddle a chunk boundary. `setEncoding("utf8")` makes the stream
+		// reassemble whole characters before they reach this callback.
+		const append = (current: string, chunk: string): string =>
+			appendBoundedOutput(current, chunk, maxChars);
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
 		let forceKillTimer: NodeJS.Timeout | undefined;
+		let forceFinishTimer: NodeJS.Timeout | undefined;
 		// Graceful stop first, unconditional kill of the tree after the grace period.
 		const terminate = (): void => {
 			killProcessTree(child.pid, "SIGTERM");
 			if (forceKillTimer) {
 				return;
 			}
-			forceKillTimer = setTimeout(() => killProcessTree(child.pid, "SIGKILL"), killGraceMs);
+			forceKillTimer = setTimeout(() => {
+				killProcessTree(child.pid, "SIGKILL");
+				// A grandchild may still hold the stdout/stderr pipes open after the
+				// tree was killed, so `close` never fires. Resolve on our own instead
+				// of leaving the tool call (and the run) waiting forever.
+				forceFinishTimer = setTimeout(() => finish(null), killGraceMs);
+				forceFinishTimer.unref?.();
+			}, killGraceMs);
 			forceKillTimer.unref?.();
 		};
 		const onAbort = (): void => {
@@ -205,7 +242,13 @@ export function runShellCommand(options: RunShellCommandOptions): Promise<ShellC
 			if (forceKillTimer) {
 				clearTimeout(forceKillTimer);
 			}
+			if (forceFinishTimer) {
+				clearTimeout(forceFinishTimer);
+			}
 			signal.removeEventListener("abort", onAbort);
+			// Release the pipes so a leaked grandchild cannot keep the extension host busy.
+			child.stdout?.destroy();
+			child.stderr?.destroy();
 			resolve({ exitCode, stdout, stderr, timedOut, aborted });
 		};
 		child.stdout?.on("data", (chunk) => {

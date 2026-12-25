@@ -27,7 +27,7 @@ import {
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
 } from "../config/limits";
 import { maskSecrets } from "../utils/contextSecurity";
-import { truncateWithUsage } from "../utils/textLimits";
+import { truncateTextKeepingTail } from "../utils/textLimits";
 
 export interface ShellCommandResult {
 	exitCode: number | null;
@@ -226,11 +226,14 @@ export function clampCommandTimeout(input: unknown): number {
 		: DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS;
 }
 
+// Command output keeps its tail: the failure of a build or a test run is printed
+// last, so a head-only cut would hide the only lines that explain the result.
 export function truncateCommandOutput(
 	text: string,
 	limit: number = MAX_AGENT_COMMAND_OUTPUT_CHARS,
 ): { content: string; charsConsumed: number } {
-	return truncateWithUsage(text, limit);
+	const content = truncateTextKeepingTail(text, limit);
+	return { content, charsConsumed: content.length };
 }
 
 // Renders the tool result text fed back to the model for one command run.

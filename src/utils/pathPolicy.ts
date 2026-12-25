@@ -30,15 +30,19 @@ export function resolveEditApprovalReason(options: {
 	return "any";
 }
 
-function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): string {
+// Resolves a path without touching letter case, so the on-disk casing survives.
+function resolveCasePreserving(inputPath: string, platform: NodeJS.Platform): string {
 	if (platform === "win32") {
-		const normalized = inputPath.replace(/[\\/]+/g, "\\");
-		const resolved = path.win32.resolve(normalized);
-		return resolved.toLowerCase();
+		return path.win32.resolve(inputPath.replace(/[\\/]+/g, "\\"));
 	}
-	const normalized = toPosixPath(inputPath);
-	const resolved = path.posix.resolve(normalized);
-	return platform === "darwin" ? resolved.toLowerCase() : resolved;
+	return path.posix.resolve(toPosixPath(inputPath));
+}
+
+// Case-insensitive file systems (Windows, macOS) must compare folded paths, but the
+// folded form must never leak into a result the caller shows to the user or the model.
+function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): string {
+	const resolved = resolveCasePreserving(inputPath, platform);
+	return platform === "win32" || platform === "darwin" ? resolved.toLowerCase() : resolved;
 }
 
 /**
@@ -74,15 +78,28 @@ export function toRealRelativePath(
 	if (!isInsideRealRoot(rootRealPath, targetRealPath, platform)) {
 		return null;
 	}
-	const root = normalizeComparablePath(rootRealPath, platform);
-	const target = normalizeComparablePath(targetRealPath, platform);
-	if (platform === "win32") {
-		if (target === root) {
-			return "";
-		}
-		return toPosixPath(path.win32.relative(root, target));
+	// Containment was decided case-insensitively above; the returned relative path is
+	// sliced from the case-preserving strings so `src/ui/chatView.ts` does not become
+	// `src/ui/chatview.ts` on macOS, where folding is only a comparison detail.
+	const root = resolveCasePreserving(rootRealPath, platform);
+	const target = resolveCasePreserving(targetRealPath, platform);
+	const fold = (value: string) =>
+		platform === "win32" || platform === "darwin" ? value.toLowerCase() : value;
+	const comparableRoot = fold(root);
+	const comparableTarget = fold(target);
+	if (comparableTarget === comparableRoot) {
+		return "";
 	}
-	return path.posix.relative(root, target).replace(/\/+/g, "/");
+	const separator = platform === "win32" ? "\\" : "/";
+	const prefix =
+		comparableRoot === separator
+			? comparableRoot
+			: `${comparableRoot.replace(/[\\/]+$/, "")}${separator}`;
+	if (!comparableTarget.startsWith(prefix)) {
+		return null;
+	}
+	const suffix = target.slice(prefix.length);
+	return platform === "win32" ? toPosixPath(suffix) : suffix.replace(/\/+/g, "/");
 }
 
 export interface ValidateRealTargetOptions {

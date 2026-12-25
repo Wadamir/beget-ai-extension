@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	appendBoundedOutput,
 	buildRestrictedEnv,
 	planProcessTreeKill,
 	runShellCommand,
 	shouldSpawnDetached,
+	STREAM_TRUNCATION_MARKER,
 } from "../services/shellRunner";
 
 function never(): AbortSignal {
@@ -76,6 +78,24 @@ test("buildRestrictedEnv never mutates the source environment", () => {
 	const source = { PATH: "/usr/bin", GITHUB_TOKEN: "secret" };
 	buildRestrictedEnv(source);
 	assert.equal(source.GITHUB_TOKEN, "secret");
+});
+
+// Build and test output puts the failure at the very end, so a clipped capture
+// buffer must keep the tail instead of only the first N characters.
+test("appendBoundedOutput keeps the head and the tail of a clipped stream", () => {
+	const chunk = "0123456789".repeat(100);
+	assert.equal(appendBoundedOutput("abc", "", 100), "abc");
+
+	const clipped = appendBoundedOutput("", chunk, 100);
+	assert.ok(clipped.length <= 100 + STREAM_TRUNCATION_MARKER.length);
+	assert.ok(clipped.startsWith("0"));
+	assert.ok(clipped.includes("…[output clipped]…"));
+	assert.ok(clipped.endsWith("56789"), clipped.slice(-20));
+
+	// Appending after the cap keeps clipping rather than dropping the new tail.
+	const again = appendBoundedOutput(clipped, "TAILMARKER", 100);
+	assert.ok(again.endsWith("TAILMARKER"));
+	assert.ok(again.length <= 100 + STREAM_TRUNCATION_MARKER.length);
 });
 
 test("runShellCommand captures both streams and the exit code", async () => {

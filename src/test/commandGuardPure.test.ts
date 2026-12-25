@@ -112,8 +112,17 @@ test("truncateCommandOutput marks clipped output", () => {
 	assert.equal(short.charsConsumed, 3);
 
 	const long = truncateCommandOutput("abcdef", 3);
-	assert.ok(long.content.startsWith("abc"));
+	assert.ok(long.content.startsWith("a"));
 	assert.ok(long.content.includes("…[truncated]"));
+});
+
+// A failed build or test run reports at the end of stdout, so the tail survives.
+test("truncateCommandOutput keeps the failure at the end of the output", () => {
+	const output = `${"noise\n".repeat(500)}FAIL src/app.test.ts`;
+	const { content } = truncateCommandOutput(output, 200);
+	assert.ok(content.includes("…[truncated]"));
+	assert.ok(content.endsWith("FAIL src/app.test.ts"), content.slice(-40));
+	assert.ok(content.startsWith("noise"));
 });
 
 function result(overrides: Partial<ShellCommandResult> = {}): ShellCommandResult {

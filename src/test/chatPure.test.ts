@@ -650,6 +650,20 @@ test("real-root path helpers reject outside and similar-prefix paths", () => {
 		toRealRelativePath("/Users/Repo", "/users/repo/src/file.ts", "darwin"),
 		"src/file.ts",
 	);
+	// Case folding is a comparison detail only: the returned path must keep the real
+	// on-disk casing, otherwise `list_files` reports `src/ui/chatview.ts`.
+	assert.equal(
+		toRealRelativePath("/Users/xdomus/repo", "/Users/xdomus/repo/src/ui/chatView.ts", "darwin"),
+		"src/ui/chatView.ts",
+	);
+	assert.equal(
+		toRealRelativePath("/Users/Repo", "/users/repo/src/UI/ChatView.ts", "darwin"),
+		"src/UI/ChatView.ts",
+	);
+	assert.equal(
+		toRealRelativePath("C:\\Repo", "c:\\repo\\src\\ChatView.ts", "win32"),
+		"src/ChatView.ts",
+	);
 });
 
 test("validateRealTarget classifies external, sensitive, confirm, and normal targets", () => {
@@ -900,6 +914,9 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 		];
 		// Every glob handed to RelativePattern is recorded to assert the normalization.
 		const relativePatterns: string[] = [];
+		// The search base matters too: a `dir` argument must scope the search itself
+		// instead of being filtered afterwards on a workspace-wide result window.
+		const relativePatternBases: string[] = [];
 		const vscodeStub = {
 			RelativePattern: class {
 				constructor(
@@ -907,6 +924,8 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 					public pattern: string,
 				) {
 					relativePatterns.push(pattern);
+					const fsPath = (base as { fsPath?: string } | undefined)?.fsPath;
+					relativePatternBases.push(fsPath ?? "");
 				}
 			},
 			Uri: {
@@ -938,6 +957,9 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 		const uiResult = await listFiles.execute({ dir: "src//ui/" }, context, {} as never);
 		assert.equal(uiResult.ok, true);
 		assert.match(uiResult.content, /src\/ui\/chatView\.ts/);
+		// `dir` narrows the search root, so a broad glob cannot push the requested
+		// folder out of the result window.
+		assert.equal(relativePatternBases.at(-1), join(root, "src", "ui"));
 
 		const srcResult = await listFiles.execute({ dir: "./src/" }, context, {} as never);
 		assert.equal(srcResult.ok, true);
@@ -1160,6 +1182,19 @@ test("resolveSafeUri validates real workspace symlinks and missing paths", async
 		assert.equal("reason" in notesResult ? notesResult.reason : undefined, "sensitive");
 		const externalResult = await resolveSafeUri("external-link", context, "read", {}, workspaceFs);
 		assert.equal("reason" in externalResult ? externalResult.reason : undefined, "outside");
+		// `skipExistenceCheck` serves enumerated entries, but it must not become a
+		// bypass for the realpath check: the symlink still resolves outside.
+		const lenientExternalResult = await resolveSafeUri(
+			"external-link",
+			context,
+			"read",
+			{ skipExistenceCheck: true },
+			workspaceFs,
+		);
+		assert.equal(
+			"reason" in lenientExternalResult ? lenientExternalResult.reason : undefined,
+			"outside",
+		);
 		const traversalResult = await resolveSafeUri("../outside.txt", context, "read", {}, workspaceFs);
 		assert.equal("reason" in traversalResult ? traversalResult.reason : undefined, "outside");
 		const missingResult = await resolveSafeUri("missing.txt", context, "read", {}, workspaceFs);

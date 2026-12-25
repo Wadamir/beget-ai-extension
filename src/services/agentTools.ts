@@ -297,13 +297,10 @@ export async function resolveSafeUri(
 	) {
 		return { ok: false, reason: "sensitive" };
 	}
-	if (options.skipExistenceCheck) {
-		return {
-			ok: true,
-			uri: resolvedUri,
-			relPath: resolvedRelPath,
-		};
-	}
+	// Lenient mode still runs the realpath check below: `skipExistenceCheck` is used
+	// for paths that were just enumerated (list_files, search_text) and must not
+	// become a way to reach a symlink that points outside the workspace.
+	const lenient = options.skipExistenceCheck === true;
 	let realUri = resolvedUri;
 	let canonicalRelPath = resolvedRelPath;
 	if (resolvedUri.scheme === "file") {
@@ -344,7 +341,14 @@ export async function resolveSafeUri(
 				error && typeof error === "object" && "code" in error
 					? String((error as { code?: unknown }).code)
 					: "";
-			return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "denied" };
+			// In lenient mode a failed realpath only means the entry vanished between
+			// the directory scan and now: keep the logical path instead of failing.
+			if (!lenient) {
+				return {
+					ok: false,
+					reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "denied",
+				};
+			}
 		}
 	}
 	if (initialClassification === "confirm" || resolvedClassification === "confirm") {
@@ -578,10 +582,17 @@ const listFiles: AgentTool = {
 		if (!globResult.ok) {
 			return { ok: false, content: globResult.content };
 		}
+		// The directory scopes the search itself: filtering after `limit * 4` matches
+		// would drop the requested folder when a broad glob fills the window first.
+		const searchBase = dir
+			? uriJoinWorkspace(context.workspaceFolder.uri, dir)
+			: context.workspaceFolder.uri;
+		// A scoped search is already narrowed by the pattern, so it needs less slack
+		// than a workspace-wide one where the excluded-glob filter eats matches.
 		const uris = await vscode.workspace.findFiles(
-			new vscode.RelativePattern(context.workspaceFolder, globResult.glob),
+			new vscode.RelativePattern(searchBase, globResult.glob),
 			EXCLUDED_WORKSPACE_GLOB,
-			limit * 4,
+			dir ? limit * 2 : limit * 4,
 		);
 		const files: string[] = [];
 		const seenFiles = new Set<string>();

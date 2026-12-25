@@ -9,6 +9,11 @@ import {
 	getMaxMessagesPerSession,
 } from "../config/settings";
 import type { AgentStep, ChatMessageMetadata } from "./chatTypes";
+import {
+	pickSessionToEvict,
+	pickSessionToShrink,
+	selectSessionIdsToDrop,
+} from "./sessionRetentionPure";
 import { trimAgentStepsForStorage } from "../utils/chatMetadataPure";
 import {
 	MAX_AGENT_ITERATIONS_SETTING,
@@ -398,7 +403,9 @@ export class SessionStore implements vscode.Disposable {
 			}
 		}
 		const sortedSessions = [...uniqueSessions.values()].sort((a, b) => b.updatedAt - a.updatedAt);
-		const trimmedSessions = sortedSessions.slice(0, this.maxSessions);
+		// Pinned sessions survive load-time rotation; only unpinned overflow is dropped.
+		const droppedIds = new Set(selectSessionIdsToDrop(sortedSessions, this.maxSessions));
+		const trimmedSessions = sortedSessions.filter((session) => !droppedIds.has(session.id));
 
 		const activeSessionId =
 			typeof candidate.activeSessionId === "string" &&
@@ -465,27 +472,27 @@ export class SessionStore implements vscode.Disposable {
 
 	private enforceStateBudget(): void {
 		let serializedLength = JSON.stringify(this.state).length;
+		// Deletion order comes from the shared retention rule: unpinned sessions
+		// first, pinned ones only when nothing else is left to shrink.
 		while (this.state.sessions.length > 1 && serializedLength > this.maxStateChars) {
-			const oldest = [...this.state.sessions].sort((a, b) => a.updatedAt - b.updatedAt)[0];
-			this.state.sessions = this.state.sessions.filter((session) => session.id !== oldest.id);
-			if (this.state.activeSessionId === oldest.id) {
+			const victimId = pickSessionToEvict(this.state.sessions);
+			if (victimId === undefined) {
+				break;
+			}
+			this.state.sessions = this.state.sessions.filter((session) => session.id !== victimId);
+			if (this.state.activeSessionId === victimId) {
 				this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
 			}
 			serializedLength = JSON.stringify(this.state).length;
 		}
 
 		while (serializedLength > this.maxStateChars) {
-			let removed = false;
-			for (const session of this.state.sessions) {
-				if (session.messages.length > 1) {
-					session.messages.splice(0, Math.ceil(session.messages.length / 2));
-					removed = true;
-					break;
-				}
-			}
-			if (!removed) {
+			const shrinkId = pickSessionToShrink(this.state.sessions);
+			const session = shrinkId ? this.state.sessions.find((item) => item.id === shrinkId) : undefined;
+			if (!session) {
 				break;
 			}
+			session.messages.splice(0, Math.ceil(session.messages.length / 2));
 			serializedLength = JSON.stringify(this.state).length;
 		}
 	}
@@ -494,8 +501,11 @@ export class SessionStore implements vscode.Disposable {
 		if (this.state.sessions.length <= this.maxSessions) {
 			return;
 		}
-		const sorted = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-		this.state.sessions = sorted.slice(0, this.maxSessions);
+		const droppedIds = new Set(selectSessionIdsToDrop(this.state.sessions, this.maxSessions));
+		if (droppedIds.size === 0) {
+			return;
+		}
+		this.state.sessions = this.state.sessions.filter((session) => !droppedIds.has(session.id));
 		if (!this.state.sessions.some((session) => session.id === this.state.activeSessionId)) {
 			this.state.activeSessionId = this.getMostRecentSession()?.id ?? null;
 		}

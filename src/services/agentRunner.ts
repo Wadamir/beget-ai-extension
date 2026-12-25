@@ -52,6 +52,7 @@ import {
 	normalizeBudgetIncreaseArgs,
 	normalizeCacheKey,
 	registerExpectedEdit,
+	RUN_COMMAND_TOOL_NAME,
 	shouldOfferLimitEscalation,
 	shouldRetryFinalWithoutTools,
 	toToolFailure,
@@ -247,9 +248,24 @@ const reactToEditOutcome: ToolEffect = async (state, args, toolResult) => {
 	}
 };
 
+// A shell command can run formatters, code generators or git operations, so a
+// successful run makes every cached read stale for exactly the same reason a
+// write does. Commands are also the main way the tree changes behind our back
+// without a matching editor change event.
+const reactToCommandOutcome: ToolEffect = async (state, _args, toolResult) => {
+	if (!toolResult.ok) {
+		return;
+	}
+	state.readCache.clear();
+	// The run may have rewritten files the user attached as context: offering
+	// their pre-run text back as "the user's edits" would be wrong.
+	state.context.initialContextPaths.clear();
+};
+
 // Per-tool post-processing table; unmapped tools need no extra handling.
 const TOOL_EFFECTS: Readonly<Record<string, ToolEffect | undefined>> = {
 	[WRITE_TOOL_NAME]: reactToEditOutcome,
+	[RUN_COMMAND_TOOL_NAME]: reactToCommandOutcome,
 	read_file: recordReadFile,
 };
 
