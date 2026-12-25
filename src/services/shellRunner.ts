@@ -11,6 +11,9 @@
  *   no process groups.
  * - Escalates from a graceful `SIGTERM` to a forced `SIGKILL` after
  *   `COMMAND_KILL_GRACE_MS`, so a stuck command cannot outlive the run.
+ * - Builds a reduced child environment (`buildRestrictedEnv`): only an allowlist
+ *   of tool-chain variables is forwarded, so one command cannot read CI tokens,
+ *   API keys or other secrets that live in the extension host environment.
  *
  * This module deliberately has no `vscode` dependency so it can be unit tested
  * with node:test.
@@ -42,6 +45,92 @@ export function shouldSpawnDetached(platform: NodeJS.Platform): boolean {
 	return platform !== "win32";
 }
 
+// Variables a shell tool chain genuinely needs: interpreter lookup, temp files,
+// locale and the Windows system paths. Everything else is dropped by default.
+const ENV_ALLOWED_KEYS = new Set([
+	"PATH",
+	"Path",
+	"HOME",
+	"PWD",
+	"OLDPWD",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"SHLVL",
+	"TERM",
+	"TMPDIR",
+	"TMP",
+	"TEMP",
+	"LANG",
+	"LANGUAGE",
+	"EDITOR",
+	"PAGER",
+	"CI",
+	"SystemRoot",
+	"SystemDrive",
+	"windir",
+	"ComSpec",
+	"PATHEXT",
+	"OS",
+	"NUMBER_OF_PROCESSORS",
+	"PROCESSOR_ARCHITECTURE",
+	"USERPROFILE",
+	"HOMEDRIVE",
+	"HOMEPATH",
+	"APPDATA",
+	"LOCALAPPDATA",
+	"PROGRAMDATA",
+	"ProgramFiles",
+	"ProgramFiles(x86)",
+	"ProgramW6432",
+	"CommonProgramFiles",
+	"NODE_ENV",
+]);
+
+// npm passes its configuration (registry, proxy) through these variables.
+const ENV_ALLOWED_PREFIXES = ["LC_", "npm_config_"];
+
+// Even an allowlisted variable is dropped when its name looks like a credential:
+// `npm_config_//registry.npmjs.org/:_authToken` arrives through the prefix above.
+const SECRET_ENV_KEY =
+	/(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY$|^KEY$|AUTH|SESSION|COOKIE|CERT|SALT)/i;
+
+export interface RestrictedEnv {
+	/** Environment handed to the child process. */
+	env: NodeJS.ProcessEnv;
+	/** Non-allowlisted inherited variables that were not forwarded. */
+	omittedKeys: string[];
+	/** Allowlisted variables dropped because their name looks like a secret. */
+	droppedSecretKeys: string[];
+}
+
+// Builds the child environment: allowlist first, then a secret-name filter.
+// Without this a single `printenv`/`env` call would leak every secret the
+// extension host inherited (CI tokens, cloud keys), and `maskGitCredentials`
+// would not catch them.
+export function buildRestrictedEnv(source: NodeJS.ProcessEnv = process.env): RestrictedEnv {
+	const env: NodeJS.ProcessEnv = {};
+	const omittedKeys: string[] = [];
+	const droppedSecretKeys: string[] = [];
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined) {
+			continue;
+		}
+		const allowlisted =
+			ENV_ALLOWED_KEYS.has(key) || ENV_ALLOWED_PREFIXES.some((prefix) => key.startsWith(prefix));
+		if (!allowlisted) {
+			omittedKeys.push(key);
+			continue;
+		}
+		if (SECRET_ENV_KEY.test(key)) {
+			droppedSecretKeys.push(key);
+			continue;
+		}
+		env[key] = value;
+	}
+	return { env, omittedKeys: omittedKeys.sort(), droppedSecretKeys: droppedSecretKeys.sort() };
+}
+
 function killProcessTree(pid: number | undefined, signal: CommandKillSignal): void {
 	if (pid === undefined) {
 		return;
@@ -65,11 +154,14 @@ export interface RunShellCommandOptions {
 	signal: AbortSignal;
 	/** Overrides `COMMAND_KILL_GRACE_MS`; used by tests to shorten the escalation. */
 	killGraceMs?: number;
+	/** Child environment; defaults to `buildRestrictedEnv().env`, never `process.env`. */
+	env?: NodeJS.ProcessEnv;
 }
 
 export function runShellCommand(options: RunShellCommandOptions): Promise<ShellCommandResult> {
 	const { command, cwd, timeoutMs, signal } = options;
 	const killGraceMs = options.killGraceMs ?? COMMAND_KILL_GRACE_MS;
+	const env = options.env ?? buildRestrictedEnv().env;
 	return new Promise<ShellCommandResult>((resolve) => {
 		let stdout = "";
 		let stderr = "";
@@ -80,7 +172,7 @@ export function runShellCommand(options: RunShellCommandOptions): Promise<ShellC
 		const child = spawn(command, {
 			cwd,
 			shell: true,
-			env: process.env,
+			env,
 			windowsHide: true,
 			detached: shouldSpawnDetached(process.platform),
 		});

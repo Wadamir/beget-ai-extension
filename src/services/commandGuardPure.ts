@@ -10,7 +10,7 @@ import {
 	MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
 } from "../config/limits";
-import { maskGitCredentials } from "../utils/contextSecurity";
+import { maskSecrets } from "../utils/contextSecurity";
 
 export interface ShellCommandResult {
 	exitCode: number | null;
@@ -61,7 +61,7 @@ export function formatShellCommandResult(
 	result: ShellCommandResult,
 	timeoutSeconds: number,
 ): { content: string; charsConsumed: number } {
-	const maskedCommand = maskGitCredentials(command);
+	const maskedCommand = maskSecrets(command);
 	const sections = [
 		`$ ${maskedCommand}`,
 		result.aborted
@@ -70,10 +70,10 @@ export function formatShellCommandResult(
 				? `status: timed out after ${timeoutSeconds}s`
 				: `status: exit code ${result.exitCode ?? "unknown"}`,
 	];
-	// Captured streams are masked as well: `git remote -v` and similar commands
-	// echo credentials back, and that output is fed straight to the model.
-	const stdout = maskGitCredentials(result.stdout).trim();
-	const stderr = maskGitCredentials(result.stderr).trim();
+	// Captured streams are masked as well: `git remote -v`, `cat .env` and
+	// `printenv` echo credentials back, and that output is fed straight to the model.
+	const stdout = maskSecrets(result.stdout).trim();
+	const stderr = maskSecrets(result.stderr).trim();
 	if (stdout) {
 		sections.push("stdout:", stdout);
 	}

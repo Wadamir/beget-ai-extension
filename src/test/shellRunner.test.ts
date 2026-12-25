@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planProcessTreeKill, runShellCommand, shouldSpawnDetached } from "../services/shellRunner";
+import {
+	buildRestrictedEnv,
+	planProcessTreeKill,
+	runShellCommand,
+	shouldSpawnDetached,
+} from "../services/shellRunner";
 
 function never(): AbortSignal {
 	return new AbortController().signal;
@@ -22,6 +27,55 @@ test("planProcessTreeKill uses taskkill /T on Windows", () => {
 		taskkillArgs: ["/pid", "4321", "/T", "/F"],
 	});
 	assert.equal(shouldSpawnDetached("win32"), false);
+});
+
+// `run_command` bypasses the file policies, so the child environment must not
+// carry the extension host secrets: one `printenv` would paste them into the chat.
+test("buildRestrictedEnv forwards the allowlist and drops secrets", () => {
+	const { env, omittedKeys, droppedSecretKeys } = buildRestrictedEnv({
+		PATH: "/usr/bin",
+		HOME: "/home/user",
+		LANG: "en_US.UTF-8",
+		LC_ALL: "en_US.UTF-8",
+		npm_config_registry: "https://registry.npmjs.org/",
+		GITHUB_TOKEN: "ghp_secret",
+		AWS_SECRET_ACCESS_KEY: "aws-secret",
+		OPENAI_API_KEY: "sk-secret",
+		SOME_UNKNOWN_VARIABLE: "value",
+	});
+
+	assert.equal(env.PATH, "/usr/bin");
+	assert.equal(env.HOME, "/home/user");
+	assert.equal(env.LANG, "en_US.UTF-8");
+	assert.equal(env.LC_ALL, "en_US.UTF-8");
+	assert.equal(env.npm_config_registry, "https://registry.npmjs.org/");
+
+	assert.equal(env.GITHUB_TOKEN, undefined);
+	assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+	assert.equal(env.OPENAI_API_KEY, undefined);
+	assert.equal(env.SOME_UNKNOWN_VARIABLE, undefined);
+
+	assert.ok(omittedKeys.includes("SOME_UNKNOWN_VARIABLE"));
+	assert.ok(!omittedKeys.includes("PATH"));
+	assert.deepEqual(droppedSecretKeys, []);
+});
+
+test("buildRestrictedEnv drops allowlisted keys that look like credentials", () => {
+	const { env, droppedSecretKeys } = buildRestrictedEnv({
+		PATH: "/usr/bin",
+		"npm_config_//registry.npmjs.org/:_authToken": "npm-secret",
+		ABC_TOKEN: "value",
+	});
+
+	assert.equal(env.PATH, "/usr/bin");
+	assert.equal(env["npm_config_//registry.npmjs.org/:_authToken"], undefined);
+	assert.deepEqual(droppedSecretKeys, ["npm_config_//registry.npmjs.org/:_authToken"]);
+});
+
+test("buildRestrictedEnv never mutates the source environment", () => {
+	const source = { PATH: "/usr/bin", GITHUB_TOKEN: "secret" };
+	buildRestrictedEnv(source);
+	assert.equal(source.GITHUB_TOKEN, "secret");
 });
 
 test("runShellCommand captures both streams and the exit code", async () => {

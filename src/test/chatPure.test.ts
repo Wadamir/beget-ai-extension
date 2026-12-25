@@ -2152,6 +2152,26 @@ test("create permission reason is localized and edit paths are normalized", () =
 	assert.match(rendererSource, /permissionReasonCreate/);
 });
 
+// `run_command` is not covered by the file policies, the approval card must say so.
+test("run_command approval card warns about the unrestricted shell", () => {
+	assert.ok(ruTranslations.permissionCommandWarning?.trim());
+	assert.ok(enTranslations.permissionCommandWarning?.trim());
+	assert.match(ruTranslations.permissionCommandWarning ?? "", /НЕ ограничена/);
+	assert.match(ruTranslations.permissionCommandWarning ?? "", /allowlist/);
+	assert.match(enTranslations.permissionCommandWarning ?? "", /NOT limited/);
+
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(rendererSource, /permissionCommandWarning/);
+	assert.match(rendererSource, /unrestricted_shell/);
+	assert.match(rendererSource, /tool-permission-notice/);
+
+	const brokerSource = readFileSync("src/ui/chat/toolApprovalBroker.ts", "utf8");
+	assert.match(brokerSource, /unrestricted_shell/);
+
+	const cssSource = readFileSync("media/chat/chat.css", "utf8");
+	assert.match(cssSource, /\.tool-permission-notice/);
+});
+
 test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
 	assert.equal(estimateTextTokens("abcd"), 1);
 	assert.equal(estimateTextTokens("ab cd"), 2);

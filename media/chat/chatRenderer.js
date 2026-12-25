@@ -853,6 +853,12 @@
             } else {
                 detail.textContent = String(message.path || "");
             }
+            if (message.name === "run_command" && message.notice === "unrestricted_shell") {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = t("permissionCommandWarning", "The command runs at the workspace root and is NOT limited by the file access rules: it can read any file the user can read (for example .env) and reach the network. Child environment variables are filtered by an allowlist.");
+                detail.appendChild(notice);
+            }
             const actions = document.createElement("div");
             actions.className = "tool-permission-actions";
             const addButton = (label, decision) => {

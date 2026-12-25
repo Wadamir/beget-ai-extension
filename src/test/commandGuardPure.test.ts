@@ -121,3 +121,41 @@ test("formatShellCommandResult masks credentials in captured streams", () => {
 	assert.ok(!errStream.content.includes("user:secret@"));
 	assert.ok(errStream.content.includes("//***@"));
 });
+
+// `printenv`, `cat .env` and failing HTTP clients echo bare secrets back.
+test("formatShellCommandResult masks secrets that are not part of a URL", () => {
+	const printed = formatShellCommandResult(
+		"printenv",
+		result({
+			stdout: [
+				"PATH=/usr/bin",
+				"GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuv",
+				"API_KEY=super-secret-value",
+				"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+				"DB_PASSWORD=hunter2hunter2",
+			].join("\n"),
+		}),
+		30,
+	);
+	assert.ok(printed.content.includes("PATH=/usr/bin"));
+	assert.ok(!printed.content.includes("ghp_abcdefghijklmnopqrstuv"));
+	assert.ok(!printed.content.includes("super-secret-value"));
+	assert.ok(!printed.content.includes("AKIAIOSFODNN7EXAMPLE"));
+	assert.ok(!printed.content.includes("hunter2hunter2"));
+
+	const fromEnvFile = formatShellCommandResult(
+		"cat .env",
+		result({ stdout: "OPENAI_API_KEY=sk-proj-1234567890abcdef\nPORT=3000" }),
+		30,
+	);
+	assert.ok(!fromEnvFile.content.includes("sk-proj-1234567890abcdef"));
+	assert.ok(fromEnvFile.content.includes("PORT=3000"));
+
+	const failed = formatShellCommandResult(
+		"curl -sS https://example.com",
+		result({ exitCode: 22, stderr: "rejected: Authorization: Bearer abcdef0123456789abcdef" }),
+		30,
+	);
+	assert.ok(!failed.content.includes("abcdef0123456789abcdef"));
+	assert.ok(failed.content.includes("***"));
+});

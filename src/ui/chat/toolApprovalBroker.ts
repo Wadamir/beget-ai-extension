@@ -1,5 +1,6 @@
 import type { ChatToolCall } from "../../services/begetAi";
 import type { AgentApprovalDecision } from "../../services/agentRunner";
+import { RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
 import type { ChatToWebviewMessage } from "./chatMessages";
 import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
 
@@ -54,6 +55,9 @@ export class ToolApprovalBroker {
 				name: toolName,
 				path: relPath,
 				arguments: call.function.arguments,
+				// A shell command is not validated against the file policies: say so
+				// explicitly so the approval is informed.
+				...(toolName === RUN_COMMAND_TOOL_NAME ? { notice: "unrestricted_shell" } : {}),
 			});
 		});
 	}

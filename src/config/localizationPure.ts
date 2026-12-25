@@ -57,6 +57,8 @@ export const ruTranslations = {
 	permissionTitle: "Разрешение",
 	permissionReasonCreate: "Создание нового файла",
 	permissionReasonLabel: "Причина",
+	permissionCommandWarning:
+		"Команда выполняется в корне workspace и НЕ ограничена правилами доступа к файлам: она может прочитать любой доступный пользователю файл (например .env) и выйти в сеть. Переменные окружения дочернего процесса отфильтрованы по allowlist.",
 	budgetIncreaseDetail: "Увеличить на",
 	budgetIncreaseIterations: "итераций",
 	budgetIncreaseTokens: "токенов",
@@ -175,6 +177,8 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 	permissionTitle: "Permission",
 	permissionReasonCreate: "Creating a new file",
 	permissionReasonLabel: "Reason",
+	permissionCommandWarning:
+		"The command runs at the workspace root and is NOT limited by the file access rules: it can read any file the user can read (for example .env) and reach the network. Child process environment variables are filtered by an allowlist.",
 	budgetIncreaseDetail: "Increase by",
 	budgetIncreaseIterations: "iterations",
 	budgetIncreaseTokens: "tokens",

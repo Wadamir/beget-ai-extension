@@ -797,6 +797,17 @@ button.secondary {
     overflow-wrap: anywhere;
 }
 
+/* `run_command` approval: the command bypasses the file access rules. */
+.tool-permission-notice {
+    margin-top: 6px;
+    padding: 5px 7px;
+    border-left: 3px solid var(--vscode-editorWarning-foreground, #d18616);
+    border-radius: 3px;
+    color: var(--vscode-editorWarning-foreground, #d18616);
+    background: var(--vscode-inputValidation-warningBackground, transparent);
+    overflow-wrap: anywhere;
+}
+
 .tool-permission-diff {
     max-height: 220px;
     overflow: auto;

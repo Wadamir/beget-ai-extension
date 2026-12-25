@@ -40,6 +40,27 @@ export function maskGitCredentials(text: string): string {
 	return text.replace(/\/\/(?:[A-Za-z0-9._-]{16,}|[^/@\s]+:[^@\s]+)@/g, "//***@");
 }
 
+// `NAME=value` / `NAME: value` assignments whose name looks like a credential.
+const SECRET_ASSIGNMENT =
+	/\b([A-Za-z0-9_.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL|AUTH)[A-Za-z0-9_.-]*)(\s*[:=]\s*)("?)([^\s"',;]{4,})\3/gi;
+// Well-known token shapes (GitHub, OpenAI, AWS, Slack).
+const KNOWN_SECRET_TOKEN =
+	/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g;
+// Authorization header values echoed by curl or a failing HTTP client.
+const AUTH_HEADER = /\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi;
+
+/**
+ * Masks credentials that are not part of a URL: chapter used for command output
+ * and log lines, where `printenv`, `cat .env` or a failing request echo secrets.
+ * `maskGitCredentials` stays the narrower URL-only variant.
+ */
+export function maskSecrets(text: string): string {
+	return maskGitCredentials(text)
+		.replace(AUTH_HEADER, (_match, scheme: string) => `${scheme} ***`)
+		.replace(KNOWN_SECRET_TOKEN, "***")
+		.replace(SECRET_ASSIGNMENT, (_match, key: string, separator: string) => `${key}${separator}***`);
+}
+
 export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRule[] {
 	const normalizedBase = normalizeContextPath(baseDir, true);
 	const rules: GitIgnoreRule[] = [];

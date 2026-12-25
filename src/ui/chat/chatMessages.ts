@@ -105,6 +105,8 @@ export type ChatToWebviewMessage =
 			name: string;
 			path?: string;
 			arguments: string;
+			/** Set when the approved tool is not governed by the file path policies. */
+			notice?: "unrestricted_shell";
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
 	| ({ type: "limitsUpdated" } & ChatLimits)

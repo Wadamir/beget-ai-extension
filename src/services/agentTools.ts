@@ -28,6 +28,7 @@ import {
 	isIgnoredByGitIgnore,
 	isSensitiveContextPath,
 	maskGitCredentials,
+	maskSecrets,
 } from "../utils/contextSecurity";
 import {
 	classifyPath,
@@ -54,7 +55,7 @@ import {
 	formatShellCommandResult,
 	isBlockedCommand,
 } from "./commandGuardPure";
-import { runShellCommand } from "./shellRunner";
+import { runShellCommand, buildRestrictedEnv } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
 	decodeSearchableText,
@@ -878,13 +879,19 @@ const runCommand: AgentTool = {
 		if (context.workspaceFolder.uri.scheme !== "file") {
 			return { ok: false, content: "Commands can only run inside a local workspace." };
 		}
-		context.log(`run_command: ${maskGitCredentials(command)}`);
+		const { env, omittedKeys } = buildRestrictedEnv();
+		// The run is not governed by the file policies: log that the inherited
+		// environment was reduced so the gap is visible in the output channel.
+		context.log(
+			`run_command: ${maskSecrets(command)} (env: allowlist, ${omittedKeys.length} variable(s) withheld)`,
+		);
 		const timeoutSeconds = clampCommandTimeout(args.timeoutSeconds);
 		const result = await runShellCommand({
 			command,
 			cwd: context.workspaceFolder.uri.fsPath,
 			timeoutMs: timeoutSeconds * 1000,
 			signal: context.signal,
+			env,
 		});
 		return {
 			ok: !result.aborted && !result.timedOut && result.exitCode === 0,
