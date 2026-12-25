@@ -730,17 +730,27 @@ function loadAgentToolsForTest(
 	return (module.exports as typeof import("../services/agentTools")).AGENT_TOOLS;
 }
 
+type PendingEditsTrackerLike = {
+	setEdit(
+		relPath: string,
+		uri: vscode.Uri,
+		originalContent: string,
+		proposedContent: string,
+		created?: boolean,
+	): { proposedContent: string; originalContent: string } | undefined;
+	applyWithTracking(
+		uri: vscode.Uri,
+		relPath: string,
+		newContent: string,
+	): Promise<{ proposedContent: string; originalContent: string } | undefined>;
+	get(relPath: string): { proposedContent: string; originalContent: string } | undefined;
+	getAll(): { relPath: string }[];
+	discard(relPath: string): void;
+	revert(relPath?: string): Promise<boolean>;
+};
+
 function loadPendingEditsForTest(vscodeStub: Record<string, unknown>): {
-	AgentEditTracker: new () => {
-		setEdit(
-			relPath: string,
-			uri: vscode.Uri,
-			originalContent: string,
-			proposedContent: string,
-			created?: boolean,
-		): unknown;
-		revert(relPath?: string): Promise<boolean>;
-	};
+	AgentEditTracker: new () => PendingEditsTrackerLike;
 } {
 	const sourcePath = join(__dirname, "../agent/pendingEdits.js");
 	const source = readFileSync(sourcePath, "utf8");
@@ -761,18 +771,7 @@ function loadPendingEditsForTest(vscodeStub: Record<string, unknown>): {
 		console,
 		Buffer,
 	});
-	return module.exports as {
-		AgentEditTracker: new () => {
-			setEdit(
-				relPath: string,
-				uri: vscode.Uri,
-				originalContent: string,
-				proposedContent: string,
-				created?: boolean,
-			): unknown;
-			revert(relPath?: string): Promise<boolean>;
-		};
-	};
+	return module.exports as { AgentEditTracker: new () => PendingEditsTrackerLike };
 }
 
 test("list_files normalizes dir and rejects outside paths", async () => {
@@ -1561,6 +1560,108 @@ test("applyWithTracking rejects dirty buffers and saves successful edits", () =>
 	assert.match(source, /reason: "dirty"/);
 	assert.match(source, /const saved = await document\.save\(\)/);
 	assert.match(source, /if \(!saved\)/);
+	// The record must be committed only after the content reached the disk.
+	const applySource = source.slice(source.indexOf("async applyWithTracking("));
+	const saveIndex = applySource.indexOf("const saved = await document.save()");
+	const commitIndex = applySource.indexOf("this.edits.set(relPath, edit);");
+	assert.ok(saveIndex >= 0 && commitIndex > saveIndex, "record must be committed after save");
+	assert.doesNotMatch(
+		applySource.slice(0, saveIndex),
+		/this\.edits\.set\(relPath, edit\)/,
+		"applyWithTracking must not commit the record before the save",
+	);
+});
+
+test("applyWithTracking keeps no fictitious record when saving fails", async () => {
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	const targetUri = uriFile("/virtual/file.ts");
+
+	const createHarness = (saveResults: boolean[]) => {
+		const state = { text: "original", disk: "original", saves: 0 };
+		const document = {
+			uri: targetUri,
+			get isDirty() {
+				return state.text !== state.disk;
+			},
+			getText: () => state.text,
+			positionAt: (offset: number) => ({ offset }),
+			save: async () => {
+				const result = saveResults[state.saves] ?? false;
+				state.saves += 1;
+				if (result) {
+					state.disk = state.text;
+				}
+				return result;
+			},
+		};
+		let pendingReplace: { text: string } | undefined;
+		const vscodeStub = {
+			Range: class {
+				constructor(
+					public start: unknown,
+					public end: unknown,
+				) {}
+			},
+			WorkspaceEdit: class {
+				replace(_uri: unknown, _range: unknown, text: string) {
+					pendingReplace = { text };
+				}
+			},
+			workspace: {
+				textDocuments: [document],
+				openTextDocument: async () => document,
+				applyEdit: async () => {
+					if (!pendingReplace) {
+						return false;
+					}
+					state.text = pendingReplace.text;
+					pendingReplace = undefined;
+					return true;
+				},
+				fs: { delete: async () => {}, readFile: async () => Buffer.from(state.disk, "utf8") },
+			},
+		};
+		const { AgentEditTracker } = loadPendingEditsForTest(vscodeStub);
+		return { tracker: new AgentEditTracker(), state };
+	};
+
+	// No previous record: a failed save must not leave anything behind.
+	const fresh = createHarness([false, false]);
+	await assert.rejects(fresh.tracker.applyWithTracking(targetUri as never, "file.ts", "next"), {
+		message: /Could not save edit to file\.ts\./,
+	});
+	assert.equal((await fresh.tracker.getAll()).length, 0);
+	assert.equal(fresh.state.text, "original");
+	assert.equal(fresh.state.disk, "original");
+
+	// Failed rollback save as well: the store still must stay clean.
+	const brokenRollback = createHarness([false, false, false]);
+	await assert.rejects(
+		brokenRollback.tracker.applyWithTracking(targetUri as never, "file.ts", "next"),
+	);
+	assert.equal(brokenRollback.tracker.get("file.ts"), undefined);
+
+	// Existing record: the previous entry is restored, not overwritten by the failed one.
+	const withPrevious = createHarness([false, false]);
+	withPrevious.tracker.setEdit("file.ts", targetUri as never, "original", "previous proposal");
+	await assert.rejects(
+		withPrevious.tracker.applyWithTracking(targetUri as never, "file.ts", "next"),
+	);
+	assert.equal(withPrevious.tracker.get("file.ts")?.proposedContent, "previous proposal");
+	assert.equal(withPrevious.state.disk, "original");
+
+	// Success path still commits the record and writes the content.
+	const success = createHarness([true]);
+	const committed = await success.tracker.applyWithTracking(targetUri as never, "file.ts", "next");
+	assert.equal(committed?.proposedContent, "next");
+	assert.equal(success.tracker.get("file.ts")?.proposedContent, "next");
+	assert.equal(success.tracker.get("file.ts")?.originalContent, "original");
+	assert.equal(success.state.disk, "next");
 });
 
 test("countLineChanges trims unchanged boundaries and counts LCS changes", () => {

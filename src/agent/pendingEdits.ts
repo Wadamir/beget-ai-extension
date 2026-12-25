@@ -31,9 +31,25 @@ export class AgentEditTracker {
 		proposedContent: string,
 		created = false,
 	): PendingFileEdit {
+		const edit = this.buildEdit(relPath, uri, originalContent, proposedContent, created);
+		this.edits.set(relPath, edit);
+		return edit;
+	}
+
+	/**
+	 * Builds a pending edit record without touching the store. Committing is done
+	 * separately so a failed write never leaves a fictitious record behind.
+	 */
+	private buildEdit(
+		relPath: string,
+		uri: vscode.Uri,
+		originalContent: string,
+		proposedContent: string,
+		created = false,
+	): PendingFileEdit {
 		const existing = this.edits.get(relPath);
 		const counts = countLineChanges(existing?.originalContent ?? originalContent, proposedContent);
-		const edit: PendingFileEdit = {
+		return {
 			relPath,
 			uri,
 			originalContent: existing?.originalContent ?? originalContent,
@@ -42,8 +58,15 @@ export class AgentEditTracker {
 			removedLines: counts.removedLines,
 			created: existing?.created ?? created,
 		};
-		this.edits.set(relPath, edit);
-		return edit;
+	}
+
+	/** Restores the record that was in the store before a failed apply. */
+	private restoreEdit(relPath: string, previous: PendingFileEdit | undefined): void {
+		if (previous) {
+			this.edits.set(relPath, previous);
+		} else {
+			this.edits.delete(relPath);
+		}
 	}
 
 	async applyWithTracking(
@@ -63,48 +86,53 @@ export class AgentEditTracker {
 		if (currentText === newContent) {
 			return existing;
 		}
-		const edit = this.setEdit(relPath, uri, existing?.originalContent ?? currentText, newContent);
-		if (currentText !== newContent) {
-			const workspaceEdit = new vscode.WorkspaceEdit();
-			workspaceEdit.replace(
-				uri,
-				new vscode.Range(document.positionAt(0), document.positionAt(currentText.length)),
-				newContent,
-			);
-			const applied = await vscode.workspace.applyEdit(workspaceEdit);
-			if (!applied) {
-				if (existing) {
-					this.edits.set(relPath, existing);
-				} else {
-					this.discard(relPath);
-				}
-				throw new Error(`Could not apply edit to ${relPath}.`);
-			}
-			const saved = await document.save();
-			if (!saved) {
-				const rollbackEdit = new vscode.WorkspaceEdit();
-				rollbackEdit.replace(
-					uri,
-					new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
-					currentText,
-				);
-				const rolledBack = await vscode.workspace.applyEdit(rollbackEdit);
-				if (rolledBack) {
-					const rollbackSaved = await document.save();
-					if (rollbackSaved) {
-						if (existing) {
-							this.edits.set(relPath, existing);
-						} else {
-							this.edits.delete(relPath);
-						}
-					}
-				}
-				throw Object.assign(new Error(`Could not save edit to ${relPath}.`), {
-					reason: "dirty" as const,
-				});
-			}
+		// The record is committed only after the content is actually written.
+		const edit = this.buildEdit(relPath, uri, existing?.originalContent ?? currentText, newContent);
+		const workspaceEdit = new vscode.WorkspaceEdit();
+		workspaceEdit.replace(
+			uri,
+			new vscode.Range(document.positionAt(0), document.positionAt(currentText.length)),
+			newContent,
+		);
+		const applied = await vscode.workspace.applyEdit(workspaceEdit);
+		if (!applied) {
+			this.restoreEdit(relPath, existing);
+			throw new Error(`Could not apply edit to ${relPath}.`);
 		}
+		const saved = await document.save();
+		if (!saved) {
+			await this.rollbackUnsavedEdit(document, currentText);
+			// Whatever happened during the rollback, the store must not keep a
+			// proposal that is not reflected on disk.
+			this.restoreEdit(relPath, existing);
+			throw Object.assign(new Error(`Could not save edit to ${relPath}.`), {
+				reason: "dirty" as const,
+			});
+		}
+		this.edits.set(relPath, edit);
 		return edit;
+	}
+
+	/** Best-effort attempt to bring the buffer back to `originalText`. */
+	private async rollbackUnsavedEdit(
+		document: vscode.TextDocument,
+		originalText: string,
+	): Promise<boolean> {
+		try {
+			const rollbackEdit = new vscode.WorkspaceEdit();
+			rollbackEdit.replace(
+				document.uri,
+				new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
+				originalText,
+			);
+			const rolledBack = await vscode.workspace.applyEdit(rollbackEdit);
+			if (!rolledBack) {
+				return false;
+			}
+			return await document.save();
+		} catch {
+			return false;
+		}
 	}
 
 	discard(relPath: string): void {
