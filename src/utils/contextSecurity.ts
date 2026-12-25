@@ -41,7 +41,34 @@ const SENSITIVE_BASENAME_PATTERNS = [
 	/^known_hosts$/i,
 	/^.*\.(?:pem|key|p12|pfx|keystore|jks)$/i,
 	/^.*\.secret$/i,
+	// Git credential helper storage created by `git config credential.helper store`.
+	/^\.git-credentials$/i,
+	// Terraform variable files: routinely hold cloud provider tokens.
+	/^.*\.tfvars(?:\.json)?$/i,
+	// YAML secret manifests (k8s/CI) and SOPS-encrypted payloads.
+	/^(?:secret|secrets)\.ya?ml$/i,
+	/^.*\.sops\.(?:ya?ml|json)$/i,
+	// Docker registry auth for the current user.
+	/^\.dockerconfigjson$/i,
 ];
+
+// Credential files that only become recognisable by their directory: the bare
+// basename (`credentials`, `config`) is far too common to flag on its own.
+const SENSITIVE_PATH_PATTERNS: readonly RegExp[] = [
+	/(?:^|\/)\.aws\/credentials(?:\.json)?$/i,
+	/(?:^|\/)\.aws\/config$/i,
+	/(?:^|\/)\.docker\/config\.json$/i,
+	/(?:^|\/)\.kube\/config$/i,
+	/(?:^|\/)\.config\/gcloud\/(?:credentials\.db|application_default_credentials\.json|access_tokens\.db)$/i,
+	/(?:^|\/)\.azure\/(?:accessTokens\.json|azureProfile\.json)$/i,
+	/(?:^|\/)\.config\/gh\/hosts\.ya?ml$/i,
+	/(?:^|\/)\.terraform\.d\/credentials\.tfrc\.json$/i,
+	/(?:^|\/)\.ssh\/id_[a-z0-9]+$/i,
+];
+
+function matchesSensitivePath(normalizedPath: string): boolean {
+	return SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(normalizedPath));
+}
 
 function normalizeContextPath(rawPath: string, trimTrailing = false): string {
 	const normalized = toPosixPath(rawPath).replace(/^\/+/, "");
@@ -50,6 +77,9 @@ function normalizeContextPath(rawPath: string, trimTrailing = false): string {
 
 export function isSensitiveContextPath(relativePath: string): boolean {
 	const normalized = normalizeContextPath(relativePath);
+	if (matchesSensitivePath(normalized)) {
+		return true;
+	}
 	const segments = normalized.split("/");
 	return segments.some((segment) =>
 		SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(segment)),

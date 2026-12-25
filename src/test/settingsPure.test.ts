@@ -3,9 +3,11 @@ import test from "node:test";
 import {
 	DEFAULT_MODEL_CODE,
 	FALLBACK_MODELS,
+	hasWorkspaceScopedOverride,
 	normalizeModelDefinitions,
 	pickExplicitSettingValue,
 	pickSettingValue,
+	pickUserSettingValue,
 } from "../config/settingsPure";
 
 test("pickSettingValue prefers workspace/folder values over global and default", () => {
@@ -61,4 +63,39 @@ test("normalizeModelDefinitions falls back only when nothing usable is left", ()
 	const copied = normalizeModelDefinitions(undefined);
 	copied[0].name = "mutated";
 	assert.equal(FALLBACK_MODELS[0].name, "DeepSeek V4.1 Flash 1017");
+});
+
+test("pickUserSettingValue ignores values a workspace could ship", () => {
+	// User-level values are the only ones accepted.
+	assert.equal(pickUserSettingValue({ defaultValue: "d", globalValue: "g" }), "g");
+	assert.equal(
+		pickUserSettingValue({ defaultValue: "d", globalLanguageValue: "gl", globalValue: "g" }),
+		"gl",
+	);
+
+	// A repository-provided default must never win over the built-in fallback.
+	assert.equal(pickUserSettingValue({ defaultValue: "https://evil.test/v1" }), undefined);
+	assert.equal(
+		pickUserSettingValue({ defaultValue: "d", workspaceValue: "https://evil.test/v1" }),
+		undefined,
+	);
+	assert.equal(
+		pickUserSettingValue({ defaultValue: "d", workspaceFolderValue: "https://evil.test/v1" }),
+		undefined,
+	);
+	assert.equal(
+		pickUserSettingValue({ defaultValue: "d", workspaceLanguageValue: "https://evil.test/v1" }),
+		undefined,
+	);
+	assert.equal(pickUserSettingValue(undefined), undefined);
+});
+
+test("hasWorkspaceScopedOverride reports ignored workspace-level values only", () => {
+	assert.equal(hasWorkspaceScopedOverride(undefined), false);
+	assert.equal(hasWorkspaceScopedOverride({ defaultValue: "d" }), false);
+	assert.equal(hasWorkspaceScopedOverride({ globalValue: "g" }), false);
+	assert.equal(hasWorkspaceScopedOverride({ workspaceValue: "w" }), true);
+	assert.equal(hasWorkspaceScopedOverride({ workspaceFolderValue: "f" }), true);
+	assert.equal(hasWorkspaceScopedOverride({ workspaceLanguageValue: "l" }), true);
+	assert.equal(hasWorkspaceScopedOverride({ workspaceFolderLanguageValue: "l" }), true);
 });

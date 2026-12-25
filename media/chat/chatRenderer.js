@@ -898,6 +898,13 @@
                 notice.textContent = t("permissionUnlistedBinaryWarning", "This command runs a binary that is not part of the usual build tool chain and was not verified by the pattern guard. The guard is heuristic only: check the command yourself before allowing it.");
                 detail.appendChild(notice);
             }
+            // Destructive but legitimate commands are warned about, not blocked.
+            if (message.name === "run_command" && message.destructiveCommand) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = `${t("permissionDestructiveCommandWarning", "This command can delete or overwrite data. It is a warning, not a block: check that exactly the intended files are affected before allowing it.")} (${t("permissionDestructiveCommandReason", "Reason")}: ${String(message.destructiveCommand)})`;
+                detail.appendChild(notice);
+            }
             const actions = document.createElement("div");
             actions.className = "tool-permission-actions";
             const addButton = (label, decision) => {

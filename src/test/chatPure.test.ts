@@ -60,6 +60,7 @@ import {
 	normalizePolicyPath,
 	resolveEditApprovalReason,
 	shouldConfirmEdit,
+	shouldConfirmFileCreation,
 	toRealRelativePath,
 	validateRealTarget,
 } from "../utils/pathPolicy";
@@ -454,6 +455,24 @@ test("context security rejects secret filenames", () => {
 	assert.equal(isSensitiveContextPath("src/index.ts"), false);
 });
 
+test("context security rejects stored credential files", () => {
+	assert.equal(isSensitiveContextPath(".git-credentials"), true);
+	assert.equal(isSensitiveContextPath(".aws/credentials"), true);
+	assert.equal(isSensitiveContextPath("home/.aws/credentials"), true);
+	assert.equal(isSensitiveContextPath(".docker/config.json"), true);
+	assert.equal(isSensitiveContextPath(".kube/config"), true);
+	assert.equal(isSensitiveContextPath("deploy/prod.tfvars"), true);
+	assert.equal(isSensitiveContextPath("infra/vars.tfvars.json"), true);
+	assert.equal(isSensitiveContextPath("k8s/secrets.yaml"), true);
+	assert.equal(isSensitiveContextPath("secret.yml"), true);
+	assert.equal(isSensitiveContextPath(".config/gcloud/application_default_credentials.json"), true);
+	assert.equal(isSensitiveContextPath(".config/gh/hosts.yml"), true);
+	// Bare names stay readable: only the credential directories are flagged.
+	assert.equal(isSensitiveContextPath("src/config.ts"), false);
+	assert.equal(isSensitiveContextPath("aws/config.example.ts"), false);
+	assert.equal(isSensitiveContextPath("docs/secrets.md"), false);
+});
+
 test("path policy denies git metadata for reads and writes", () => {
 	assert.equal(classifyPath(".git/config", "read"), "deny");
 	assert.equal(classifyPath(".git", "read"), "deny");
@@ -474,6 +493,25 @@ test("path policy requires confirmation for protected writes", () => {
 	assert.equal(classifyPath("eslint.config.cjs", "write"), "confirm");
 	assert.equal(classifyPath(".husky/pre-commit", "write"), "confirm");
 	assert.equal(classifyPath(".yarnrc.yml", "write"), "confirm");
+});
+
+test("path policy protects CI, IDE and MCP configuration writes", () => {
+	assert.equal(classifyPath(".gitlab-ci.yml", "write"), "confirm");
+	assert.equal(classifyPath("Jenkinsfile", "write"), "confirm");
+	assert.equal(classifyPath("Jenkinsfile.release", "write"), "confirm");
+	assert.equal(classifyPath(".eslintrc.js", "write"), "confirm");
+	assert.equal(classifyPath(".eslintrc", "write"), "confirm");
+	assert.equal(classifyPath(".babelrc.json", "write"), "confirm");
+	assert.equal(classifyPath(".prettierrc", "write"), "confirm");
+	assert.equal(classifyPath(".idea/workspace.xml", "write"), "confirm");
+	assert.equal(classifyPath(".cursor/mcp.json", "write"), "confirm");
+	assert.equal(classifyPath(".mcp.json", "write"), "confirm");
+	assert.equal(classifyPath("build.gradle", "write"), "confirm");
+	assert.equal(classifyPath("app/build.gradle.kts", "write"), "confirm");
+	assert.equal(classifyPath("settings.gradle", "write"), "confirm");
+	// Unrelated files inside a project stay writable without a prompt.
+	assert.equal(classifyPath("src/eslintrc.ts", "write"), "allow");
+	assert.equal(classifyPath("docs/gitlab-ci.md", "write"), "allow");
 });
 
 test("path policy protects sensitive reads and normal writes", () => {
@@ -1534,6 +1572,206 @@ test("resolveEditApprovalReason prioritizes always mode and protected edit reaso
 		resolveEditApprovalReason({ creating: false, needsConfirm: false, confirmMode: "protected" }),
 		"any",
 	);
+	// `never` does not turn creation itself into a prompt: only a protected
+	// target still asks (and is labelled as such), everything else is silent.
+	assert.equal(
+		resolveEditApprovalReason({ creating: true, needsConfirm: false, confirmMode: "never" }),
+		"any",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: true, needsConfirm: true, confirmMode: "never" }),
+		"protected",
+	);
+	assert.equal(
+		resolveEditApprovalReason({ creating: false, needsConfirm: true, confirmMode: "never" }),
+		"protected",
+	);
+});
+
+test("shouldConfirmFileCreation keeps protected targets confirmed in never mode", () => {
+	assert.equal(shouldConfirmFileCreation(false, "never"), false);
+	assert.equal(shouldConfirmFileCreation(true, "never"), true);
+	assert.equal(shouldConfirmFileCreation(false, "protected"), true);
+	assert.equal(shouldConfirmFileCreation(true, "protected"), true);
+	assert.equal(shouldConfirmFileCreation(false, "always"), true);
+	assert.equal(shouldConfirmFileCreation(true, "always"), true);
+});
+
+test("propose_edit creates a file inside a missing directory in never mode", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-newdir-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+		with: (change: { path?: string }) => uriFile(change.path ?? fsPath),
+	});
+	let approvalCalls = 0;
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(pathModule.join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async (uri: { fsPath: string }, bytes: Uint8Array) => {
+					writeFileSync(uri.fsPath, Buffer.from(bytes).toString("utf8"));
+				},
+				createDirectory: async (uri: { fsPath: string }) => {
+					mkdirSync(uri.fsPath, { recursive: true });
+				},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "never");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: () => ({ addedLines: 1, removedLines: 0 }),
+		applyWithTracking: async () => ({ addedLines: 1, removedLines: 0 }),
+	};
+	const result = await proposeEdit.execute(
+		{ path: "nested/dir/file.ts", content: "export const value = 1;\n" },
+		context,
+		{
+			pendingEdits: pendingEdits as never,
+			onPendingEditsUpdated: () => {},
+			requestPathApproval: async () => {
+				approvalCalls += 1;
+				return true;
+			},
+			diffPreview: {} as never,
+		},
+	);
+	assert.equal(result.ok, true);
+	// In `never` mode an ordinary new file is written without a prompt.
+	assert.equal(approvalCalls, 0);
+	// The intermediate directories are created, otherwise the write cannot happen.
+	assert.equal(
+		readFileSync(join(root, "nested", "dir", "file.ts"), "utf8"),
+		"export const value = 1;\n",
+	);
+	rmSync(base, { recursive: true, force: true });
+});
+
+test("propose_edit confirms a protected new file even in never mode", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-protected-create-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+		with: (change: { path?: string }) => uriFile(change.path ?? fsPath),
+	});
+	let approvalReason: string | undefined;
+	let approvalCalls = 0;
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(pathModule.join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async (uri: { fsPath: string }, bytes: Uint8Array) => {
+					writeFileSync(uri.fsPath, Buffer.from(bytes).toString("utf8"));
+				},
+				createDirectory: async (uri: { fsPath: string }) => {
+					mkdirSync(uri.fsPath, { recursive: true });
+				},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "never");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: () => ({ addedLines: 1, removedLines: 0 }),
+		applyWithTracking: async () => ({ addedLines: 1, removedLines: 0 }),
+	};
+	const result = await proposeEdit.execute(
+		{ path: ".vscode/settings.json", content: "{}\n" },
+		context,
+		{
+			pendingEdits: pendingEdits as never,
+			onPendingEditsUpdated: () => {},
+			requestPathApproval: async (_relPath: string, reason: string) => {
+				approvalCalls += 1;
+				approvalReason = reason;
+				return true;
+			},
+			diffPreview: {} as never,
+		},
+	);
+	assert.equal(result.ok, true);
+	// `never` silences ordinary edits only; protected paths stay confirmed.
+	assert.equal(approvalCalls, 1);
+	assert.equal(approvalReason, "protected");
+	assert.equal(readFileSync(join(root, ".vscode", "settings.json"), "utf8"), "{}\n");
+	rmSync(base, { recursive: true, force: true });
 });
 
 test("propose_edit passes always approval reason to requestPathApproval", async () => {
@@ -2406,6 +2644,8 @@ test("run_command approval card warns about the unrestricted shell", () => {
 	assert.match(rendererSource, /permissionCommandWarning/);
 	assert.match(rendererSource, /permissionUnlistedBinaryWarning/);
 	assert.match(rendererSource, /unlistedBinary/);
+	assert.match(rendererSource, /permissionDestructiveCommandWarning/);
+	assert.match(rendererSource, /destructiveCommand/);
 	assert.match(rendererSource, /unrestricted_shell/);
 	assert.match(rendererSource, /tool-permission-notice/);
 

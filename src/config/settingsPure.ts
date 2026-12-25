@@ -75,6 +75,56 @@ export function pickSettingValue<T>(
 	return pickExplicitSettingValue(inspection) ?? inspection?.defaultValue;
 }
 
+/**
+ * Keys that can only originate from the user's own profile: global settings
+ * (optionally language-scoped). Workspace and workspace-folder values are
+ * deliberately reachable from a cloned repository, so they are never read for
+ * the settings handled here.
+ */
+const USER_SCOPE_VALUE_KEYS = ["globalLanguageValue", "globalValue"] as const;
+
+/**
+ * Returns the explicitly configured value from the Global level only, ignoring
+ * workspace, workspace-folder and language-override values that a repository
+ * could ship. Used for settings whose value must not be controllable by the
+ * opened workspace (`begetAi.apiUrl`, `begetAi.systemPrompt`): a malicious
+ * repository would otherwise be able to redirect requests (and the API key
+ * sent with them) to a third-party endpoint.
+ */
+export function pickUserSettingValue<T>(
+	inspection: ConfigurationInspection<T> | undefined,
+): T | undefined {
+	if (!inspection) {
+		return undefined;
+	}
+	for (const key of USER_SCOPE_VALUE_KEYS) {
+		const value = inspection[key];
+		if (value !== undefined) {
+			return value;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * True when the workspace or workspace folder overrides the setting while the
+ * user-level resolution ignores it. Lets the caller warn about an ignored value
+ * instead of silently dropping it.
+ */
+export function hasWorkspaceScopedOverride<T>(
+	inspection: ConfigurationInspection<T> | undefined,
+): boolean {
+	if (!inspection) {
+		return false;
+	}
+	return (
+		inspection.workspaceFolderValue !== undefined ||
+		inspection.workspaceValue !== undefined ||
+		inspection.workspaceFolderLanguageValue !== undefined ||
+		inspection.workspaceLanguageValue !== undefined
+	);
+}
+
 function toFinitePrice(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }

@@ -9,8 +9,32 @@ export type PathClassification = "allow" | "confirm" | "deny";
 export type EditConfirmMode = "never" | "protected" | "always";
 export type EditApprovalReason = "create" | "protected" | "always" | "any";
 
+/**
+ * `needsConfirm` flags a protected path, so it is confirmed in every mode,
+ * including `never`: `never` only opts out of prompts for ordinary edits.
+ */
 export function shouldConfirmEdit(needsConfirm: boolean, confirmMode: EditConfirmMode): boolean {
 	return needsConfirm || confirmMode === "always";
+}
+
+/**
+ * File creation is a separate decision. `protected` (the default) confirms every
+ * new file, `always` confirms everything, and `never` confirms only a new file
+ * whose path is itself protected. Treating creation as `needsConfirm` (which is
+ * what the resolver returned for any missing file) made `never` behave exactly
+ * like `protected`.
+ */
+export function shouldConfirmFileCreation(
+	protectedTarget: boolean,
+	confirmMode: EditConfirmMode,
+): boolean {
+	if (confirmMode === "always") {
+		return true;
+	}
+	if (confirmMode === "never") {
+		return protectedTarget;
+	}
+	return true;
 }
 
 export function resolveEditApprovalReason(options: {
@@ -20,6 +44,11 @@ export function resolveEditApprovalReason(options: {
 }): EditApprovalReason {
 	if (options.confirmMode === "always") {
 		return "always";
+	}
+	// In `never` mode creation alone is not a reason to ask, so only a protected
+	// path can produce a prompt and it must be labelled as such.
+	if (options.confirmMode === "never") {
+		return options.needsConfirm ? "protected" : "any";
 	}
 	if (options.creating) {
 		return "create";
@@ -184,7 +213,17 @@ const READ_DENIED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", "out", 
 
 const READ_CONFIRM_DIRS = [".vscode", ".github", ".devcontainer", ".husky", ".githooks"];
 
-const WRITE_PROTECTED_DIRS = [".vscode", ".github", ".devcontainer", ".githooks", ".husky"];
+const WRITE_PROTECTED_DIRS = [
+	".vscode",
+	".github",
+	".devcontainer",
+	".githooks",
+	".husky",
+	// IDE project state: `.idea` changes tool behaviour, `.cursor` holds agent
+	// rules and MCP server definitions, so both must never be rewritten silently.
+	".idea",
+	".cursor",
+];
 
 const WRITE_PROTECTED_BASENAMES = new Set([
 	"package.json",
@@ -198,6 +237,13 @@ const WRITE_PROTECTED_BASENAMES = new Set([
 	".yarnrc.yml",
 	"npm-shrinkwrap.json",
 	"tsconfig.json",
+	// MCP server definitions point at external processes with credentials.
+	".mcp.json",
+	// Gradle build scripts decide what gets compiled and published.
+	"build.gradle",
+	"build.gradle.kts",
+	"settings.gradle",
+	"settings.gradle.kts",
 ]);
 
 const WRITE_PROTECTED_EXTENSIONS = [".sh", ".ps1", ".bat", ".cmd"];
@@ -212,6 +258,18 @@ function isWorkspaceFile(name: string): boolean {
 
 function isProtectedWriteConfig(name: string): boolean {
 	return /^tsconfig\..*\.json$/i.test(name) || /^.*\.config\.(?:js|ts|cjs|mjs)$/i.test(name);
+}
+
+// CI/CD pipelines: rewriting one silently lets a later push deploy or publish
+// on behalf of the user.
+function isPipelineDefinition(name: string): boolean {
+	return /^\.gitlab-ci(?:[.-].*)?\.ya?ml$/i.test(name) || /^jenkinsfile(?:\..*)?$/i.test(name);
+}
+
+// Legacy dotfile configs (`eslintrc`, `.eslintrc.js`, `.babelrc.json`,
+// `.prettierrc`) are executable or machine-read files that hijack the toolchain.
+function isLegacyToolConfig(name: string): boolean {
+	return /^\.[a-z0-9-]+rc(?:\.[a-z0-9.]+)?$/i.test(name);
 }
 
 export function classifyPath(relPath: string, mode: PathAccessMode): PathClassification {
@@ -243,6 +301,8 @@ export function classifyPath(relPath: string, mode: PathAccessMode): PathClassif
 		isWorkspaceFile(basename) ||
 		isDockerfile(basename) ||
 		isProtectedWriteConfig(basename) ||
+		isPipelineDefinition(basename) ||
+		isLegacyToolConfig(basename) ||
 		WRITE_PROTECTED_EXTENSIONS.some((extension) => basename.endsWith(extension))
 	) {
 		return "confirm";

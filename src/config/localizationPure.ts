@@ -61,6 +61,9 @@ export const ruTranslations = {
 		"Команда выполняется в корне workspace и НЕ ограничена правилами доступа к файлам: она может прочитать любой доступный пользователю файл (например .env) и выйти в сеть. Переменные окружения дочернего процесса отфильтрованы по allowlist, но чёрный список опасных команд — только эвристика: решение принимаете вы.",
 	permissionUnlistedBinaryWarning:
 		"Команда запускает бинарь вне обычной цепочки сборки, и проверка по шаблонам его не подтверждает. Проверьте команду сами перед разрешением.",
+	permissionDestructiveCommandWarning:
+		"Команда может удалить или перезаписать данные. Это не блокировка, а предупреждение: проверьте, что удаляются именно нужные файлы, прежде чем разрешать.",
+	permissionDestructiveCommandReason: "Причина",
 	permissionCommandOneTime:
 		"Решение действует только на эту команду: следующий запуск снова запросит подтверждение.",
 	permissionCommandLabel: "Команда",
@@ -186,6 +189,9 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 		"The command runs at the workspace root and is NOT limited by the file access rules: it can read any file the user can read (for example .env) and reach the network. Child process environment variables are filtered by an allowlist, but the dangerous-command list is heuristic only: the decision is yours.",
 	permissionUnlistedBinaryWarning:
 		"This command runs a binary outside the usual build tool chain, so the pattern guard could not vouch for it. Check the command yourself before allowing it.",
+	permissionDestructiveCommandWarning:
+		"This command can delete or overwrite data. It is a warning, not a block: check that exactly the intended files are affected before allowing it.",
+	permissionDestructiveCommandReason: "Reason",
 	permissionCommandOneTime:
 		"This decision applies to this command only: the next run asks for approval again.",
 	permissionCommandLabel: "Command",

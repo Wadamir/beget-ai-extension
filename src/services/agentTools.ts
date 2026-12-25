@@ -39,6 +39,7 @@ import {
 	PathAccessMode,
 	resolveEditApprovalReason,
 	shouldConfirmEdit,
+	shouldConfirmFileCreation,
 	validateRealTarget,
 } from "../utils/pathPolicy";
 import { stripRelativePrefix, toPosixPath } from "../utils/paths";
@@ -239,21 +240,51 @@ export async function resolveSafeUri(
 				return { ok: false, reason: "sensitive", relPath: resolvedRelPath };
 			}
 			const parentRelPath = path.posix.dirname(resolvedRelPath);
-			const parentUri =
-				parentRelPath === "." || parentRelPath === ""
+			// The direct parent may not exist yet (creating `src/new/dir/file.ts`),
+			// so the nearest existing ancestor is validated instead of rejecting the
+			// whole edit: only a real, in-workspace directory may receive the file.
+			let ancestorRelPath = parentRelPath === "" ? "." : parentRelPath;
+			let ancestorUri =
+				ancestorRelPath === "."
 					? context.workspaceFolder.uri
-					: uriJoinWorkspace(context.workspaceFolder.uri, parentRelPath);
-			try {
-				const parentStat = await workspaceFs.stat(parentUri);
-				if (!workspaceFs.isDirectory(parentStat)) {
-					return { ok: false, reason: "not_found", relPath: resolvedRelPath };
+					: uriJoinWorkspace(context.workspaceFolder.uri, ancestorRelPath);
+			while (true) {
+				try {
+					const ancestorStat = await workspaceFs.stat(ancestorUri);
+					if (!workspaceFs.isDirectory(ancestorStat)) {
+						return { ok: false, reason: "not_found", relPath: resolvedRelPath };
+					}
+					break;
+				} catch (error) {
+					const code =
+						error && typeof error === "object" && "code" in error
+							? String((error as { code?: unknown }).code)
+							: "";
+					if (code !== "ENOENT") {
+						return {
+							ok: false,
+							reason: code === "ENOTDIR" ? "not_found" : "denied",
+							relPath: resolvedRelPath,
+						};
+					}
+					const nextRelPath = path.posix.dirname(ancestorRelPath);
+					if (ancestorRelPath === "." || nextRelPath === ancestorRelPath) {
+						return { ok: false, reason: "not_found", relPath: resolvedRelPath };
+					}
+					ancestorRelPath = nextRelPath;
+					ancestorUri =
+						nextRelPath === "."
+							? context.workspaceFolder.uri
+							: uriJoinWorkspace(context.workspaceFolder.uri, nextRelPath);
 				}
-				if (parentUri.scheme === "file") {
-					const parentRealPath = await workspaceFs.realpath(parentUri.fsPath);
+			}
+			if (ancestorUri.scheme === "file") {
+				try {
+					const ancestorRealPath = await workspaceFs.realpath(ancestorUri.fsPath);
 					const validation = validateRealTarget({
 						rootRealPath: context.rootRealPath,
-						targetRealPath: parentRealPath,
-						logicalRelPath: parentRelPath,
+						targetRealPath: ancestorRealPath,
+						logicalRelPath: ancestorRelPath,
 						mode,
 						gitIgnoreRules: context.gitIgnoreRules,
 					});
@@ -266,17 +297,9 @@ export async function resolveSafeUri(
 					if (validation.classification === "denied") {
 						return { ok: false, reason: "denied", relPath: resolvedRelPath };
 					}
+				} catch {
+					return { ok: false, reason: "denied", relPath: resolvedRelPath };
 				}
-			} catch (error) {
-				const code =
-					error && typeof error === "object" && "code" in error
-						? String((error as { code?: unknown }).code)
-						: "";
-				return {
-					ok: false,
-					reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "denied",
-					relPath: resolvedRelPath,
-				};
 			}
 			return {
 				ok: false,
@@ -386,6 +409,23 @@ async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | 
 		return await vscode.workspace.openTextDocument(uri);
 	} catch {
 		return undefined;
+	}
+}
+
+/**
+ * `propose_edit` may target a file inside a directory that does not exist yet
+ * (`src/new/dir/file.ts`). The nearest existing ancestor is already validated by
+ * `resolveSafeUri`; the remaining intermediate directories are created here.
+ */
+async function ensureParentDirectory(uri: vscode.Uri): Promise<void> {
+	const directoryPath = uri.path.replace(/\/[^/]*$/, "");
+	if (!directoryPath || directoryPath === uri.path) {
+		return;
+	}
+	try {
+		await vscode.workspace.fs.createDirectory(uri.with({ path: directoryPath }));
+	} catch {
+		// A real failure surfaces from the following write, which reports the error.
 	}
 }
 
@@ -1113,7 +1153,16 @@ const proposeEdit: AgentTool = {
 		const resolvedRelPath = resolved.ok ? resolved.relPath : resolved.relPath!;
 		const creating = completeContentMode && !(await pathExists(resolvedUri));
 		const confirmMode = getAgentConfirmEdits();
-		const shouldConfirm = shouldConfirmEdit(needsConfirm, confirmMode);
+		// For an existing file `needsConfirm` means the path is protected. For a new
+		// file the resolver reports `needsConfirm` for every creation, so the path
+		// classification is needed to tell a protected target from an ordinary new
+		// file; otherwise `never` behaves exactly like `protected`.
+		const protectedTarget = creating
+			? needsConfirm && classifyPath(resolvedRelPath, "write") === "confirm"
+			: needsConfirm;
+		const shouldConfirm = creating
+			? shouldConfirmFileCreation(protectedTarget, confirmMode)
+			: shouldConfirmEdit(needsConfirm, confirmMode);
 		const openDocumentBeforeApproval = creating
 			? undefined
 			: vscode.workspace.textDocuments.find(
@@ -1190,7 +1239,7 @@ const proposeEdit: AgentTool = {
 			const diff = buildPreviewDiff(resolvedRelPath, fullText, proposedText);
 			const approvalReason = resolveEditApprovalReason({
 				creating,
-				needsConfirm,
+				needsConfirm: protectedTarget,
 				confirmMode,
 			});
 			const approved = await extra.requestPathApproval(
@@ -1263,6 +1312,7 @@ const proposeEdit: AgentTool = {
 			}
 			// New file: there is no buffer to edit, so the content is written directly.
 			try {
+				await ensureParentDirectory(resolvedUri);
 				await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(proposedText, "utf8"));
 			} catch {
 				return toToolFailure(new Error("Could not save the approved edit."));
@@ -1278,6 +1328,29 @@ const proposeEdit: AgentTool = {
 			return {
 				ok: true,
 				content: `Created ${resolvedRelPath} after approval (+${createdEdit.addedLines} -${createdEdit.removedLines}).`,
+			};
+		}
+		// No prompt was needed (an ordinary new file in `never` mode). There is no
+		// buffer to open, so the content is written directly, like the approved
+		// creation path above.
+		if (creating) {
+			try {
+				await ensureParentDirectory(resolvedUri);
+				await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(proposedText, "utf8"));
+			} catch {
+				return toToolFailure(new Error("Could not save the edit."));
+			}
+			const createdWithoutPrompt = extra.pendingEdits.setEdit(
+				resolvedRelPath,
+				resolvedUri,
+				fullText,
+				proposedText,
+				true,
+			);
+			extra.onPendingEditsUpdated();
+			return {
+				ok: true,
+				content: `Created ${resolvedRelPath} (+${createdWithoutPrompt.addedLines} -${createdWithoutPrompt.removedLines}).`,
 			};
 		}
 		if (document?.isDirty) {

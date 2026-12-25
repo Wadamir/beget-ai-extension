@@ -111,6 +111,8 @@ export type ChatToWebviewMessage =
 			notice?: "unrestricted_shell";
 			/** Binary outside the tool-chain allowlist, shown as an extra warning. */
 			unlistedBinary?: string;
+			/** Destructive command label (rm -r, git clean, download), shown as a warning. */
+			destructiveCommand?: string;
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
 	| ({ type: "limitsUpdated" } & ChatLimits)

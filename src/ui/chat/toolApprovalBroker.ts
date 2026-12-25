@@ -87,7 +87,10 @@ export class ToolApprovalBroker {
 				// A shell command is not validated against the file policies: say so
 				// explicitly so the approval is informed.
 				...(toolName === RUN_COMMAND_TOOL_NAME ? { notice: "unrestricted_shell" } : {}),
-				...(assessment?.verdict === "warn" ? { unlistedBinary: assessment.reason } : {}),
+				...(assessment?.warning === "unlisted_binary" ? { unlistedBinary: assessment.reason } : {}),
+				...(assessment?.warning === "destructive_command"
+					? { destructiveCommand: assessment.reason }
+					: {}),
 			});
 		});
 	}

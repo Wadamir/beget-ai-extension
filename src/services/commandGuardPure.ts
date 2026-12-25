@@ -16,6 +16,10 @@
  * - `assessCommand` adds a second, weaker signal: commands whose binaries are not
  *   on the tool-chain allowlist are still allowed, but the approval card warns
  *   about them, so the user sees that the command is not a routine build step.
+ * - The third signal lists destructive *subcommands* (`rm -r`, `git clean -fdx`,
+ *   `git reset --hard`, archive extraction, bare network downloads). They are
+ *   warned about, never blocked: blocking them would break ordinary workflows,
+ *   and the approval prompt stays the only real gate.
  *
  * This module deliberately has no `vscode` dependency so the guard, the timeout
  * clamping and the result formatting can be unit tested.
@@ -47,9 +51,17 @@ export interface BlockedCommandRule {
 // flow, NOT a security boundary: see the module header.
 export const BLOCKED_COMMAND_RULES: readonly BlockedCommandRule[] = [
 	{
+		// `$HOME` is matched with optional surrounding quotes, so `rm -rf "$HOME"`
+		// is caught as well as the unquoted flavour.
 		label: "recursive delete of the filesystem root or the home directory",
 		pattern:
-			/\brm\b[^\n;&|]*(?:--no-preserve-root|(?:^|\s)\/(?:\s|$|\*)|(?:^|\s)~\/?(?:\s|$)|(?:^|\s)\$(?:HOME|\{HOME\})(?:\s|$|\/))/,
+			/\brm\b[^\n;&|]*(?:--no-preserve-root|(?:^|[\s"'])\/(?:[\s"']|$|\*)|(?:^|[\s"'])~\/?(?:[\s"']|$)|(?:^|[\s"'])\$(?:HOME|\{HOME\})[\s"']*(?:$|\/))/,
+	},
+	{
+		// Deleting the directory the command runs in wipes the workspace itself.
+		// `rm -rf ./dist` and `rm -rf .next` stay allowed: the dot must stand alone.
+		label: "recursive delete of the current working directory",
+		pattern: /\brm\b[^\n;&|]*(?:^|\s)["']?\.{1,2}\/?["']?(?:\s|$)/,
 	},
 	{
 		// Matches `/sbin/mkfs.ext4` as well as a bare `mkfs`.
@@ -65,9 +77,10 @@ export const BLOCKED_COMMAND_RULES: readonly BlockedCommandRule[] = [
 		pattern: /:\s*\(\s*\)\s*\{[^\n]*:\s*\|\s*:[^\n]*\}/,
 	},
 	{
-		// `--force-with-lease` is the safe variant and must keep working.
+		// `--force-with-lease` is the safe variant and must keep working. The `+`
+		// prefix on a refspec (`git push origin +main`) is a force push too.
 		label: "forced git push",
-		pattern: /\bgit\s+push\b[^\n]*(?:--force(?!-with-lease)|(?:^|\s)-f(?:\s|$))/,
+		pattern: /\bgit\s+push\b[^\n]*(?:--force(?!-with-lease)|(?:^|\s)-f(?:\s|$)|(?:^|\s)\+[^\s]+)/,
 	},
 	{
 		label: "piping a download straight into an interpreter",
@@ -89,6 +102,49 @@ export const BLOCKED_COMMAND_RULES: readonly BlockedCommandRule[] = [
 export const BLOCKED_COMMAND_PATTERNS: readonly RegExp[] = BLOCKED_COMMAND_RULES.map(
 	(rule) => rule.pattern,
 );
+
+// Destructive but legitimate commands. Blocking them would break ordinary
+// workflows (`rm -rf dist` before a build is routine), so they only add a warning
+// to the approval card. The user approves them explicitly, one command at a time.
+export const DESTRUCTIVE_COMMAND_RULES: readonly BlockedCommandRule[] = [
+	{
+		// `rm -rf *` deletes every entry of the directory the command runs in, so it
+		// is checked before the generic recursive-delete rule to keep its label.
+		label: "wildcard delete (rm)",
+		pattern: /\brm\b[^\n;&|]*(?:^|[\s"'])\*+(?:[\s"']|$)/,
+	},
+	{
+		label: "recursive or forced delete (rm)",
+		pattern:
+			/\brm\b[^\n;&|]*(?:\s-[a-zA-Z]*[rR][a-zA-Z]*\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s--recursive\b|\s--force\b)/,
+	},
+	{
+		label: "git clean removes untracked files",
+		pattern: /\bgit\s+clean\b[^\n;&|]*(?:\s-{1,2}[a-zA-Z-]*f|\s--force\b)/,
+	},
+	{
+		label: "git reset --hard discards commits and working tree changes",
+		pattern: /\bgit\s+reset\b[^\n;&|]*--hard\b/,
+	},
+	{
+		label: "discarding local changes",
+		pattern: /\bgit\s+(?:checkout|restore)\b[^\n;&|]*(?:\s--\s|(?:^|\s)["']?\.{1,2}["']?(?:\s|$))/,
+	},
+	{
+		// A download on its own is not destructive, but it reaches the network with
+		// the extension's credentials in reach, so the card says so.
+		label: "network download (curl/wget)",
+		pattern: /\b(?:curl|wget)\b/,
+	},
+	{
+		label: "archive extraction overwrites existing files",
+		pattern: /\b(?:tar\b[^\n;&|]*\s-[a-zA-Z]*x|unzip\b)/,
+	},
+	{
+		label: "recursive permission change",
+		pattern: /\bch(?:mod|own)\b[^\n;&|]*\s-[a-zA-Z]*R\b/,
+	},
+];
 
 // Binaries a build/format/lint/test workflow legitimately needs. Anything else is
 // allowed but flagged to the user, because the approval is the real gate.
@@ -154,10 +210,15 @@ export const ALLOWED_BINARIES: ReadonlySet<string> = new Set([
 
 export type CommandVerdict = "allow" | "warn" | "block";
 
+/** Why a command landed in `warn`; the approval card renders each case differently. */
+export type CommandWarningKind = "destructive_command" | "unlisted_binary";
+
 export interface CommandAssessment {
 	verdict: CommandVerdict;
-	/** Matched rule label for `block`, or the first unlisted binary for `warn`. */
+	/** Matched rule label for `block`, or the warning source for `warn`. */
 	reason?: string;
+	/** Set only for `warn`: which signal produced the warning. */
+	warning?: CommandWarningKind;
 }
 
 // Splits a shell script into the segments a shell would run, so each binary can
@@ -195,18 +256,24 @@ function segmentBinary(segment: string): string | undefined {
 	return token.split("/").pop()?.toLowerCase();
 }
 
-// Classifies a command: `block` for the destructive patterns above, `warn` when a
-// segment runs a binary outside the tool-chain allowlist, `allow` otherwise.
+// Classifies a command: `block` for the destructive patterns above, `warn` for a
+// destructive-but-legitimate subcommand or a binary outside the tool-chain
+// allowlist, `allow` otherwise.
 export function assessCommand(command: string): CommandAssessment {
 	for (const rule of BLOCKED_COMMAND_RULES) {
 		if (rule.pattern.test(command)) {
 			return { verdict: "block", reason: rule.label };
 		}
 	}
+	for (const rule of DESTRUCTIVE_COMMAND_RULES) {
+		if (rule.pattern.test(command)) {
+			return { verdict: "warn", reason: rule.label, warning: "destructive_command" };
+		}
+	}
 	for (const segment of commandSegments(command)) {
 		const binary = segmentBinary(segment);
 		if (binary && !ALLOWED_BINARIES.has(binary)) {
-			return { verdict: "warn", reason: binary };
+			return { verdict: "warn", reason: binary, warning: "unlisted_binary" };
 		}
 	}
 	return { verdict: "allow" };

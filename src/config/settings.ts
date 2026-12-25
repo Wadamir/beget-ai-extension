@@ -3,9 +3,11 @@ import { migrateLegacyContextTokens, normalizeAgentIterations } from "../utils/c
 import type { EditConfirmMode } from "../utils/pathPolicy";
 import {
 	DEFAULT_MODEL_CODE,
+	hasWorkspaceScopedOverride,
 	normalizeModelDefinitions,
 	pickExplicitSettingValue,
 	pickSettingValue,
+	pickUserSettingValue,
 	type ModelDefinition,
 } from "./settingsPure";
 import {
@@ -59,8 +61,39 @@ function getExplicitSetting<T>(section: string): T | undefined {
 	return pickExplicitSettingValue(vscode.workspace.getConfiguration("begetAi").inspect<T>(section));
 }
 
+/**
+ * Settings that must never be influenced by the opened workspace. They are read
+ * from the Global level only, so a repository cannot redirect the API endpoint
+ * (and the API key sent to it) or silently replace the system instruction.
+ * `package.json` additionally declares `scope: application` for both, but the
+ * resolution below stays safe even if that declaration is ever dropped.
+ */
+const warnedUserOnlySettings = new Set<string>();
+
+function getUserOnlySetting<T>(section: string, fallback: T): T {
+	const inspected = vscode.workspace.getConfiguration("begetAi").inspect<T>(section);
+	const resolved = pickUserSettingValue(inspected);
+	if (resolved === undefined && hasWorkspaceScopedOverride(inspected)) {
+		warnWorkspaceOverrideIgnored(section);
+	}
+	return resolved === undefined ? fallback : resolved;
+}
+
+function warnWorkspaceOverrideIgnored(section: string): void {
+	if (warnedUserOnlySettings.has(section)) {
+		return;
+	}
+	warnedUserOnlySettings.add(section);
+	void vscode.window.showWarningMessage(
+		vscode.l10n.t(
+			"The workspace value of {0} was ignored for security reasons. Configure it in your user settings instead.",
+			`begetAi.${section}`,
+		),
+	);
+}
+
 export function getBaseSystemPrompt(): string {
-	const configured = getSetting<string>("systemPrompt", BASE_SYSTEM_PROMPT).trim();
+	const configured = getUserOnlySetting<string>("systemPrompt", BASE_SYSTEM_PROMPT).trim();
 	return configured || BASE_SYSTEM_PROMPT;
 }
 
@@ -74,10 +107,8 @@ export function getSystemPrompt(baseInstruction: string): string {
 }
 
 export function getApiUrl(): string {
-	return (
-		getSetting<string>("apiUrl", "https://api-llm.beget.com/v1").trim() ||
-		"https://api-llm.beget.com/v1"
-	);
+	const configured = getUserOnlySetting<string>("apiUrl", "https://api-llm.beget.com/v1").trim();
+	return configured || "https://api-llm.beget.com/v1";
 }
 
 export function getModel(_context?: vscode.ExtensionContext): string {

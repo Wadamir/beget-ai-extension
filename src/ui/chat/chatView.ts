@@ -1106,10 +1106,6 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				getMaxChatHistoryChars(),
 				pastedImageUrls,
 			);
-			if (pastedImageUrls.length > 0) {
-				this.clearPastedImages();
-				this.postAttachmentsUpdated();
-			}
 			let streamedAnswer = "";
 			let agentUsage: ReturnType<BegetAiService["getLastUsage"]>;
 			let agentReadFiles: string[] = [];
@@ -1226,6 +1222,13 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 				`Chat response received${usage?.totalTokens ? `; tokens: ${usage.totalTokens}` : ""}` +
 					`${usage ? `; in=${usage.promptTokens}, out=${usage.completionTokens}, cached=${usage.cachedTokens ?? 0}` : ""}`,
 			);
+			// Screenshots are dropped only once the request actually succeeded: on a
+			// failure or a cancellation they stay attached, so the user can retry
+			// without pasting them again.
+			if (pastedImageUrls.length > 0) {
+				this.clearPastedImages();
+				this.postAttachmentsUpdated();
+			}
 		} catch (error) {
 			if (isSupersededRequest(this.activeRequestController, requestController)) {
 				return;
