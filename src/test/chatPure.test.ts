@@ -1210,6 +1210,7 @@ test("propose_edit creates files and records then reverts created edits", async 
 	const target = join(root, "created.txt");
 	const writes: Array<{ fsPath: string; text: string }> = [];
 	const deletions: string[] = [];
+	const deleteOptions: Array<{ useTrash?: boolean; recursive?: boolean } | undefined> = [];
 	const uriFile = (fsPath: string) => ({
 		scheme: "file",
 		fsPath,
@@ -1236,8 +1237,11 @@ test("propose_edit creates files and records then reverts created edits", async 
 					writeFileSync(uri.fsPath, text);
 					writes.push({ fsPath: uri.fsPath, text });
 				},
-				delete: async (uri: { fsPath: string }) => {
+				readFile: async (uri: { fsPath: string }) =>
+					Buffer.from(readFileSync(uri.fsPath, "utf8"), "utf8"),
+				delete: async (uri: { fsPath: string }, options?: { useTrash?: boolean }) => {
 					deletions.push(uri.fsPath);
+					deleteOptions.push(options);
 					rmSync(uri.fsPath, { force: true });
 				},
 			},
@@ -1309,6 +1313,29 @@ test("propose_edit creates files and records then reverts created edits", async 
 	assert.equal(await tracker.revert("created.txt"), true);
 	assert.equal(existsSync(target), false);
 	assert.deepEqual(deletions, [target]);
+	assert.equal(deleteOptions.length, 1);
+	// Fields are compared one by one: the options object comes from the test
+	// sandbox realm, so a deep equality check would compare prototypes too.
+	assert.equal(deleteOptions[0]?.useTrash, true);
+	assert.equal(deleteOptions[0]?.recursive, false);
+
+	// A created file that no longer holds the proposed content (formatter, user
+	// edit) is not deleted: the revert must fail instead of destroying work.
+	const editedTarget = join(root, "edited.txt");
+	writeFileSync(editedTarget, "new content");
+	const editedTracker = new AgentEditTracker();
+	editedTracker.setEdit("edited.txt", uriFile(editedTarget) as vscode.Uri, "", "new content", true);
+	writeFileSync(editedTarget, "content changed by the user");
+	assert.equal(await editedTracker.revert("edited.txt"), false);
+	assert.equal(existsSync(editedTarget), true);
+	assert.equal(readFileSync(editedTarget, "utf8"), "content changed by the user");
+	assert.equal(deletions.length, 1);
+
+	// A file that disappeared on its own counts as already reverted.
+	const goneTarget = join(root, "gone.txt");
+	const goneTracker = new AgentEditTracker();
+	goneTracker.setEdit("gone.txt", uriFile(goneTarget) as vscode.Uri, "", "new content", true);
+	assert.equal(await goneTracker.revert("gone.txt"), true);
 	rmSync(base, { recursive: true, force: true });
 });
 
@@ -1425,6 +1452,30 @@ test("propose_edit rejects an empty oldText and appends only through append", as
 	assert.match(properties.oldText.description, /must not be empty/);
 	assert.match(properties.append.description, /Cannot be combined with oldText\/newText or content/);
 	rmSync(base, { recursive: true, force: true });
+});
+
+test("propose_edit rebases on the file text instead of the stale proposal", () => {
+	const source = readFileSync("src/services/agentTools.ts", "utf8");
+	// External changes (formatter, user) between two agent edits must not be
+	// silently reverted by writing on top of the previous proposal.
+	assert.doesNotMatch(source, /existing\?\.proposedContent \?\? fullText/);
+	assert.match(source, /let proposedText = fullText;/);
+	const rebaseIndex = source.indexOf("existing.proposedContent !== fullText");
+	assert.ok(rebaseIndex > -1, "a stale proposal must be detected against the file text");
+	const rebaseBlock = source.slice(rebaseIndex, rebaseIndex + 900);
+	// The stale record is dropped and the panel refreshed. It must not be
+	// re-synchronised in place: `revert` would then overwrite the external edit
+	// with the pre-agent text, which is exactly the data loss being fixed here.
+	assert.match(rebaseBlock, /pendingEdits\.discard\(resolvedRelPath\)/);
+	assert.match(rebaseBlock, /onPendingEditsUpdated\(\)/);
+	assert.doesNotMatch(rebaseBlock, /setEdit\(/);
+	assert.doesNotMatch(rebaseBlock, /existing\.originalContent/);
+	// Dropping the record keeps `applyWithTracking` honest: with no previous
+	// record it uses the current text as the revert base.
+	const applySource = readFileSync("src/agent/pendingEdits.ts", "utf8");
+	assert.match(applySource, /existing\?\.originalContent \?\? currentText/);
+	// Rebasing is pointless (and wrong) for a file the agent is creating.
+	assert.match(source, /if \(existing && !creating && existing\.proposedContent !== fullText\)/);
 });
 
 test("resolveEditApprovalReason prioritizes always mode and protected edit reasons", () => {

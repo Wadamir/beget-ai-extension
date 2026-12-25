@@ -1121,7 +1121,23 @@ const proposeEdit: AgentTool = {
 		}
 		const fullText = creating ? "" : document!.getText();
 		const existing = extra.pendingEdits.get(resolvedRelPath);
-		let proposedText = existing?.proposedContent ?? fullText;
+		// The edit is always based on the text that is actually on disk, never on
+		// the previous proposal. Basing it on the stale proposal silently threw
+		// away formatter or user changes made between two edits, and left the
+		// pending record (and therefore `revert`) pointing at content the file no
+		// longer had.
+		if (existing && !creating && existing.proposedContent !== fullText) {
+			context.log(
+				`propose_edit: ${resolvedRelPath} was changed outside the agent since the last edit; the stale pending edit is dropped and the edit is rebased on the current text.`,
+			);
+			// The stale record must not survive, not even re-synchronised: a
+			// `revert` would then replace content the agent never produced (the
+			// external edit) with the pre-agent text. Dropping it also lets the
+			// next applied edit treat the current text as its own revert base.
+			extra.pendingEdits.discard(resolvedRelPath);
+			extra.onPendingEditsUpdated();
+		}
+		let proposedText = fullText;
 		const eol = !creating && document!.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
 		if (appendMode) {
 			proposedText = applyAppendText(proposedText, args.append as string, eol);

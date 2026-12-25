@@ -206,8 +206,7 @@ export class AgentEditTracker {
 	private async revertEdit(edit: PendingFileEdit): Promise<boolean> {
 		try {
 			if (edit.created) {
-				await vscode.workspace.fs.delete(edit.uri);
-				return true;
+				return await this.revertCreatedEdit(edit);
 			}
 			const document = await vscode.workspace.openTextDocument(edit.uri);
 			let matchesProposedContent = document.getText() === edit.proposedContent;
@@ -234,6 +233,44 @@ export class AgentEditTracker {
 			return await document.save();
 		} catch {
 			return false;
+		}
+	}
+
+	/**
+	 * A file created by the agent is removed only while it still holds exactly
+	 * the proposed content. Without the check, anything the user or a formatter
+	 * wrote into the new file after creation was deleted without warning.
+	 */
+	private async revertCreatedEdit(edit: PendingFileEdit): Promise<boolean> {
+		try {
+			const diskText = await this.readDiskText(edit.uri);
+			if (diskText === undefined) {
+				// The file is already gone: nothing to undo.
+				return true;
+			}
+			const openDocument = vscode.workspace.textDocuments?.find(
+				(document) => document.uri.toString() === edit.uri.toString(),
+			);
+			if (openDocument?.isDirty && openDocument.getText() !== edit.proposedContent) {
+				return false;
+			}
+			if (diskText !== edit.proposedContent) {
+				return false;
+			}
+			// useTrash keeps an accidental delete recoverable from the OS trash.
+			await vscode.workspace.fs.delete(edit.uri, { useTrash: true, recursive: false });
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	private async readDiskText(uri: vscode.Uri): Promise<string | undefined> {
+		try {
+			const diskBytes = await vscode.workspace.fs.readFile(uri);
+			return Buffer.from(diskBytes).toString("utf8");
+		} catch {
+			return undefined;
 		}
 	}
 
