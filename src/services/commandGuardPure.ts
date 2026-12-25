@@ -20,6 +20,10 @@
  *   `git reset --hard`, archive extraction, bare network downloads). They are
  *   warned about, never blocked: blocking them would break ordinary workflows,
  *   and the approval prompt stays the only real gate.
+ * - The rules match raw text, so `assessCommand` first strips git's global
+ *   options (`git -C dir`, `git -c k=v`, `git --no-pager`). Without that a single
+ *   option hid the subcommand from every `git <subcommand>` rule, force pushes
+ *   included.
  *
  * This module deliberately has no `vscode` dependency so the guard, the timeout
  * clamping and the result formatting can be unit tested.
@@ -256,17 +260,41 @@ function segmentBinary(segment: string): string | undefined {
 	return token.split("/").pop()?.toLowerCase();
 }
 
+// A single global git option that may sit between the binary and the subcommand.
+// The value of `-C` / `-c` / `--git-dir` may be quoted or attached to the flag,
+// so both flavours are covered.
+const GIT_GLOBAL_OPTION_SOURCE = String.raw`(?:\s+(?:-[Cc]\s*(?:"[^"]*"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|exec-path)(?:=\S+|\s+(?:"[^"]*"|'[^']*'|\S+))|--(?:no-pager|paginate|no-optional-locks|literal-pathspecs|no-replace-objects|version|help)))`;
+
+const GIT_GLOBAL_OPTIONS = new RegExp(String.raw`\bgit\b(?:${GIT_GLOBAL_OPTION_SOURCE})*`, "g");
+
+/**
+ * Removes git's global options so the subcommand rules can see the subcommand.
+ *
+ * Git accepts options between the binary and the subcommand (`git -C dir clean
+ * -fdx`, `git -c core.pager=cat push --force`, `git --no-pager push origin
+ * +main`). Every rule below matches `git` immediately followed by its
+ * subcommand, so before this normalization a single global option silently
+ * downgraded the rule: `git -c ... push --force` was not even a warning, it was
+ * a plain `allow`. The result is only used for matching, never executed.
+ */
+export function stripGitGlobalOptions(command: string): string {
+	return command.replace(GIT_GLOBAL_OPTIONS, "git");
+}
+
 // Classifies a command: `block` for the destructive patterns above, `warn` for a
 // destructive-but-legitimate subcommand or a binary outside the tool-chain
 // allowlist, `allow` otherwise.
 export function assessCommand(command: string): CommandAssessment {
+	// The pattern tables are anchored on `git <subcommand>`, so the git global
+	// options are dropped once here instead of teaching every rule about them.
+	const normalized = stripGitGlobalOptions(command);
 	for (const rule of BLOCKED_COMMAND_RULES) {
-		if (rule.pattern.test(command)) {
+		if (rule.pattern.test(normalized)) {
 			return { verdict: "block", reason: rule.label };
 		}
 	}
 	for (const rule of DESTRUCTIVE_COMMAND_RULES) {
-		if (rule.pattern.test(command)) {
+		if (rule.pattern.test(normalized)) {
 			return { verdict: "warn", reason: rule.label, warning: "destructive_command" };
 		}
 	}

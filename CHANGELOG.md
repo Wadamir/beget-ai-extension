@@ -2,6 +2,7 @@
 
 ## 2.2.48
 
+- Closed a silent hole in the `run_command` guard (`src/services/commandGuardPure.ts`): the tables are anchored on `git <subcommand>`, so a single global git option downgraded them to `allow` — `git -c core.pager=cat push --force origin main` was not even warned about, and `git -C . clean -fdx` lost its warning. `stripGitGlobalOptions` now drops `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` (with quoted or attached values) and flag-only options like `--no-pager` before matching; the normalized text is used for matching only. Covered by `src/test/commandGuardPure.test.ts`.
 - Credential masking no longer corrupts source code (`src/utils/contextSecurity.ts`): added `maskFileContent`, used by `read_file` and `search_text`, which keeps `NAME = value` rules for config-like files and command output only. Code read by the agent keeps identifiers and types (`MAX_TOKEN: number`, `token expiration`, `API_KEY = config.apiKey`) instead of being rewritten to `***`.
 - One placeholder now leaves the extension everywhere: `maskSecrets` (command output, logs, diagnostics, attached context) rewrites its placeholder to `[[BEGET_MASKED]]`, so the model sees the same marker as in file contents.
 - Masked file contents now use the unique placeholder `[[BEGET_MASKED]]` instead of `***`, and `read_file` tells the model how many values were masked and that the placeholder must not be written back.

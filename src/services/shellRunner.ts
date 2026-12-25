@@ -14,6 +14,9 @@
  * - Builds a reduced child environment (`buildRestrictedEnv`): only an allowlist
  *   of tool-chain variables is forwarded, so one command cannot read CI tokens,
  *   API keys or other secrets that live in the extension host environment.
+ *   The allowlist also carries the transport and toolchain locations the guided
+ *   workflows need (SSH agent socket, corporate proxies, JVM/Go homes): without
+ *   them `git push` over SSH and every proxied registry or build fails.
  *
  * This module deliberately has no `vscode` dependency so it can be unit tested
  * with node:test.
@@ -85,6 +88,27 @@ const ENV_ALLOWED_KEYS = new Set([
 	"ProgramW6432",
 	"CommonProgramFiles",
 	"NODE_ENV",
+	// Transport and toolchain locations. These are paths and proxy URLs, not
+	// credentials: git needs the agent socket for SSH remotes, npm/gradle/maven
+	// need the proxy to reach a registry, and the JVM/Go/Node homes keep
+	// `javac`, `go build` and `npm i -g` from picking the wrong toolchain.
+	// A proxy URL that embeds `user:pass` is still masked by `maskSecrets`
+	// when the captured output is shown.
+	"SSH_AUTH_SOCK",
+	"SSH_AGENT_PID",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"ALL_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"JAVA_HOME",
+	"GOPATH",
+	"GOROOT",
+	"GRADLE_USER_HOME",
+	"M2_HOME",
+	"NODE_OPTIONS",
 ]);
 
 // npm passes its configuration (registry, proxy) through these variables.
@@ -94,6 +118,12 @@ const ENV_ALLOWED_PREFIXES = ["LC_", "npm_config_"];
 // `npm_config_//registry.npmjs.org/:_authToken` arrives through the prefix above.
 const SECRET_ENV_KEY =
 	/(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY$|^KEY$|AUTH|SESSION|COOKIE|CERT|SALT)/i;
+
+// Deliberate exceptions to the secret-name filter above: their names contain a
+// credential word but their values are a socket path / a pid, which is exactly
+// what makes agent-based SSH work. Anything that could point at a *program*
+// (`GIT_SSH_COMMAND`, `*_ASKPASS`) is never allowlisted, so this stays narrow.
+const SECRET_ENV_KEY_EXEMPT = new Set(["SSH_AUTH_SOCK", "SSH_AGENT_PID"]);
 
 export interface RestrictedEnv {
 	/** Environment handed to the child process. */
@@ -122,7 +152,7 @@ export function buildRestrictedEnv(source: NodeJS.ProcessEnv = process.env): Res
 			omittedKeys.push(key);
 			continue;
 		}
-		if (SECRET_ENV_KEY.test(key)) {
+		if (!SECRET_ENV_KEY_EXEMPT.has(key) && SECRET_ENV_KEY.test(key)) {
 			droppedSecretKeys.push(key);
 			continue;
 		}
