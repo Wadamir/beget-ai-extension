@@ -1,6 +1,6 @@
 import type { ChatToolCall } from "../../services/begetAi";
 import type { AgentApprovalDecision } from "../../services/agentRunner";
-import { RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
+import { BUDGET_INCREASE_TOOL_NAME, RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
 import { assessCommand } from "../../services/commandGuardPure";
 import type { ChatToWebviewMessage } from "./chatMessages";
 import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
@@ -13,8 +13,21 @@ export interface PendingToolApproval {
 	sessionId: string;
 	approvalKey: string;
 	reason?: string;
+	/** "allow_all" is downgraded to a one-time allow when this is false. */
+	cacheInSession: boolean;
 	resolve: (decision: AgentApprovalDecision) => void;
 }
+
+/**
+ * Approvals that are never remembered for the rest of the chat.
+ *
+ * `run_command` is an arbitrary shell script (spawn with `shell: true`), so a
+ * single "allow all" would hand the model an unbounded execution channel; the
+ * budget tool mutates the limits, so it is one-time by definition. File tools
+ * stay cacheable per path because every cached key is a concrete path and an
+ * edit is previewed before it lands.
+ */
+const ONE_TIME_APPROVAL_TOOLS = new Set<string>([RUN_COMMAND_TOOL_NAME, BUDGET_INCREASE_TOOL_NAME]);
 
 export class ToolApprovalBroker {
 	private readonly pendingApprovals = new Map<string, PendingToolApproval>();
@@ -55,6 +68,7 @@ export class ToolApprovalBroker {
 			this.pendingApprovals.set(requestId, {
 				sessionId,
 				approvalKey,
+				cacheInSession: !ONE_TIME_APPROVAL_TOOLS.has(toolName),
 				resolve,
 			});
 			this.postRequest({
@@ -89,6 +103,8 @@ export class ToolApprovalBroker {
 				sessionId,
 				approvalKey,
 				reason,
+				// Always-confirm edits are re-asked even after an "allow_all".
+				cacheInSession: reason !== "always",
 				resolve,
 			});
 			this.postRequest({
@@ -110,7 +126,9 @@ export class ToolApprovalBroker {
 		this.pendingApprovals.delete(requestId);
 
 		if (decision === "allow_all") {
-			if (pending.approvalKey.startsWith("request_budget_increase:") || pending.reason === "always") {
+			if (!pending.cacheInSession) {
+				// Downgraded by design: the caller only sees a one-time allow, so the
+				// next dangerous call asks again.
 				pending.resolve("allow");
 				return;
 			}

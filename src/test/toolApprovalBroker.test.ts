@@ -261,7 +261,7 @@ test("ToolApprovalBroker keeps request ids short for 300-character paths", async
 	assert.equal(await decision, "allow");
 });
 
-test("ToolApprovalBroker keys run_command approvals by the command text", async () => {
+test("ToolApprovalBroker never caches allow_all for run_command", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));
 	const call = makeCall("run_command", '{"command":"npm test"}');
@@ -271,21 +271,35 @@ test("ToolApprovalBroker keys run_command approvals by the command text", async 
 	broker.resolveResponse(requestId, "allow_all");
 	assert.equal(await first, "allow");
 
-	// The same command is remembered for this session without another prompt.
+	// The command is an arbitrary shell script, so "allow all" is downgraded to a
+	// one-time allow: the same command must ask again.
+	const second = broker.requestToolApproval(call, { command: "npm test" }, "session-a");
+	assert.equal(posted.length, 2);
+	const secondRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
+	broker.resolveResponse(secondRequestId, "deny");
+	assert.equal(await second, "deny");
+});
+
+test("ToolApprovalBroker still caches allow_all for path-scoped tools", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+
+	const first = broker.requestToolApproval(
+		makeCall("read_file", '{"path":"src/app.ts"}'),
+		{ path: "src/app.ts" },
+		"session-a",
+	);
+	const requestId = posted[0]?.type === "toolPermissionRequest" ? posted[0].requestId : "";
+	broker.resolveResponse(requestId, "allow_all");
+	assert.equal(await first, "allow");
+
 	assert.equal(
-		await broker.requestToolApproval(call, { command: "npm test" }, "session-a"),
+		await broker.requestToolApproval(
+			makeCall("read_file", '{"path":"src/app.ts"}'),
+			{ path: "src/app.ts" },
+			"session-a",
+		),
 		"allow",
 	);
 	assert.equal(posted.length, 1);
-
-	// A different command still asks for approval.
-	const other = broker.requestToolApproval(
-		makeCall("run_command", '{"command":"npm run lint"}'),
-		{ command: "npm run lint" },
-		"session-a",
-	);
-	assert.equal(posted.length, 2);
-	const otherRequestId = posted[1]?.type === "toolPermissionRequest" ? posted[1].requestId : "";
-	broker.resolveResponse(otherRequestId, "deny");
-	assert.equal(await other, "deny");
 });

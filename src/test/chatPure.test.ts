@@ -2210,6 +2210,21 @@ test("run_command approval card warns about the unrestricted shell", () => {
 	assert.match(cssSource, /\.tool-permission-notice/);
 });
 
+// "Allow all" must not become a permanent shell channel for run_command.
+test("run_command approval is one-time and says so", () => {
+	assert.ok(ruTranslations.permissionCommandOneTime?.trim());
+	assert.ok(enTranslations.permissionCommandOneTime?.trim());
+
+	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
+	assert.match(rendererSource, /permissionCommandOneTime/);
+	assert.match(rendererSource, /message\.name !== "request_budget_increase" && !oneTimeOnly/);
+
+	const brokerSource = readFileSync("src/ui/chat/toolApprovalBroker.ts", "utf8");
+	assert.match(brokerSource, /ONE_TIME_APPROVAL_TOOLS/);
+	assert.match(brokerSource, /cacheInSession/);
+	assert.match(brokerSource, /RUN_COMMAND_TOOL_NAME, BUDGET_INCREASE_TOOL_NAME/);
+});
+
 test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
 	assert.equal(estimateTextTokens("abcd"), 1);
 	assert.equal(estimateTextTokens("ab cd"), 2);

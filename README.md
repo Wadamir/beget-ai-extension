@@ -60,7 +60,7 @@ A VS Code extension that connects the editor to the OpenAI-compatible Beget AI A
 - Persistent chat sessions stored in VS Code workspace state.
 - A session selector in the chat header, plus buttons to create or delete a session.
 - An **Ask / Agent** mode selector below the gear button. `Ask` is the default; `Agent` provides tool-assisted workspace analysis.
-- In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions.
+- In `Agent` mode, file search and reading require explicit approval. The chat also supports **Allow once**, **Allow all in this chat**, and **Deny** decisions. There is no allow-all for `run_command`: a command is an arbitrary shell script, so every decision covers that single command only and the button is not offered.
 - Agent actions can list and read workspace files, search text, collect diagnostics, create files, append text, propose complete-file or line-range replacements, and run approved shell commands.
 - Paste a screenshot into the composer to add it to the current question as an image attachment. Up to 5 images (max 8 MB each) are sent and then dropped, so they are never stored in the session history.
 - The unsent question draft is restored after the view is hidden or the window is reloaded.
@@ -243,7 +243,7 @@ The result is displayed in the assistant message metadata. It is an estimate bas
 5. Send the request with `Enter` or the send button.
 6. Continue the conversation; code context is included automatically.
 7. In **Ask** mode, use the compact copy button above a code block.
-8. In **Agent** mode, approve or deny read/search tool requests. Use **Allow all in this chat** to approve matching requests in the current session. Keep or revert applied file edits through the pending-edits panel.
+8. In **Agent** mode, approve or deny read/search tool requests. Use **Allow all in this chat** to approve matching requests in the current session; `run_command` has no allow-all, so each command is confirmed separately. Keep or revert applied file edits through the pending-edits panel.
 9. Use the session selector in the header to switch conversations, or create/delete sessions with `+` and the trash button.
 
 When the active editor changes or the selection changes, the chat updates its context badge. The selection or full file is included only in the next relevant request; it is not sent when no file or code text is available.

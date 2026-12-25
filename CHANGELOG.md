@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.43
+
+- `Allow all in this chat` is no longer remembered for `run_command`: since a command is an arbitrary shell script, the decision is downgraded to a one-time allow and every new command asks again (`src/ui/chat/toolApprovalBroker.ts`).
+- Collected the "never cache" policy into `ONE_TIME_APPROVAL_TOOLS` (also covers `request_budget_increase`) instead of scattered key/reason string checks.
+- The approval card for `run_command` now hides the `Allow all` button and states that the decision applies to this command only; localized as `permissionCommandOneTime` (ru/en).
+- Path-scoped tools (`read_file`, `propose_edit`) still honor `Allow all` per path, and `always-confirm` edits still re-ask.
+
 ## 2.2.38
 
 - Documented the real `run_command` security boundary: explicit approval plus the reduced child environment, not the pattern list, because commands run with `shell: true` and any blocklist is bypassable (`src/services/commandGuardPure.ts` header, `README.md`, `README_RU.md`).
