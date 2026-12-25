@@ -36,10 +36,14 @@ import {
 	createBudgetIncreaseToolCall,
 	decideNextStep,
 	deniedToolResult,
+	dropExpectedEdit,
 	estimateTokenIncrease,
+	expectedEditPath,
+	type ExpectedEditMap,
 	formatAgentToolCallForLog,
 	formatAgentToolResultForLog,
 	isCacheableTool,
+	isExpectedEdit,
 	joinAnswerSections,
 	limitAgentMessages as limitAgentMessagesPure,
 	markTruncatedAnswer,
@@ -47,6 +51,7 @@ import {
 	MAX_RESPONSE_TOKENS_CAP,
 	normalizeBudgetIncreaseArgs,
 	normalizeCacheKey,
+	registerExpectedEdit,
 	shouldOfferLimitEscalation,
 	shouldRetryFinalWithoutTools,
 	toToolFailure,
@@ -292,7 +297,8 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 	};
 	const readCache = new Map<string, AgentToolResult>();
 	const readFiles = new Set<string>();
-	let applyingEditPath: string | undefined;
+	// Paths the agent is editing, with an expiry timestamp per path.
+	const expectedEdits: ExpectedEditMap = new Map();
 	const markUserModifiedPath = (uri: vscode.Uri): void => {
 		if (uri.scheme !== "file") {
 			return;
@@ -305,7 +311,9 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		if (!relPath) {
 			return;
 		}
-		if (applyingEditPath === relPath) {
+		// Change events of the agent's own edits arrive after the tool returned,
+		// so the window - not the call stack - decides what is a user change.
+		if (isExpectedEdit(expectedEdits, relPath, Date.now())) {
 			return;
 		}
 		readCache.clear();
@@ -505,13 +513,17 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 		let toolResult: AgentToolResult;
 		if (call.function.name === WRITE_TOOL_NAME) {
-			applyingEditPath =
-				typeof args.path === "string" ? normalizeWorkspaceSubpath(args.path) : undefined;
+			// Parsed before validation so "src/a.ts:10-20" still marks "src/a.ts".
+			registerExpectedEdit(expectedEdits, expectedEditPath(args), Date.now());
 		}
 		try {
 			toolResult = await tool.execute(args, context, extra);
 		} catch (error) {
 			toolResult = toToolFailure(error);
+		}
+		if (call.function.name === WRITE_TOOL_NAME && !toolResult.ok) {
+			// A denied or failed edit never touched the file: close the window early.
+			dropExpectedEdit(expectedEdits, expectedEditPath(args));
 		}
 		if (call.function.name === BUDGET_INCREASE_TOOL_NAME && toolResult.ok) {
 			manualBudgetIncreaseUsed = true;
@@ -523,7 +535,6 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		}
 		// Tool-specific bookkeeping lives in the TOOL_EFFECTS table, not in the loop.
 		await applyToolEffects(effectState, call.function.name, args, toolResult);
-		applyingEditPath = undefined;
 
 		if (cacheKey && toolResult.ok) {
 			readCache.set(cacheKey, toolResult);

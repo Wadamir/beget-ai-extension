@@ -11,9 +11,15 @@ import {
 	applyBudgetIncrease,
 	canRequestAgentBudgetIncrease,
 	decideNextStep,
+	dropExpectedEdit,
+	EXPECTED_EDIT_WINDOW_MS,
+	expectedEditPath,
 	formatAgentToolCallForLog,
 	formatAgentToolResultForLog,
+	isExpectedEdit,
 	MAX_ITERATIONS_CAP,
+	pruneExpectedEdits,
+	registerExpectedEdit,
 } from "../services/agentRunnerPure";
 
 function loadRunAgentForTest(): (options: Record<string, unknown>) => Promise<{
@@ -435,6 +441,50 @@ test("formatAgentToolCallForLog protects invalid arguments", () => {
 	);
 	assert.doesNotMatch(invalidSearch, /username|password/);
 	assert.match(invalidSearch, /\/\/\*\*\*@github\.com/);
+});
+
+test("expectedEditPath normalizes line ranges and ignores invalid args", () => {
+	assert.equal(expectedEditPath({ path: "src/a.ts:10-20" }), "src/a.ts");
+	assert.equal(expectedEditPath({ path: "  ./src/a.ts:12  " }), "src/a.ts");
+	assert.equal(expectedEditPath({ path: "src/a.ts" }), "src/a.ts");
+	assert.equal(expectedEditPath({}), undefined);
+	assert.equal(expectedEditPath({ path: 42 }), undefined);
+});
+
+test("expected edits are tracked as a time window, not a stack flag", () => {
+	const edits = new Map<string, number>();
+	const now = 1_000;
+
+	registerExpectedEdit(edits, "src/a.ts", now);
+	// Late change events of the agent's own edit must still be swallowed.
+	assert.equal(isExpectedEdit(edits, "src/a.ts", now + 10), true);
+	assert.equal(isExpectedEdit(edits, "src/a.ts", now + EXPECTED_EDIT_WINDOW_MS), true);
+	// Another file is always a user change.
+	assert.equal(isExpectedEdit(edits, "src/b.ts", now + 10), false);
+	// After the window a change is a user change again and the entry is dropped.
+	assert.equal(isExpectedEdit(edits, "src/a.ts", now + EXPECTED_EDIT_WINDOW_MS + 1), false);
+	assert.equal(edits.size, 0);
+});
+
+test("dropExpectedEdit and pruneExpectedEdits keep the map clean", () => {
+	const edits = new Map<string, number>();
+
+	// A denied or failed edit closes its window immediately.
+	registerExpectedEdit(edits, "src/a.ts", 1_000);
+	dropExpectedEdit(edits, "src/a.ts");
+	assert.equal(isExpectedEdit(edits, "src/a.ts", 1_001), false);
+	assert.equal(edits.size, 0);
+
+	// Missing paths are ignored instead of crashing the tool loop.
+	registerExpectedEdit(edits, undefined, 1_000);
+	dropExpectedEdit(edits, undefined);
+	assert.equal(edits.size, 0);
+
+	// Only expired windows are pruned, live ones survive.
+	registerExpectedEdit(edits, "src/old.ts", 0);
+	registerExpectedEdit(edits, "src/new.ts", 5_000);
+	pruneExpectedEdits(edits, EXPECTED_EDIT_WINDOW_MS + 1);
+	assert.deepEqual([...edits.keys()], ["src/new.ts"]);
 });
 
 test("formatAgentToolResultForLog formats success, cache, errors, and budget detail", () => {

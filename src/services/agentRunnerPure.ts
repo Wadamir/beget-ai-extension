@@ -1,5 +1,9 @@
 import { maskGitCredentials } from "../utils/contextSecurity";
-import type { ChatContentPart } from "../utils/chatContextPure";
+import {
+	normalizeWorkspaceSubpath,
+	parsePathWithLineRange,
+	type ChatContentPart,
+} from "../utils/chatContextPure";
 import {
 	DEFAULT_MAX_CHAT_HISTORY_CHARS,
 	MAX_AGENT_ITERATIONS_CAP,
@@ -598,6 +602,67 @@ export function normalizeCacheKey(name: string, args: Record<string, unknown>): 
 		return value;
 	};
 	return `${name}:${JSON.stringify(normalize(args))}`;
+}
+
+// --- Expected edits --------------------------------------------------------
+// Editor events arrive asynchronously (sometimes long after a tool finished),
+// so an agent edit is remembered as a time window instead of a stack-scoped flag.
+export const EXPECTED_EDIT_WINDOW_MS = 1500;
+
+export type ExpectedEditMap = Map<string, number>;
+
+/**
+ * The path the model asked to edit, parsed before validation:
+ * "src/a.ts:10-20" must mark "src/a.ts" and never the raw argument.
+ */
+export function expectedEditPath(args: Record<string, unknown>): string | undefined {
+	if (typeof args.path !== "string") {
+		return undefined;
+	}
+	return normalizeWorkspaceSubpath(parsePathWithLineRange(args.path).path);
+}
+
+/** Opens (or refreshes) the window in which change events belong to the agent. */
+export function registerExpectedEdit(
+	edits: ExpectedEditMap,
+	relPath: string | undefined,
+	now: number,
+	windowMs = EXPECTED_EDIT_WINDOW_MS,
+): void {
+	if (!relPath) {
+		return;
+	}
+	pruneExpectedEdits(edits, now);
+	edits.set(relPath, now + Math.max(0, windowMs));
+}
+
+/** Forgets the window early, for example when the edit never touched the file. */
+export function dropExpectedEdit(edits: ExpectedEditMap, relPath: string | undefined): void {
+	if (relPath) {
+		edits.delete(relPath);
+	}
+}
+
+/** True while a change event for this path is the agent's own edit. */
+export function isExpectedEdit(edits: ExpectedEditMap, relPath: string, now: number): boolean {
+	const expiresAt = edits.get(relPath);
+	if (expiresAt === undefined) {
+		return false;
+	}
+	if (now <= expiresAt) {
+		return true;
+	}
+	edits.delete(relPath);
+	return false;
+}
+
+/** Drops expired windows so the map cannot grow during a long run. */
+export function pruneExpectedEdits(edits: ExpectedEditMap, now: number): void {
+	for (const [relPath, expiresAt] of edits) {
+		if (now > expiresAt) {
+			edits.delete(relPath);
+		}
+	}
 }
 
 // Truncation retries ask for a proportional slice of the current response budget.

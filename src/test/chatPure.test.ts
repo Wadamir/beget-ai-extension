@@ -1260,7 +1260,10 @@ test("agent runner invalidates cache and tracks user modifications", () => {
 	assert.match(source, /readCache\.clear\(\)/);
 	assert.match(source, /runSubscriptions\.dispose\(\)/);
 	assert.match(source, /context\.userModifiedPaths\.delete\(relPath\)/);
-	assert.match(source, /applyingEditPath === relPath/);
+	assert.match(source, /registerExpectedEdit\(expectedEdits, expectedEditPath\(args\)/);
+	assert.match(source, /isExpectedEdit\(expectedEdits, relPath, Date\.now\(\)\)/);
+	assert.match(source, /dropExpectedEdit\(expectedEdits, expectedEditPath\(args\)\)/);
+	assert.doesNotMatch(source, /applyingEditPath/);
 });
 
 test("read_file reports and consumes user modification state", () => {
