@@ -972,7 +972,7 @@ const proposeEdit: AgentTool = {
 	spec: {
 		name: "propose_edit",
 		description:
-			"Edit or create a workspace file. Pass path with oldText and newText for targeted edits, append text for appending, or content for a new file or full rewrite.",
+			"Edit or create a workspace file. Exactly one write mode per call: oldText+newText (targeted replacement, oldText must be non-empty and match once), append (text added at the end of the file), or content (new file or full rewrite). append and oldText/newText cannot be combined with content.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -982,7 +982,8 @@ const proposeEdit: AgentTool = {
 				},
 				oldText: {
 					type: "string",
-					description: "Exact existing text to replace; must occur exactly once.",
+					description:
+						"Exact existing text to replace; must occur exactly once and must not be empty (an empty oldText is rejected, it never means 'insert at the start').",
 				},
 				newText: {
 					type: "string",
@@ -994,7 +995,8 @@ const proposeEdit: AgentTool = {
 				},
 				append: {
 					type: "string",
-					description: "Text to append at the end of an existing file.",
+					description:
+						"Text to append at the end of an existing file. Cannot be combined with oldText/newText or content.",
 				},
 			},
 			required: ["path"],
@@ -1009,14 +1011,20 @@ const proposeEdit: AgentTool = {
 		const hasNewText = typeof args.newText === "string";
 		const hasContent = typeof args.content === "string";
 		const hasAppend = typeof args.append === "string";
-		const textReplacementMode =
-			hasOldText && hasNewText && !(args.oldText === "" && (args.newText as string).length > 0);
-		const completeContentMode = hasContent && !textReplacementMode;
-		const appendMode =
-			hasAppend ||
-			(hasOldText && hasNewText && args.oldText === "" && (args.newText as string).length > 0);
+		// Exactly one write mode per call. An empty `oldText` is never reinterpreted
+		// as an append: that silently meant "insert at the start of the file".
+		const textReplacementMode = hasOldText && hasNewText;
+		const appendMode = hasAppend;
+		const completeContentMode = hasContent;
 		if (hasOldText !== hasNewText) {
 			return { ok: false, content: "oldText and newText must be provided together." };
+		}
+		if (textReplacementMode && (args.oldText as string) === "") {
+			return {
+				ok: false,
+				content:
+					"oldText must not be empty. Use append to add text at the end of the file, or content to rewrite it.",
+			};
 		}
 		if (!textReplacementMode && !completeContentMode && !appendMode) {
 			return {
@@ -1025,13 +1033,13 @@ const proposeEdit: AgentTool = {
 					"Provide oldText and newText for a targeted edit, append for appending, or content for a new file/full rewrite.",
 			};
 		}
-		if ((textReplacementMode || appendMode) && hasContent) {
+		if ((textReplacementMode || appendMode) && completeContentMode) {
 			return {
 				ok: false,
 				content: "oldText/newText/append cannot be combined with content.",
 			};
 		}
-		if (hasAppend && (hasOldText || hasNewText)) {
+		if (appendMode && textReplacementMode) {
 			return { ok: false, content: "append cannot be combined with oldText/newText." };
 		}
 		if (hasPathLineRange && !textReplacementMode) {
@@ -1087,8 +1095,7 @@ const proposeEdit: AgentTool = {
 		let proposedText = existing?.proposedContent ?? fullText;
 		const eol = !creating && document!.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
 		if (appendMode) {
-			const appendText = hasAppend ? (args.append as string) : (args.newText as string);
-			proposedText = applyAppendText(proposedText, appendText, eol);
+			proposedText = applyAppendText(proposedText, args.append as string, eol);
 		} else if (textReplacementMode) {
 			const replacement = applySearchReplaceText(
 				proposedText,
@@ -1137,7 +1144,18 @@ const proposeEdit: AgentTool = {
 			const currentDocument = vscode.workspace.textDocuments.find(
 				(document) => document.uri.toString() === resolvedUri.toString(),
 			);
-			if (currentDocument && (currentDocument.isDirty || currentDocument.getText() !== fullText)) {
+			// The proposal was computed before the approval round trip, so the
+			// text is re-read afterwards. Without this check an edit would
+			// silently revert anything changed while the user was deciding.
+			let textAfterApproval = fullText;
+			if (!creating) {
+				const approvalDocument = await openTextDocument(resolvedUri);
+				if (!approvalDocument) {
+					return { ok: false, content: "File not found.", reason: "not_found" };
+				}
+				textAfterApproval = approvalDocument.getText();
+			}
+			if ((currentDocument && currentDocument.isDirty) || textAfterApproval !== fullText) {
 				return {
 					ok: false,
 					reason: "dirty",
@@ -1150,67 +1168,51 @@ const proposeEdit: AgentTool = {
 					content: `No changes were needed for ${resolvedRelPath}.`,
 				};
 			}
+			// The file may have been created while the user was deciding, so the
+			// creation state is re-checked after the approval round trip.
+			const creatingAfterApproval = completeContentMode && !(await pathExists(resolvedUri));
+			if (!creatingAfterApproval) {
+				// Existing file: share the exact write path of the non-confirm flow
+				// so pending-edit bookkeeping and diff statistics cannot diverge.
+				let approvedEdit;
+				try {
+					approvedEdit = await extra.pendingEdits.applyWithTracking(
+						resolvedUri,
+						resolvedRelPath,
+						proposedText,
+					);
+				} catch (error) {
+					return toToolFailure(error);
+				}
+				extra.onPendingEditsUpdated();
+				if (!approvedEdit) {
+					return {
+						ok: true,
+						content: `No changes were needed for ${resolvedRelPath}.`,
+					};
+				}
+				return {
+					ok: true,
+					content: `Applied ${resolvedRelPath} after approval (+${approvedEdit.addedLines} -${approvedEdit.removedLines}).`,
+				};
+			}
+			// New file: there is no buffer to edit, so the content is written directly.
 			try {
 				await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(proposedText, "utf8"));
 			} catch {
 				return toToolFailure(new Error("Could not save the approved edit."));
 			}
-			const openDocumentAfterWrite = await openTextDocument(resolvedUri);
-			if (openDocumentAfterWrite && openDocumentAfterWrite.getText() !== proposedText) {
-				const workspaceEdit = new vscode.WorkspaceEdit();
-				const fullRange = new vscode.Range(
-					openDocumentAfterWrite.positionAt(0),
-					openDocumentAfterWrite.positionAt(openDocumentAfterWrite.getText().length),
-				);
-				workspaceEdit.replace(resolvedUri, fullRange, proposedText);
-				const synced = await vscode.workspace.applyEdit(workspaceEdit);
-				if (!synced) {
-					try {
-						await vscode.workspace.fs.writeFile(resolvedUri, Buffer.from(fullText, "utf8"));
-					} catch (error) {
-						return toToolFailure(error);
-					}
-					const reloadedDocument = await openTextDocument(resolvedUri);
-					const bufferMatchesOriginal = reloadedDocument
-						? reloadedDocument.getText() === fullText
-						: true;
-					return bufferMatchesOriginal
-						? {
-								ok: false,
-								reason: "dirty",
-								content:
-									"Disk changes were reverted and the open editor buffer already matches the original content.",
-							}
-						: {
-								ok: false,
-								reason: "dirty",
-								content:
-									"Disk changes were reverted, but the open editor buffer could not be synchronized. Save or close the tab before retrying.",
-							};
-				}
-				const saved = await openDocumentAfterWrite.save();
-				if (!saved) {
-					extra.pendingEdits.setEdit(resolvedRelPath, resolvedUri, fullText, proposedText, creating);
-					extra.onPendingEditsUpdated();
-					return {
-						ok: false,
-						reason: "dirty_pending",
-						content:
-							"Saved to disk, but the editor buffer could not be saved automatically; use Keep or Revert in the panel.",
-					};
-				}
-			}
-			const edit = extra.pendingEdits.setEdit(
+			const createdEdit = extra.pendingEdits.setEdit(
 				resolvedRelPath,
 				resolvedUri,
 				fullText,
 				proposedText,
-				creating,
+				true,
 			);
 			extra.onPendingEditsUpdated();
 			return {
 				ok: true,
-				content: `Saved ${resolvedRelPath} after approval (+${edit.addedLines} -${edit.removedLines}).`,
+				content: `Created ${resolvedRelPath} after approval (+${createdEdit.addedLines} -${createdEdit.removedLines}).`,
 			};
 		}
 		if (document?.isDirty) {

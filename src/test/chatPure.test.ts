@@ -1213,7 +1213,7 @@ test("shouldConfirmEdit applies the complete confirmation matrix", () => {
 	assert.equal(shouldConfirmEdit(false, "always"), true);
 });
 
-test("propose_edit appends oldText empty and newText to the end", async () => {
+test("propose_edit rejects an empty oldText and appends only through append", async () => {
 	const base = mkdtempSync(join(tmpdir(), "beget-propose-append-"));
 	const root = join(base, "root");
 	mkdirSync(root);
@@ -1280,18 +1280,42 @@ test("propose_edit appends oldText empty and newText to the end", async () => {
 			return { addedLines: 1, removedLines: 0 };
 		},
 	};
-	const result = await proposeEdit.execute(
+	const extra = {
+		pendingEdits: pendingEdits as never,
+		onPendingEditsUpdated: () => {},
+		requestPathApproval: async () => true,
+		diffPreview: {} as never,
+	};
+	// An empty oldText is never reinterpreted as an append or as an insertion
+	// at the start of the file.
+	const emptyOldText = await proposeEdit.execute(
 		{ path: "append.txt", oldText: "", newText: "tail" },
 		context,
-		{
-			pendingEdits: pendingEdits as never,
-			onPendingEditsUpdated: () => {},
-			requestPathApproval: async () => true,
-			diffPreview: {} as never,
-		},
+		extra,
 	);
-	assert.equal(result.ok, true);
+	assert.equal(emptyOldText.ok, false);
+	assert.match(emptyOldText.content, /oldText must not be empty/);
+	assert.equal(appliedText, undefined);
+	assert.equal(readFileSync(target, "utf8"), "base");
+
+	const appended = await proposeEdit.execute({ path: "append.txt", append: "tail" }, context, extra);
+	assert.equal(appended.ok, true);
 	assert.equal(appliedText, "base\ntail");
+
+	const conflicting = await proposeEdit.execute(
+		{ path: "append.txt", append: "tail", content: "rewrite" },
+		context,
+		extra,
+	);
+	assert.equal(conflicting.ok, false);
+	assert.match(conflicting.content, /cannot be combined with content/);
+
+	const properties = proposeEdit.spec.parameters.properties as Record<
+		string,
+		{ description: string }
+	>;
+	assert.match(properties.oldText.description, /must not be empty/);
+	assert.match(properties.append.description, /Cannot be combined with oldText\/newText or content/);
 	rmSync(base, { recursive: true, force: true });
 });
 
@@ -1378,7 +1402,12 @@ test("propose_edit passes always approval reason to requestPathApproval", async 
 	const pendingEdits = {
 		get: () => undefined,
 		setEdit: () => ({ addedLines: 1, removedLines: 1 }),
-		applyWithTracking: async () => undefined,
+		// The approved flow for existing files goes through the same tracked
+		// write path as the immediate flow.
+		applyWithTracking: async (_uri: unknown, relPath: string, nextText: string) => {
+			writeFileSync(join(root, relPath), nextText);
+			return { addedLines: 1, removedLines: 1 };
+		},
 	};
 	const result = await proposeEdit.execute({ path: "approved.txt", content: "after" }, context, {
 		pendingEdits: pendingEdits as never,
@@ -1394,6 +1423,89 @@ test("propose_edit passes always approval reason to requestPathApproval", async 
 	assert.equal(approvalArgs?.[1], "always");
 	assert.equal(approvalArgs?.[3], "propose_edit");
 	assert.equal(readFileSync(join(root, "approved.txt"), "utf8"), "after");
+	rmSync(base, { recursive: true, force: true });
+});
+
+test("propose_edit rejects edits computed before a concurrent change", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-propose-stale-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const target = join(root, "stale.txt");
+	writeFileSync(target, "before");
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	let applied = false;
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		EndOfLine: { CRLF: 2, LF: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				writeFile: async (uri: { fsPath: string }, bytes: Uint8Array) => {
+					writeFileSync(uri.fsPath, Buffer.from(bytes).toString("utf8"));
+				},
+				delete: async () => {},
+			},
+			openTextDocument: async (uri: { fsPath: string }) => ({
+				uri,
+				isDirty: false,
+				eol: 1,
+				getText: () => readFileSync(uri.fsPath, "utf8"),
+				positionAt: (offset: number) => ({ line: 0, character: offset }),
+				save: async () => true,
+			}),
+		},
+		WorkspaceEdit: class {},
+		Range: class {},
+	};
+	const tools = loadAgentToolsForTest(vscodeStub, "always");
+	const proposeEdit = tools.find((tool) => tool.spec.name === "propose_edit")!;
+	const context = {
+		signal: new AbortController().signal,
+		workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+		rootRealPath: realpathSync(root),
+		gitIgnoreRules: [],
+		charsRemaining: 1000,
+		callsRemaining: 100,
+		log: () => {},
+		initialContextPaths: new Set<string>(),
+		userModifiedPaths: new Set<string>(),
+	} as unknown as import("../services/agentTools").AgentToolContext;
+	const pendingEdits = {
+		get: () => undefined,
+		setEdit: () => ({ addedLines: 1, removedLines: 1 }),
+		applyWithTracking: async () => {
+			applied = true;
+			return { addedLines: 1, removedLines: 1 };
+		},
+	};
+	const result = await proposeEdit.execute({ path: "stale.txt", content: "after" }, context, {
+		pendingEdits: pendingEdits as never,
+		onPendingEditsUpdated: () => {},
+		requestPathApproval: async () => {
+			// The user edits the file while the approval prompt is open.
+			writeFileSync(target, "user edit");
+			return true;
+		},
+		diffPreview: {} as never,
+	});
+	assert.equal(result.ok, false);
+	assert.equal(result.reason, "dirty");
+	assert.equal(applied, false);
+	assert.equal(readFileSync(target, "utf8"), "user edit");
 	rmSync(base, { recursive: true, force: true });
 });
 
@@ -1419,27 +1531,39 @@ test("read_file reports and consumes user modification state", () => {
 	assert.match(source, /context\.userModifiedPaths\.delete\(resolved\.relPath\)/);
 });
 
-test("approved edits reject open dirty documents before direct write", () => {
+test("approved edits reject open dirty documents and reuse the tracked write path", () => {
 	const source = readFileSync("src/services/agentTools.ts", "utf8");
 	assert.match(source, /workspace\.textDocuments\.find/);
 	assert.match(source, /openDocumentBeforeApproval\?\.isDirty/);
 	assert.match(source, /Please save it before applying edits/);
 	assert.match(source, /currentDocument\.isDirty/);
-	assert.match(source, /currentDocument\.getText\(\) !== fullText/);
 	assert.match(source, /File changed while waiting for approval/);
-	assert.match(source, /Disk changes were reverted/);
-	assert.match(source, /Disk changes were reverted, but the open editor buffer/);
-	assert.match(source, /Saved to disk, but the editor buffer could not be saved automatically/);
+	// Changes made while the approval was pending are detected by re-reading
+	// the file, not only by inspecting already open documents.
+	assert.match(source, /textAfterApproval !== fullText/);
+	// The approval flow must not re-implement writing: existing files go through
+	// the same tracked path as the immediate flow, and creation state is
+	// re-checked after the approval round trip.
+	assert.match(
+		source,
+		/const creatingAfterApproval = completeContentMode && !\(await pathExists\(resolvedUri\)\)/,
+	);
+	const approvalIndex = source.indexOf("const approved = await extra.requestPathApproval(");
+	const applyIndex = source.indexOf("applyWithTracking(", approvalIndex);
+	const writeIndex = source.indexOf("workspace.fs.writeFile(", approvalIndex);
+	assert.ok(applyIndex > approvalIndex, "approval flow must reuse applyWithTracking");
+	assert.ok(
+		writeIndex === -1 || writeIndex > applyIndex,
+		"direct write only allowed for files that still do not exist",
+	);
 });
 
 test("dirty pending edits show Keep or Revert instead of retry guidance", () => {
 	const toolsSource = readFileSync("src/services/agentTools.ts", "utf8");
 	const runnerSource = readFileSync("src/services/agentRunner.ts", "utf8");
 	const chatSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
-	assert.match(
-		toolsSource,
-		/reason: "dirty_pending"[\s\S]*?Saved to disk, but the editor buffer could not be saved automatically/,
-	);
+	// propose_edit no longer has a second write path that could leave a
+	// "dirty_pending" record behind: saving goes through applyWithTracking.
 	assert.match(
 		toolsSource,
 		/reason: "dirty",[\r\n\s]+content:[\r\n\s]+"File changed while waiting for approval/,
