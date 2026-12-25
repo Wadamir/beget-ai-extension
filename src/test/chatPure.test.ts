@@ -793,12 +793,16 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 			uriFile(join(root, "src", "ui", "chatView.ts")),
 			uriFile(join(root, "src", "root.ts")),
 		];
+		// Every glob handed to RelativePattern is recorded to assert the normalization.
+		const relativePatterns: string[] = [];
 		const vscodeStub = {
 			RelativePattern: class {
 				constructor(
 					public base: unknown,
 					public pattern: string,
-				) {}
+				) {
+					relativePatterns.push(pattern);
+				}
 			},
 			Uri: {
 				file: uriFile,
@@ -859,8 +863,151 @@ test("list_files normalizes dir and rejects outside paths", async () => {
 			assert.equal(invalidResult.ok, false);
 			assert.match(invalidResult.content, /Invalid dir/);
 		}
+
+		// Glob arguments are normalized before they reach RelativePattern.
+		relativePatterns.length = 0;
+		const normalizedGlobResult = await listFiles.execute({ glob: "./src//**" }, context, {} as never);
+		assert.equal(normalizedGlobResult.ok, true);
+		assert.deepEqual(relativePatterns, ["src/**"]);
+
+		const backslashGlobResult = await listFiles.execute(
+			{ glob: "src\\ui\\*.ts" },
+			context,
+			{} as never,
+		);
+		assert.equal(backslashGlobResult.ok, true);
+		assert.deepEqual(relativePatterns.at(-1), "src/ui/*.ts");
+
+		const defaultGlobResult = await listFiles.execute({}, context, {} as never);
+		assert.equal(defaultGlobResult.ok, true);
+		assert.deepEqual(relativePatterns.at(-1), "**/*");
+
+		for (const invalidGlob of ["../outside/**", "/abs/**", "C:/abs/**", "src/../../etc/**"]) {
+			relativePatterns.length = 0;
+			const invalidGlobResult = await listFiles.execute({ glob: invalidGlob }, context, {} as never);
+			assert.equal(invalidGlobResult.ok, false, `glob ${invalidGlob} must be rejected`);
+			assert.match(invalidGlobResult.content, /Invalid glob/);
+			assert.deepEqual(relativePatterns, []);
+		}
+
+		const nonStringGlobResult = await listFiles.execute({ glob: 42 }, context, {} as never);
+		assert.equal(nonStringGlobResult.ok, false);
+		assert.match(nonStringGlobResult.content, /Invalid glob/);
+
+		const oversizedGlobResult = await listFiles.execute(
+			{ glob: `${"a/".repeat(150)}*.ts` },
+			context,
+			{} as never,
+		);
+		assert.equal(oversizedGlobResult.ok, false);
+		assert.match(oversizedGlobResult.content, /Invalid glob/);
 	} finally {
 		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("search_text reports mode-aware length errors and validates glob", async () => {
+	const root = mkdtempSync(join(tmpdir(), "beget-search-text-"));
+	try {
+		const uriFile = (fsPath: string) => ({
+			scheme: "file",
+			fsPath,
+			path: fsPath,
+			toString: () => `file://${fsPath}`,
+		});
+		const relativePatterns: string[] = [];
+		const vscodeStub = {
+			RelativePattern: class {
+				constructor(
+					public base: unknown,
+					public pattern: string,
+				) {
+					relativePatterns.push(pattern);
+				}
+			},
+			Uri: {
+				file: uriFile,
+				joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+					uriFile(join(baseUri.fsPath, ...segments)),
+			},
+			workspace: {
+				findFiles: async () => [],
+				asRelativePath: (uri: { fsPath: string }) => relative(root, uri.fsPath).replace(/\\/g, "/"),
+				fs: {},
+			},
+			FileType: { Directory: 2, File: 1 },
+		};
+		const tools = loadAgentToolsForTest(vscodeStub, "never");
+		const searchText = tools.find((tool) => tool.spec.name === "search_text")!;
+		const context = {
+			signal: new AbortController().signal,
+			workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+			rootRealPath: realpathSync(root),
+			gitIgnoreRules: [],
+			charsRemaining: 1000,
+			callsRemaining: 100,
+			log: () => {},
+			initialContextPaths: new Set<string>(),
+			userModifiedPaths: new Set<string>(),
+		} as unknown as import("../services/agentTools").AgentToolContext;
+
+		const longQuery = "a".repeat(201);
+		const literalTooLong = await searchText.execute({ query: longQuery }, context, {} as never);
+		assert.equal(literalTooLong.ok, false);
+		assert.match(literalTooLong.content, /The search query is too long/);
+		assert.doesNotMatch(literalTooLong.content, /regular expression/i);
+
+		const regexTooLong = await searchText.execute(
+			{ query: longQuery, isRegex: true },
+			context,
+			{} as never,
+		);
+		assert.equal(regexTooLong.ok, false);
+		assert.match(regexTooLong.content, /The regular expression is too long/);
+
+		const invalidRegex = await searchText.execute(
+			{ query: "(unclosed", isRegex: true },
+			context,
+			{} as never,
+		);
+		assert.equal(invalidRegex.ok, false);
+		assert.match(invalidRegex.content, /Invalid regular expression/);
+
+		const catastrophic = await searchText.execute(
+			{ query: "(a+)+", isRegex: true },
+			context,
+			{} as never,
+		);
+		assert.equal(catastrophic.ok, false);
+		assert.match(catastrophic.content, /catastrophic backtracking/);
+
+		for (const invalidGlob of ["../outside/**", "/abs/**"]) {
+			relativePatterns.length = 0;
+			const invalidGlobResult = await searchText.execute(
+				{ query: "needle", glob: invalidGlob },
+				context,
+				{} as never,
+			);
+			assert.equal(invalidGlobResult.ok, false, `glob ${invalidGlob} must be rejected`);
+			assert.match(invalidGlobResult.content, /Invalid glob/);
+			assert.deepEqual(relativePatterns, []);
+		}
+
+		relativePatterns.length = 0;
+		const normalizedGlob = await searchText.execute(
+			{ query: "needle", glob: "./src//**" },
+			context,
+			{} as never,
+		);
+		assert.equal(normalizedGlob.ok, true);
+		assert.deepEqual(relativePatterns, ["src/**"]);
+
+		relativePatterns.length = 0;
+		const defaultGlob = await searchText.execute({ query: "needle" }, context, {} as never);
+		assert.equal(defaultGlob.ok, true);
+		assert.deepEqual(relativePatterns, ["**/*"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });
 

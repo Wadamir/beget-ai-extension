@@ -37,7 +37,12 @@ import {
 	validateRealTarget,
 } from "../utils/pathPolicy";
 import { stripRelativePrefix, toPosixPath } from "../utils/paths";
-import { EXCLUDED_WORKSPACE_GLOB } from "../utils/workspaceFiles";
+import {
+	DEFAULT_WORKSPACE_GLOB,
+	EXCLUDED_WORKSPACE_GLOB,
+	MAX_WORKSPACE_GLOB_CHARS,
+	normalizeWorkspaceGlob,
+} from "../utils/workspaceFiles";
 import { PendingEditsStore } from "../agent/pendingEdits";
 import {
 	isToolForbiddenInReadOnlyMode,
@@ -113,6 +118,32 @@ const defaultWorkspaceFs: WorkspaceFsLike = {
 	realpath: (fsPath) => fs.promises.realpath(fsPath),
 	isDirectory: (stat) => stat.type === vscode.FileType.Directory,
 };
+
+// Shared cap for both literal and regular-expression search queries.
+const MAX_SEARCH_QUERY_CHARS = 200;
+
+// Normalizes a model supplied glob before it is handed to `vscode.RelativePattern`.
+function resolveGlobArgument(
+	value: unknown,
+): { ok: true; glob: string } | { ok: false; content: string } {
+	if (value === undefined || value === null) {
+		return { ok: true, glob: DEFAULT_WORKSPACE_GLOB };
+	}
+	if (typeof value !== "string") {
+		return { ok: false, content: "Invalid glob: expected a workspace-relative glob string." };
+	}
+	if (!value.trim()) {
+		return { ok: true, glob: DEFAULT_WORKSPACE_GLOB };
+	}
+	const glob = normalizeWorkspaceGlob(value);
+	if (!glob) {
+		return {
+			ok: false,
+			content: `Invalid glob: expected a workspace-relative pattern (for example ${DEFAULT_WORKSPACE_GLOB}) of at most ${MAX_WORKSPACE_GLOB_CHARS} characters.`,
+		};
+	}
+	return { ok: true, glob };
+}
 
 function uriJoinWorkspace(workspaceUri: vscode.Uri, relPath: string): vscode.Uri {
 	const segments = relPath.split("/").filter(Boolean);
@@ -530,11 +561,12 @@ const listFiles: AgentTool = {
 			}
 			dir = normalizedDir.replace(/\/+$/, "") || undefined;
 		}
+		const globResult = resolveGlobArgument(args.glob);
+		if (!globResult.ok) {
+			return { ok: false, content: globResult.content };
+		}
 		const uris = await vscode.workspace.findFiles(
-			new vscode.RelativePattern(
-				context.workspaceFolder,
-				typeof args.glob === "string" ? args.glob : "**/*",
-			),
+			new vscode.RelativePattern(context.workspaceFolder, globResult.glob),
 			EXCLUDED_WORKSPACE_GLOB,
 			limit * 4,
 		);
@@ -595,10 +627,15 @@ const searchText: AgentTool = {
 		if (typeof args.query !== "string" || !args.query) {
 			return { ok: false, content: "The search query is required." };
 		}
-		if (args.query.length > 200) {
-			return { ok: false, content: "The regular expression is too long (maximum 200 characters)." };
-		}
 		const isRegex = args.isRegex === true;
+		if (args.query.length > MAX_SEARCH_QUERY_CHARS) {
+			return {
+				ok: false,
+				content: isRegex
+					? `The regular expression is too long (maximum ${MAX_SEARCH_QUERY_CHARS} characters).`
+					: `The search query is too long (maximum ${MAX_SEARCH_QUERY_CHARS} characters).`,
+			};
+		}
 		if (isRegex) {
 			try {
 				new RegExp(args.query, "i");
@@ -617,11 +654,12 @@ const searchText: AgentTool = {
 			typeof args.maxResults === "number"
 				? Math.min(200, Math.max(1, Math.floor(args.maxResults)))
 				: 100;
+		const globResult = resolveGlobArgument(args.glob);
+		if (!globResult.ok) {
+			return { ok: false, content: globResult.content };
+		}
 		const uris = await vscode.workspace.findFiles(
-			new vscode.RelativePattern(
-				context.workspaceFolder,
-				typeof args.glob === "string" ? args.glob : "**/*",
-			),
+			new vscode.RelativePattern(context.workspaceFolder, globResult.glob),
 			EXCLUDED_WORKSPACE_GLOB,
 			AGENT_FIND_FILES_LIMIT,
 		);
