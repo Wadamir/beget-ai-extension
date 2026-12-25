@@ -3314,7 +3314,24 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	assert.match(rendererSource, /const commandText = readFileTarget/);
 	// The hint is derived from whitelisted argument keys and never from markup.
 	assert.match(rendererSource, /for \(const key of AGENT_STEP_HINT_KEYS\)/);
-	assert.match(rendererSource, /return shortenStepHint\(text\.split\(\/\\r\?\\n\/, 1\)\[0\]\);/);
+	// The fallback keeps the first line of a non JSON payload and returns both the
+	// shortened label and the full value used as hover title.
+	assert.match(rendererSource, /const firstLine = text\.split\(\/\\r\?\\n\/, 1\)\[0\];/);
+	assert.match(rendererSource, /return \{ text: shortenStepHint\(firstLine\), title: firstLine \};/);
+	// Every tool hint shows the bare file name, never the full workspace path:
+	// path-like argument keys go through fileNameOf and keep the full value only
+	// in the hover title of the hint.
+	assert.match(
+		rendererSource,
+		/const AGENT_STEP_PATH_KEYS = new Set\(\["path", "relPath", "file", "targetFile"\]\);/,
+	);
+	assert.match(rendererSource, /const genericHint = extractStepHint\(step\.args\);/);
+	assert.match(rendererSource, /let hintText = genericHint\.text;/);
+	assert.match(rendererSource, /let hintTitle = genericHint\.title;/);
+	assert.match(
+		rendererSource,
+		/AGENT_STEP_PATH_KEYS\.has\(key\)[\s\S]*?shortenStepHint\(fileNameOf\(value\)\)/,
+	);
 	assert.doesNotMatch(rendererSource, /hint\.innerHTML/);
 
 	// The summary shows the run aggregates: total count always, failed and

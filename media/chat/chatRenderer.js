@@ -350,6 +350,10 @@
             "command",
         ];
 
+        // Keys whose value is a workspace path: the collapsed header shows the
+        // last segment only, the hover title keeps the full path.
+        const AGENT_STEP_PATH_KEYS = new Set(["path", "relPath", "file", "targetFile"]);
+
         function shortenStepHint(value) {
             const text = String(value || "").trim();
             if (text.length <= AGENT_STEP_HINT_MAX_CHARS) return text;
@@ -470,27 +474,36 @@
 
         // Whitelisted argument keys win; anything else falls back to the first
         // line of the raw payload, which covers non JSON tool arguments.
+        // Returns both the short label and the full value used as hover title.
         function extractStepHint(args) {
             const text = typeof args === "string" ? args.trim() : "";
-            if (!text) return "";
+            if (!text) return { text: "", title: "" };
             try {
                 const parsed = JSON.parse(text);
                 if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
                     for (const key of AGENT_STEP_HINT_KEYS) {
                         const candidate = parsed[key];
                         if (typeof candidate === "string" && candidate.trim()) {
-                            return shortenStepHint(candidate);
+                            const value = candidate.trim();
+                            // A workspace path is long and repeated, so the collapsed
+                            // header keeps the last segment only while the hover title
+                            // keeps the path intact.
+                            const short = AGENT_STEP_PATH_KEYS.has(key)
+                                ? shortenStepHint(fileNameOf(value))
+                                : shortenStepHint(value);
+                            return { text: short, title: value };
                         }
                     }
                     // Structured arguments without a known target (for example a
                     // project-wide get_diagnostics) have no useful hint: rendering
                     // the raw JSON would only add noise to the collapsed header.
-                    return "";
+                    return { text: "", title: "" };
                 }
             } catch {
                 // Not JSON: the first line of the payload is the best hint.
             }
-            return shortenStepHint(text.split(/\r?\n/, 1)[0]);
+            const firstLine = text.split(/\r?\n/, 1)[0];
+            return { text: shortenStepHint(firstLine), title: firstLine };
         }
 
         // Only the newest steps are expanded by default: long transcripts stay
@@ -555,8 +568,9 @@
                 title.appendChild(retry);
             }
             // Text only: the hint comes from tool arguments, never from markup.
-            let hintText = extractStepHint(step.args);
-            let hintTitle = hintText;
+            const genericHint = extractStepHint(step.args);
+            let hintText = genericHint.text;
+            let hintTitle = genericHint.title;
             // read_file narrows the hint down to the file name plus the line range;
             // the full workspace path is the hover title of that same hint.
             const readFileTarget =
