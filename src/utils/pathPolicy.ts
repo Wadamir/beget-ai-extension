@@ -41,6 +41,16 @@ function normalizeComparablePath(inputPath: string, platform: NodeJS.Platform): 
 	return platform === "darwin" ? resolved.toLowerCase() : resolved;
 }
 
+/**
+ * Compares two already-resolved paths as plain strings.
+ *
+ * Deliberately string-based: Windows 8.3 short names (`PROGRA~1`), `\\?\`-prefixed
+ * UNC paths and network/junction aliases are not canonicalized, because callers
+ * resolve symlinks through `fs.realpath` first and the workspace roots come from
+ * the editor, not from the model. The residual risk (a model guessing a short
+ * name that reaches a different directory) is outside what a VS Code extension
+ * can decide reliably; the containment check is a guard, not a sandbox.
+ */
 export function isInsideRealRoot(
 	rootRealPath: string,
 	targetRealPath: string,
@@ -134,6 +144,16 @@ export function validateRealTarget({
 	return { classification: "allow", realRelPath: normalizedRealRel };
 }
 
+/**
+ * Normalizes a workspace-relative path into the form used by the path policy.
+ *
+ * Lowercasing every segment and stripping trailing dots/spaces is deliberate and
+ * not a bug on Linux: Windows and macOS treat `A.ts` and `a.ts` as the same file,
+ * and `.git./` / `.git /` are Windows aliases of `.git`, so folding them into one
+ * policy class can only make a rule stricter. The trade-off is that on a
+ * case-sensitive Linux file system `a.ts` inherits the class of `A.ts`; a policy
+ * may be stricter than the file system, never looser.
+ */
 export function normalizePolicyPath(relPath: string): string {
 	let normalized = stripRelativePrefix(relPath).replace(/\/+/g, "/");
 	normalized = normalized.replace(/^\/+|\/+$/g, "");

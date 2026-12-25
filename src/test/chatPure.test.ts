@@ -53,6 +53,7 @@ import {
 import {
 	classifyPath,
 	isInsideRealRoot,
+	normalizePolicyPath,
 	resolveEditApprovalReason,
 	shouldConfirmEdit,
 	toRealRelativePath,
@@ -1836,6 +1837,49 @@ test("gitignore rules support negation and nested directories", () => {
 		isIgnoredByGitIgnore("important.log", parseGitIgnoreRules("*.log\n!important.log", "")),
 		false,
 	);
+});
+
+// The .gitignore guard is a safety net, so it must stay close to git syntax:
+// escaped markers, anchored patterns, character classes and `**`.
+test("gitignore rules follow git syntax for escapes, anchors and classes", () => {
+	const escaped = parseGitIgnoreRules("\\#notes.md\n\\!keep.md", "");
+	assert.equal(isIgnoredByGitIgnore("#notes.md", escaped), true);
+	assert.equal(isIgnoredByGitIgnore("!keep.md", escaped), true);
+	assert.equal(isIgnoredByGitIgnore("notes.md", escaped), false);
+
+	// A leading slash anchors the pattern to the .gitignore directory.
+	const anchored = parseGitIgnoreRules("/build", "");
+	assert.equal(isIgnoredByGitIgnore("build/app.js", anchored), true);
+	assert.equal(isIgnoredByGitIgnore("src/build/app.js", anchored), false);
+	// A slash inside the pattern anchors it as well; a bare name matches at any depth.
+	assert.equal(isIgnoredByGitIgnore("src/gen/a.ts", parseGitIgnoreRules("src/gen", "")), true);
+	assert.equal(isIgnoredByGitIgnore("nested/gen/a.ts", parseGitIgnoreRules("gen", "")), true);
+
+	const classes = parseGitIgnoreRules("file[0-9].log\n[abc].txt", "");
+	assert.equal(isIgnoredByGitIgnore("file7.log", classes), true);
+	assert.equal(isIgnoredByGitIgnore("fileX.log", classes), false);
+	assert.equal(isIgnoredByGitIgnore("b.txt", classes), true);
+	assert.equal(isIgnoredByGitIgnore("d.txt", classes), false);
+
+	const globstar = parseGitIgnoreRules("**/temp\nlogs/**", "");
+	assert.equal(isIgnoredByGitIgnore("temp/a.txt", globstar), true);
+	assert.equal(isIgnoredByGitIgnore("a/b/temp/a.txt", globstar), true);
+	assert.equal(isIgnoredByGitIgnore("logs/deep/a.txt", globstar), true);
+
+	// Nested .gitignore files only apply inside their own directory.
+	const nestedRules = parseGitIgnoreRules("*.tmp", "packages/app");
+	assert.equal(isIgnoredByGitIgnore("packages/app/x.tmp", nestedRules), true);
+	assert.equal(isIgnoredByGitIgnore("packages/other/x.tmp", nestedRules), false);
+});
+
+test("path policy folds case and trailing dots on every platform on purpose", () => {
+	assert.equal(normalizePolicyPath("A.TS"), "a.ts");
+	assert.equal(normalizePolicyPath("./src/File.TS "), "src/file.ts");
+	assert.equal(normalizePolicyPath("Folder./Inner"), "folder/inner");
+	// Class is shared between case variants even on a case-sensitive file system:
+	// a policy may be stricter than the file system, never looser.
+	assert.equal(classifyPath("PACKAGE.JSON", "write"), "confirm");
+	assert.equal(classifyPath("Scripts/DEPLOY.SH", "write"), "confirm");
 });
 
 test("parseChatWebviewMessage validates input lengths", () => {

@@ -1,11 +1,14 @@
 # Changelog
 
-## 2.2.43
+## 2.2.44
 
 - `Allow all in this chat` is no longer remembered for `run_command`: since a command is an arbitrary shell script, the decision is downgraded to a one-time allow and every new command asks again (`src/ui/chat/toolApprovalBroker.ts`).
 - Collected the "never cache" policy into `ONE_TIME_APPROVAL_TOOLS` (also covers `request_budget_increase`) instead of scattered key/reason string checks.
 - The approval card for `run_command` now hides the `Allow all` button and states that the decision applies to this command only; localized as `permissionCommandOneTime` (ru/en).
 - Path-scoped tools (`read_file`, `propose_edit`) still honor `Allow all` per path, and `always-confirm` edits still re-ask.
+- Documented the deliberate case/`trailing-dot` folding in `normalizePolicyPath`: the policy may be stricter than a case-sensitive file system (`A.ts` and `a.ts` share a class), never looser, and covered it with tests (`src/utils/pathPolicy.ts`).
+- Documented the limits of `isInsideRealRoot`: it compares already-resolved paths as strings and does not canonicalize Windows 8.3 short names or UNC network aliases.
+- Brought the `.gitignore` guard closer to git (`src/utils/contextSecurity.ts`): escaped `\#`/`\!` prefixes, anchoring for leading-`/` and slash-containing patterns (a bare name still matches at any depth), `[...]` character classes, `**` crossing directory boundaries, and git-style trailing-whitespace stripping. Rules are exported with an `anchored` flag.
 
 ## 2.2.38
 

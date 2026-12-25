@@ -5,6 +5,12 @@ export interface GitIgnoreRule {
 	pattern: string;
 	negated: boolean;
 	directoryOnly: boolean;
+	/**
+	 * Set for patterns that contain a slash (including a leading `/`): such a
+	 * pattern is anchored to the directory of its `.gitignore` file, while a bare
+	 * name matches a single segment at any depth.
+	 */
+	anchored: boolean;
 }
 
 const SENSITIVE_BASENAME_PATTERNS = [
@@ -122,20 +128,65 @@ export function maskSecrets(text: string): string {
 	return maskGitCredentials(text);
 }
 
+/**
+ * Strips trailing spaces/tabs the way git does: trailing whitespace is dropped
+ * unless it is escaped by a backslash (`foo\ ` keeps the trailing space).
+ */
+function stripUnescapedTrailingSpaces(line: string): string {
+	let end = line.length;
+	while (end > 0) {
+		const char = line[end - 1];
+		if (char !== " " && char !== "\t") {
+			break;
+		}
+		let backslashes = 0;
+		for (let index = end - 2; index >= 0 && line[index] === "\\"; index -= 1) {
+			backslashes += 1;
+		}
+		if (backslashes % 2 === 1) {
+			break;
+		}
+		end -= 1;
+	}
+	return line.slice(0, end);
+}
+
+/**
+ * Parses `.gitignore` content into rules.
+ *
+ * Follows the git syntax for the cases that matter for the safety guard: `#`
+ * comments, `!` negation, escaped `\#` / `\!` prefixes, an anchoring leading `/`
+ * (a slash anywhere in the pattern anchors it to the `.gitignore` directory) and
+ * a trailing `/` for directory-only rules. The matcher below is a faithful-enough
+ * approximation: it can be stricter than git, never looser.
+ */
 export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRule[] {
 	const normalizedBase = normalizeContextPath(baseDir, true);
 	const rules: GitIgnoreRule[] = [];
 	for (const rawLine of content.split(/\r?\n/)) {
-		let line = rawLine.trim();
-		if (!line || line.startsWith("#")) {
+		if (!rawLine || rawLine.startsWith("#")) {
+			continue;
+		}
+		let line = stripUnescapedTrailingSpaces(rawLine);
+		if (!line) {
 			continue;
 		}
 		let negated = false;
-		if (line.startsWith("!")) {
+		if (line.startsWith("\\#") || line.startsWith("\\!")) {
+			// Escaped marker: a literal `#`/`!` name, not a comment or negation.
+			line = line.slice(1);
+		} else if (line.startsWith("!")) {
 			negated = true;
 			line = line.slice(1);
 		}
-		line = normalizeContextPath(line, true);
+		const directoryOnly = line.endsWith("/");
+		line = line.replace(/\/+$/, "");
+		let anchored = false;
+		if (line.startsWith("/")) {
+			anchored = true;
+			line = line.replace(/^\/+/, "");
+		}
+		line = toPosixPath(line);
 		if (!line) {
 			continue;
 		}
@@ -143,27 +194,64 @@ export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRul
 			baseDir: normalizedBase,
 			pattern: line,
 			negated,
-			directoryOnly: rawLine.trim().endsWith("/"),
+			directoryOnly,
+			// A slash inside the pattern anchors it to the .gitignore directory.
+			anchored: anchored || line.includes("/"),
 		});
 	}
 	return rules;
 }
 
+function escapeRegExpChar(char: string): string {
+	return /[\\^$+.()[\]{}|*?/-]/.test(char) ? `\\${char}` : char;
+}
+
+/**
+ * Translates a gitignore glob into a RegExp.
+ *
+ * Supports `*`, `?`, `**` (`**` followed by `/` also matches zero directories),
+ * `[...]` character classes (with `!` as the negation marker) and backslash
+ * escapes. Matching is case-insensitive on purpose: the policy may ignore more
+ * than git does, so `A.ts` and `a.ts` are treated alike.
+ */
 function globToRegExp(pattern: string): RegExp {
 	let source = "";
 	for (let index = 0; index < pattern.length; index += 1) {
 		const char = pattern[index];
-		if (char === "*") {
+		if (char === "\\") {
+			const next = pattern[index + 1];
+			if (next === undefined) {
+				source += "\\\\";
+			} else {
+				source += escapeRegExpChar(next);
+				index += 1;
+			}
+		} else if (char === "*") {
 			if (pattern[index + 1] === "*") {
 				index += 1;
-				source += ".*";
+				if (pattern[index + 1] === "/") {
+					index += 1;
+					source += "(?:.*/)?";
+				} else {
+					source += ".*";
+				}
 			} else {
 				source += "[^/]*";
 			}
 		} else if (char === "?") {
 			source += "[^/]";
+		} else if (char === "[") {
+			const closing = pattern.indexOf("]", index + 1);
+			if (closing === -1) {
+				source += "\\[";
+			} else {
+				const body = pattern.slice(index + 1, closing);
+				const negatedClass = body.startsWith("!") ? `^${body.slice(1)}` : body;
+				source += `[${negatedClass.replace(/\\/g, "\\\\")}]`;
+				index = closing;
+			}
 		} else {
-			source += /[\\^$+.()[\]{}|]/.test(char) ? `\\${char}` : char;
+			source += escapeRegExpChar(char);
 		}
 	}
 	return new RegExp(`^${source}$`, "i");
@@ -187,23 +275,22 @@ export function isIgnoredByGitIgnore(relativePath: string, rules: GitIgnoreRule[
 			continue;
 		}
 
-		const pattern = rule.pattern;
-		const regex = globToRegExp(pattern);
-		const matches = pattern.includes("/")
-			? regex.test(candidate)
-			: candidate.split("/").some((segment) => regex.test(segment));
+		const regex = globToRegExp(rule.pattern);
+		const segments = candidate.split("/");
+		// A pattern that matches a directory also ignores everything below it, so
+		// ancestors are always tested, not only for directory-only rules.
+		const matchesAncestor = (): boolean =>
+			segments.some((_, index) => regex.test(segments.slice(0, index + 1).join("/")));
+		// Anchored patterns are tested against the whole relative path; bare names
+		// are tested against every segment, i.e. at any depth.
+		const matches = rule.anchored
+			? regex.test(candidate) || matchesAncestor()
+			: segments.some((segment) => regex.test(segment));
 		if (!matches) {
 			continue;
 		}
-		if (rule.directoryOnly) {
-			const candidateSegments = candidate.split("/");
-			const matchesDirectory = candidateSegments.some((segment, index) => {
-				const prefix = candidateSegments.slice(0, index + 1).join("/");
-				return regex.test(prefix) || regex.test(segment);
-			});
-			if (!matchesDirectory) {
-				continue;
-			}
+		if (rule.directoryOnly && !matchesAncestor()) {
+			continue;
 		}
 		ignored = !rule.negated;
 	}
