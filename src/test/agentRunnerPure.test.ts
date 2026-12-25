@@ -288,6 +288,120 @@ test("runAgent accumulates usage across every model call of the run", async () =
 	}
 });
 
+test("runAgent keeps the partial answer and bills it when finish_reason is length without tool calls", async () => {
+	const runAgent = loadRunAgentForTest();
+	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-length-test-"));
+	let chatCalls = 0;
+	let approvalCalls = 0;
+	const truncatedUsage = { promptTokens: 100, completionTokens: 2_000, totalTokens: 2_100 };
+	const finalUsage = { promptTokens: 50, completionTokens: 40, totalTokens: 90 };
+	const service = {
+		chatWithTools: async () => {
+			chatCalls += 1;
+			if (chatCalls === 1) {
+				// Truncated answer: the text must survive, and the usage must be billed.
+				return {
+					content: "Partial answer",
+					toolCalls: [],
+					finishReason: "length",
+					usage: truncatedUsage,
+				};
+			}
+			return {
+				content: "and the rest of it.",
+				toolCalls: [],
+				finishReason: "stop",
+				usage: finalUsage,
+			};
+		},
+	};
+
+	try {
+		const result = (await runAgent({
+			service,
+			systemPrompt: "Test",
+			initialUserContent: "Run",
+			history: [],
+			workspaceFolder: { uri: { fsPath: workspacePath } },
+			gitIgnoreRules: [],
+			diffPreview: {},
+			pendingEdits: {},
+			signal: new AbortController().signal,
+			maxIterations: 5,
+			maxTokens: 4_000,
+			maxContextChars: 30_000,
+			maxReadChars: 100_000,
+			initialContextPaths: [],
+			log: () => undefined,
+			onEvent: () => undefined,
+			requestApproval: async () => {
+				approvalCalls += 1;
+				return "allow";
+			},
+			requestPathApproval: async () => true,
+		})) as {
+			answer: string;
+			usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+		};
+
+		// The truncated text is not dropped: it is kept as a prefix of the answer.
+		assert.equal(result.answer.includes("Partial answer"), true);
+		assert.equal(result.answer.includes("and the rest of it."), true);
+		assert.equal(chatCalls, 2);
+		// One token-budget retry is offered, and the truncated call is billed.
+		assert.equal(approvalCalls, 1);
+		assert.equal(result.usage?.completionTokens, 2_040);
+		assert.equal(result.usage?.totalTokens, 2_190);
+	} finally {
+		fs.rmSync(workspacePath, { recursive: true, force: true });
+	}
+});
+
+test("runAgent returns the truncated answer instead of throwing when the token retry is denied", async () => {
+	const runAgent = loadRunAgentForTest();
+	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-length-deny-test-"));
+	let chatCalls = 0;
+	const usage = { promptTokens: 10, completionTokens: 2_000, totalTokens: 2_010 };
+	const service = {
+		chatWithTools: async () => {
+			chatCalls += 1;
+			return { content: "Truncated only", toolCalls: [], finishReason: "length", usage };
+		},
+	};
+
+	try {
+		const result = (await runAgent({
+			service,
+			systemPrompt: "Test",
+			initialUserContent: "Run",
+			history: [],
+			workspaceFolder: { uri: { fsPath: workspacePath } },
+			gitIgnoreRules: [],
+			diffPreview: {},
+			pendingEdits: {},
+			signal: new AbortController().signal,
+			maxIterations: 5,
+			maxTokens: 4_000,
+			maxContextChars: 30_000,
+			maxReadChars: 100_000,
+			initialContextPaths: [],
+			log: () => undefined,
+			onEvent: () => undefined,
+			requestApproval: async () => "deny",
+			requestPathApproval: async () => true,
+		})) as {
+			answer: string;
+			usage?: { totalTokens?: number };
+		};
+
+		assert.equal(result.answer.includes("Truncated only"), true);
+		assert.equal(chatCalls, 1);
+		assert.equal(result.usage?.totalTokens, 2_010);
+	} finally {
+		fs.rmSync(workspacePath, { recursive: true, force: true });
+	}
+});
+
 test("runAgent at the 64 iteration cap exits after 32 tool calls without approval", async () => {
 	const runAgent = loadRunAgentForTest();
 	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cap-test-"));

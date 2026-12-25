@@ -97,7 +97,9 @@ export const AGENT_STEPS_PERSISTED_TOTAL_MAX_CHARS = 8_000;
 // services/agentRunnerPure.ts + agentRunner.ts (hard ceiling for an escalated
 // run, MAX_RESPONSE_TOKENS_CAP).
 // ---------------------------------------------------------------------------
-export const DEFAULT_MAX_TOKENS = 2_000;
+// A full-file rewrite plus reasoning does not fit into 2k tokens, and the agent
+// loop pays a whole extra round trip every time the budget cuts an answer.
+export const DEFAULT_MAX_TOKENS = 4_000;
 export const MIN_MAX_TOKENS = 1;
 export const MAX_MAX_TOKENS = 100_000;
 export const MAX_RESPONSE_TOKENS_CAP = 200_000;

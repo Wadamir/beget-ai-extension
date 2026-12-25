@@ -347,12 +347,12 @@ export class BegetAiService {
 			const content = splitThinkTags(rawContent).answer;
 			const finishReason = choice.finish_reason ?? "stop";
 			if (finishReason === "length") {
-				this.log("Tool-aware response ended because the token limit was reached.");
-				if (toolCalls.length === 0) {
-					throw new Error(
-						"Beget AI reached begetAi.maxTokens. Increase the maximum response length and retry.",
-					);
-				}
+				// Do not throw: the text and the usage are already collected, and the
+				// runner decides how to retry. Throwing here lost both the partial
+				// answer and the billed tokens of this call.
+				this.log(
+					`Tool-aware response ended because the token limit was reached (${toolCalls.length} tool call(s), ${content.length} answer char(s)).`,
+				);
 			}
 			return { content, toolCalls, finishReason, usage: this.lastUsage };
 		} catch (error) {

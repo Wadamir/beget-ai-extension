@@ -280,6 +280,42 @@ test("ToolApprovalBroker never caches allow_all for run_command", async () => {
 	assert.equal(await second, "deny");
 });
 
+test("ToolApprovalBroker shows the run_command command and ignores a stray path", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+	const command = "npm run lint && npm test";
+	const call = makeCall("run_command", JSON.stringify({ command, path: "src/app.ts" }));
+
+	const decision = broker.requestToolApproval(call, { command, path: "src/app.ts" }, "session-a");
+	const request = posted[0];
+	assert.equal(request?.type, "toolPermissionRequest");
+	if (request?.type === "toolPermissionRequest") {
+		assert.equal(request.command, command);
+		assert.equal(request.path, "");
+		broker.resolveResponse(request.requestId, "deny");
+	}
+
+	assert.equal(await decision, "deny");
+});
+
+test("ToolApprovalBroker keeps the whole run_command text past the old 200-char cut", async () => {
+	const posted: ChatToWebviewMessage[] = [];
+	const broker = new ToolApprovalBroker((message) => posted.push(message));
+	const command = `echo ${"a".repeat(600)}`;
+	const call = makeCall("run_command", JSON.stringify({ command }));
+
+	const decision = broker.requestToolApproval(call, { command }, "session-a");
+	const request = posted[0];
+	assert.equal(request?.type, "toolPermissionRequest");
+	if (request?.type === "toolPermissionRequest") {
+		assert.equal(request.command, command);
+		assert.equal(request.command?.length, command.length);
+		broker.resolveResponse(request.requestId, "deny");
+	}
+
+	assert.equal(await decision, "deny");
+});
+
 test("ToolApprovalBroker still caches allow_all for path-scoped tools", async () => {
 	const posted: ChatToWebviewMessage[] = [];
 	const broker = new ToolApprovalBroker((message) => posted.push(message));

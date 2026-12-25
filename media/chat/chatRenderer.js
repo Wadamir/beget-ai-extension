@@ -850,6 +850,30 @@
                     pathDetail += `\n${t("permissionReasonLabel", "Reason")}: ${reasonLabel}`;
                 }
                 detail.textContent = pathDetail;
+            } else if (message.name === "run_command") {
+                // A command has no path: show the command itself, in full. Anything
+                // shorter than what will actually run is an uninformed approval.
+                let commandText = typeof message.command === "string" ? message.command : "";
+                if (!commandText) {
+                    try {
+                        const args = JSON.parse(String(message.arguments || "{}"));
+                        if (typeof args.command === "string") commandText = args.command;
+                    } catch {
+                        commandText = "";
+                    }
+                }
+                commandText = commandText.trim();
+                const commandLabel = document.createElement("div");
+                commandLabel.className = "tool-permission-command-label";
+                commandLabel.textContent = t("permissionCommandLabel", "Command");
+                detail.textContent = "";
+                detail.append(commandLabel);
+                if (commandText) {
+                    const pre = document.createElement("pre");
+                    pre.className = "tool-permission-command";
+                    pre.textContent = commandText;
+                    detail.appendChild(pre);
+                }
             } else {
                 detail.textContent = String(message.path || "");
             }

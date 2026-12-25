@@ -2,6 +2,7 @@ import type { ChatToolCall } from "../../services/begetAi";
 import type { AgentApprovalDecision } from "../../services/agentRunner";
 import { BUDGET_INCREASE_TOOL_NAME, RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
 import { assessCommand } from "../../services/commandGuardPure";
+import { MAX_AGENT_COMMAND_CHARS } from "../../config/limits";
 import type { ChatToWebviewMessage } from "./chatMessages";
 import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
 
@@ -47,11 +48,16 @@ export class ToolApprovalBroker {
 		sessionId: string,
 	): Promise<AgentApprovalDecision> {
 		const toolName = call.function.name;
-		// Commands have no path, so the command text identifies the approval target.
-		const relPath =
-			normalizeWorkspaceSubpath(args.path) ??
-			(typeof args.command === "string" ? args.command.trim().slice(0, 200) : "");
-		const approvalKey = `${toolName}:${relPath}`;
+		// `run_command` has no path argument: the command text is what the user
+		// approves, so a stray `path` must never win over it - neither in the
+		// approval key nor in the card. The whole command is kept (the tool itself
+		// caps it at MAX_AGENT_COMMAND_CHARS), so the card shows exactly what runs.
+		const command =
+			toolName === RUN_COMMAND_TOOL_NAME && typeof args.command === "string"
+				? args.command.trim().slice(0, MAX_AGENT_COMMAND_CHARS)
+				: "";
+		const relPath = command ? "" : (normalizeWorkspaceSubpath(args.path) ?? "");
+		const approvalKey = `${toolName}:${command || relPath}`;
 		if (this.isSessionApproved(sessionId, approvalKey)) {
 			return "allow";
 		}
@@ -76,6 +82,7 @@ export class ToolApprovalBroker {
 				requestId,
 				name: toolName,
 				path: relPath,
+				...(command ? { command } : {}),
 				arguments: call.function.arguments,
 				// A shell command is not validated against the file policies: say so
 				// explicitly so the approval is informed.

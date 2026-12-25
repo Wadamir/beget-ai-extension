@@ -63,6 +63,7 @@ export const ruTranslations = {
 		"Команда запускает бинарь вне обычной цепочки сборки, и проверка по шаблонам его не подтверждает. Проверьте команду сами перед разрешением.",
 	permissionCommandOneTime:
 		"Решение действует только на эту команду: следующий запуск снова запросит подтверждение.",
+	permissionCommandLabel: "Команда",
 	budgetIncreaseDetail: "Увеличить на",
 	budgetIncreaseIterations: "итераций",
 	budgetIncreaseTokens: "токенов",
@@ -187,6 +188,7 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 		"This command runs a binary outside the usual build tool chain, so the pattern guard could not vouch for it. Check the command yourself before allowing it.",
 	permissionCommandOneTime:
 		"This decision applies to this command only: the next run asks for approval again.",
+	permissionCommandLabel: "Command",
 	budgetIncreaseDetail: "Increase by",
 	budgetIncreaseIterations: "iterations",
 	budgetIncreaseTokens: "tokens",

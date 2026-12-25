@@ -104,6 +104,8 @@ export type ChatToWebviewMessage =
 			requestId: string;
 			name: string;
 			path?: string;
+			/** Full command of a `run_command` call; `path` is never used for it. */
+			command?: string;
 			arguments: string;
 			/** Set when the approved tool is not governed by the file path policies. */
 			notice?: "unrestricted_shell";

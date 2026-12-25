@@ -583,12 +583,13 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			return finishRun(markTruncatedAnswer(completeAnswer, TRUNCATION_MARKER()));
 		}
 
-		if (!answer) {
-			throw new Error("Beget AI returned an empty response after a length limit.");
-		}
+		// An empty answer after a length cutoff still gets one retry: the budget is
+		// the likely culprit, and the usage of this call is already recorded.
 		lengthRetryUsed = true;
-		partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
-		messages.push(...continuationMessages(result.content));
+		if (answer) {
+			partialAnswerPrefix = appendAnswerChunk(partialAnswerPrefix, result.content);
+			messages.push(...continuationMessages(result.content));
+		}
 		if (await requestTokenRetry("budget-length")) {
 			return undefined;
 		}
