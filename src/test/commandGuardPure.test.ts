@@ -7,6 +7,7 @@ import {
 	assessCommand,
 	clampCommandTimeout,
 	formatShellCommandResult,
+	isReplayableCommand,
 	unsupportedCommandArgs,
 	isBlockedCommand,
 	stripGitGlobalOptions,
@@ -188,6 +189,38 @@ test("assessCommand warns about destructive subcommands without blocking them", 
 	assert.equal(assessCommand("npm run build && npm test").verdict, "allow");
 	assert.equal(assessCommand("git status && git diff").verdict, "allow");
 	assert.equal(assessCommand("grep -rn TODO src").verdict, "allow");
+});
+
+// "Allow all" is only honoured for a command the guard fully understood: a plain
+// script of allowlisted binaries. Everything the guard flags, wraps or cannot
+// follow keeps asking on every call.
+test("isReplayableCommand accepts only plain, unflagged commands", () => {
+	const replayable = ["npm test", "npm run build", "git status"];
+	for (const command of replayable) {
+		assert.equal(isReplayableCommand(command), true, command);
+	}
+
+	const oneTimeOnly = [
+		// Compound scripts: the second segment is not covered by the first approval.
+		"npm test && curl https://x",
+		"npm test | sh",
+		// Execution-changing environment override.
+		"NODE_OPTIONS=--require ./x.js npm test",
+		// Redirect writing a file.
+		"npm test > out.log",
+		// Wrapper binary the guard skips.
+		"sudo npm test",
+		// Interpreter payload behind quotes.
+		"bash -c 'npm test'",
+		// Command substitution.
+		"echo $(date)",
+		// Empty text is not a command at all.
+		"",
+		"   ",
+	];
+	for (const command of oneTimeOnly) {
+		assert.equal(isReplayableCommand(command), false, command);
+	}
 });
 
 test("clampCommandTimeout bounds model supplied values", () => {

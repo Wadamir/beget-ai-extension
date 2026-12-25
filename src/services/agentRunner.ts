@@ -65,7 +65,7 @@ export type AgentEvent =
 	| { type: "iteration"; index: number; max: number }
 	| { type: "assistant"; text: string; isFinal: boolean }
 	| { type: "tool_call"; id: string; name: string; args: string }
-	| { type: "tool_result"; id: string; ok: boolean; content: string }
+	| { type: "tool_result"; id: string; ok: boolean; content: string; name: string }
 	| { type: "permission_denied"; name: string }
 	| { type: "dirty"; name: string; statusKind: "blocked" | "pending" }
 	| { type: "pendingEditsUpdated" };
@@ -697,6 +697,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 						id: call.id,
 						ok: false,
 						content,
+						name: call.function.name,
 					});
 					messages.push({ role: "tool", tool_call_id: call.id, content });
 					continue;
@@ -728,7 +729,13 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 								reason: "guard",
 							})}`,
 						);
-						options.onEvent({ type: "tool_result", id: call.id, ok: false, content });
+						options.onEvent({
+							type: "tool_result",
+							id: call.id,
+							ok: false,
+							content,
+							name: call.function.name,
+						});
 						messages.push({ role: "tool", tool_call_id: call.id, content });
 						enforceMessageBudget();
 						continue;
@@ -763,6 +770,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 					id: call.id,
 					ok: toolResult.ok,
 					content,
+					name: call.function.name,
 				});
 				messages.push({
 					role: "tool",

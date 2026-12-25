@@ -36,12 +36,21 @@
  *   `GIT_*` are allowed through the inherited environment filter, so an inline
  *   assignment reaches the same levers). `shape` marks scripts that use shell
  *   features (command substitution, subshells, wrappers) no rule can follow.
+ * - None of the above decides whether an approval may be remembered, but
+ *   `isReplayableCommand` gates exactly that: an `allow` verdict, a `simple`
+ *   shape and no warning at all are the price for "allow all in this chat" on a
+ *   command text. It is not a weakening of the guard - the first call still needs
+ *   an explicit approval, the remembered key is the exact text, it is dropped
+ *   when the workspace files that decide what a command runs change (see
+ *   `ToolApprovalBroker.clearCommandApprovals`), and anything the guard flags keeps
+ *   asking on every call.
  *
  * This module deliberately has no `vscode` dependency so the guard, the timeout
  * clamping and the result formatting can be unit tested.
  */
 import {
 	DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS,
+	MAX_AGENT_COMMAND_CHARS,
 	MAX_AGENT_COMMAND_OUTPUT_CHARS,
 	MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
@@ -640,6 +649,39 @@ export function assessCommand(command: string): CommandAssessment {
 
 export function isBlockedCommand(command: string): boolean {
 	return assessCommand(command).verdict === "block";
+}
+
+/**
+ * Single normalization for the approval key, the approval card and the guard
+ * cache. Trimming and the length cap are applied in one place: a stray trailing
+ * space would otherwise miss the cache, and the card would show more text than
+ * the remembered key actually covers.
+ *
+ * Call it on already validated text only. The length cap can cut a script in the
+ * middle, so `isReplayableCommand` must run on the raw command instead.
+ */
+export function normalizeCommandText(command: string): string {
+	return command.trim().slice(0, MAX_AGENT_COMMAND_CHARS);
+}
+
+/**
+ * Whether an approval may be remembered for exactly this text inside one chat.
+ *
+ * This is not a weakening of the guard: the command still needs an explicit user
+ * approval, the remembered key never survives a workspace change (see
+ * `ToolApprovalBroker.clearCommandApprovals`), and anything the guard flags keeps
+ * asking on every single call. Only commands the guard fully understood qualify,
+ * i.e. `allow` with a `simple` shape and no warning at all.
+ */
+export function isReplayableCommand(command: string): boolean {
+	// The raw text is assessed on purpose: truncating first could drop the tail of
+	// a long `npm test && curl ...` and make a compound script look simple.
+	const trimmed = command.trim();
+	if (!trimmed) {
+		return false;
+	}
+	const assessment = assessCommand(trimmed);
+	return assessment.verdict === "allow" && assessment.shape === "simple" && !assessment.warning;
 }
 
 /** Tool arguments `run_command` accepts; anything else is a protocol mistake. */

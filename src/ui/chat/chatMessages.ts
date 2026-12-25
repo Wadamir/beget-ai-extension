@@ -121,6 +121,11 @@ export type ChatToWebviewMessage =
 			gitOption?: string;
 			/** Set when the script uses shell syntax the pattern guard cannot follow. */
 			complexShell?: boolean;
+			/**
+			 * Set when the command is plain enough for the approval to be
+			 * remembered for this chat instead of asking again on every call.
+			 */
+			sessionApprovable?: boolean;
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
 	| ({ type: "limitsUpdated" } & ChatLimits)

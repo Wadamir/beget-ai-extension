@@ -75,7 +75,11 @@ export const ruTranslations = {
 	permissionRedirectTargetLabel: "Файл",
 	permissionGitOptionLabel: "Опция",
 	permissionCommandOneTime:
-		"Решение действует только на эту команду: следующий запуск снова запросит подтверждение.",
+		"Решение действует только на эту команду: следующий запуск снова запросит подтверждение. Запомнить её для всего чата нельзя — команда содержит шелл-конструкции или предупреждение проверки.",
+	permissionCommandSessionNotice:
+		"Если разрешить в этом чате, ровно эта строка команды больше не спросит подтверждение — пока не изменятся файлы проекта.",
+	permissionCommandSessionApproved:
+		"Такую же команду можно разрешить до конца чата: она простая и без предупреждений. Разрешение сбрасывается при правке скриптов, файлов сборки или смене содержимого workspace.",
 	permissionCommandLabel: "Команда",
 	budgetIncreaseDetail: "Увеличить на",
 	budgetIncreaseIterations: "итераций",
@@ -216,7 +220,11 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 	permissionRedirectTargetLabel: "File",
 	permissionGitOptionLabel: "Option",
 	permissionCommandOneTime:
-		"This decision applies to this command only: the next run asks for approval again.",
+		"This decision applies to this command only: the next run asks for approval again. It cannot be remembered for the chat because the command uses shell constructs or was flagged by the guard.",
+	permissionCommandSessionNotice:
+		"If you allow it for this chat, exactly this command text will not ask again until the workspace files change.",
+	permissionCommandSessionApproved:
+		"The same command can be allowed for the rest of this chat: it is plain and not flagged. The approval is dropped when scripts, build files or the workspace content change.",
 	permissionCommandLabel: "Command",
 	budgetIncreaseDetail: "Increase by",
 	budgetIncreaseIterations: "iterations",

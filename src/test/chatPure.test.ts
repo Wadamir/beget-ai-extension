@@ -2656,19 +2656,53 @@ test("run_command approval card warns about the unrestricted shell", () => {
 	assert.match(cssSource, /\.tool-permission-notice/);
 });
 
-// "Allow all" must not become a permanent shell channel for run_command.
-test("run_command approval is one-time and says so", () => {
+// "Allow all" must not become a permanent shell channel for run_command: only a
+// plain, unflagged command may be remembered, and the card has to say which of
+// the two cases it is showing.
+test("run_command approval offers session caching only when replayable", () => {
 	assert.ok(ruTranslations.permissionCommandOneTime?.trim());
 	assert.ok(enTranslations.permissionCommandOneTime?.trim());
+	assert.ok(ruTranslations.permissionCommandSessionApproved?.trim());
+	assert.ok(enTranslations.permissionCommandSessionApproved?.trim());
+	assert.ok(ruTranslations.permissionCommandSessionNotice?.trim());
+	assert.ok(enTranslations.permissionCommandSessionNotice?.trim());
 
 	const rendererSource = readFileSync("media/chat/chatRenderer.js", "utf8");
 	assert.match(rendererSource, /permissionCommandOneTime/);
+	assert.match(rendererSource, /permissionCommandSessionNotice/);
+	assert.match(rendererSource, /message\.name === "run_command" && !message\.sessionApprovable/);
 	assert.match(rendererSource, /message\.name !== "request_budget_increase" && !oneTimeOnly/);
+	// The card must not offer "allow for this chat" for a command the broker would
+	// only remember for one call: the main process decides, the renderer follows.
+	assert.match(
+		rendererSource,
+		/else if \(message\.name === "run_command" && message\.sessionApprovable\)/,
+	);
+	// The one-time notice belongs to the `if (oneTimeOnly)` branch alone, so a
+	// future edit cannot make it render for a cacheable command.
+	assert.equal(rendererSource.match(/permissionCommandOneTime/g)?.length, 1);
+	assert.match(
+		rendererSource,
+		/if \(oneTimeOnly\) \{[\s\S]*?permissionCommandOneTime[\s\S]*?\}/,
+		"the one-time notice must stay inside the if (oneTimeOnly) branch",
+	);
+	// The two notices are mutually exclusive branches, so they cannot both render.
+	assert.match(
+		rendererSource,
+		/if \(oneTimeOnly\) \{[\s\S]*permissionCommandOneTime[\s\S]*\} else if \(message\.name === "run_command" && message\.sessionApprovable\) \{[\s\S]*permissionCommandSessionNotice/,
+	);
+	// No ternary in the notice text: a single expression could render a mixed message.
+	assert.doesNotMatch(
+		rendererSource,
+		/notice\.textContent\s*=\s*oneTimeOnly\s*\?/,
+		"the command notices must be separate branches, not one conditional expression",
+	);
 
 	const brokerSource = readFileSync("src/ui/chat/toolApprovalBroker.ts", "utf8");
 	assert.match(brokerSource, /ONE_TIME_APPROVAL_TOOLS/);
 	assert.match(brokerSource, /cacheInSession/);
-	assert.match(brokerSource, /RUN_COMMAND_TOOL_NAME, BUDGET_INCREASE_TOOL_NAME/);
+	assert.match(brokerSource, /isReplayableCommand\(args\.command\)/);
+	assert.match(brokerSource, /sessionApprovable/);
 });
 
 test("estimateTextTokens and truncateTextByTokens use token budgets", () => {
@@ -3995,4 +4029,62 @@ test(".gitignore rule cache is invalidated by saved files and by disk changes", 
 	assert.match(viewSource, /this\.createGitIgnoreWatcher\(\),/);
 	// The watcher is part of the view disposables, so it dies with the webview.
 	assert.match(viewSource, /private createGitIgnoreWatcher\(\): vscode\.Disposable/);
+});
+
+// A remembered command approval is bound to the exact text, not to the program the
+// text runs: rewriting package.json, a lockfile or tsconfig makes the same string
+// execute something else, so those approvals must be dropped from disk changes too.
+test("command approvals are invalidated by config files on save and on disk", () => {
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+
+	// Save event: the config branch sits next to the .gitignore branch and resets
+	// the command approvals instead of the editor context.
+	assert.match(
+		viewSource,
+		/\} else if \(isCommandConfigFile\(document\.uri\.path\)\) \{[\s\S]*?this\.approvals\.clearCommandApprovals\(\);/,
+	);
+
+	// Disk changes need a watcher: `git checkout` rewrites files without a save.
+	assert.match(viewSource, /this\.createCommandConfigWatcher\(\),/);
+	assert.match(viewSource, /private createCommandConfigWatcher\(\): vscode\.Disposable/);
+	assert.match(
+		viewSource,
+		/private createCommandConfigWatcher\(\): vscode\.Disposable[\s\S]*?clearCommandApprovals/,
+	);
+	const watcherGlob = /createFileSystemWatcher\(\s*"\*\*\/\{[^}]*\}"\s*,?\s*\)/g;
+	const globs = [...viewSource.matchAll(watcherGlob)].map((match) => match[0]);
+	const commandGlob = globs.find((glob) => glob.includes("package.json")) ?? "";
+	assert.ok(commandGlob, "the command config watcher must exist");
+	assert.ok(commandGlob.includes("tsconfig*.json"), commandGlob);
+	assert.ok(commandGlob.includes(".eslintrc*"), commandGlob);
+	assert.ok(commandGlob.includes("pnpm-lock.yaml"), commandGlob);
+	assert.ok(commandGlob.includes("Makefile"), commandGlob);
+});
+
+// The reset filter is the file name, shared by the save event and the watcher.
+test("isCommandConfigFile covers the files that decide what a script runs", () => {
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	const basenameFilter = /const COMMAND_CONFIG_FILE =\s*(\/\^[\s\S]*?\/i);/.exec(viewSource);
+	assert.ok(basenameFilter, "the config file pattern must exist");
+	const pattern = basenameFilter[1] ?? "";
+	assert.match(pattern, /package\\\.json/);
+	assert.match(pattern, /pnpm-lock\\\.yaml/);
+	assert.match(pattern, /Makefile/);
+	assert.match(pattern, /tsconfig/);
+	assert.match(pattern, /\\\.eslintrc/);
+	assert.match(viewSource, /function isCommandConfigFile\(uriPath: string\): boolean \{/);
+	assert.match(viewSource, /path\.posix\.basename\(uriPath\)/);
+});
+
+// The saved file decides what the approved command text runs now, so the reset
+// must happen for a background chat too - before the active-session guard.
+test("applied edits drop command approvals before the active-session guard", () => {
+	const viewSource = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(viewSource, /clearCommandApprovals/);
+	const reset = viewSource.indexOf("this.approvals.clearCommandApprovals(args.requestSessionId)");
+	const activeGuard = viewSource.indexOf(
+		"this.sessions.activeSession?.id !== args.requestSessionId",
+	);
+	assert.ok(reset > -1, "an applied edit must reset the command approvals");
+	assert.ok(reset < activeGuard, "a background run must reset its own approvals too");
 });

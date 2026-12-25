@@ -20,7 +20,11 @@ import {
 } from "../../config/settings";
 import { BegetAiService, ChatMessage as ApiChatMessage } from "../../services/begetAi";
 import { runAgent } from "../../services/agentRunner";
-import { contentText, normalizeRecentAgentHistory } from "../../services/agentRunnerPure";
+import {
+	contentText,
+	normalizeRecentAgentHistory,
+	WRITE_TOOL_NAME,
+} from "../../services/agentRunnerPure";
 import { ChatSession, SessionStore } from "../../chat/sessionStore";
 import { buildChatHtml } from "./chatHtmlBuilder";
 import { DiffPreviewProvider, EditTarget } from "../diffPreview";
@@ -114,6 +118,18 @@ const BEGET_AI_CONFIG_SECTION = "begetAi";
 
 function makeAttachmentId(kind: "file" | "folder", uri: vscode.Uri): string {
 	return `${kind}:${uri.toString()}`;
+}
+
+/**
+ * Files that decide what `npm run <script>` actually executes. Changing any of
+ * them invalidates the exact-text approval, because the same command now runs a
+ * different program.
+ */
+const COMMAND_CONFIG_FILE =
+	/^(?:package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Makefile|tsconfig[^/]*\.json|jsconfig[^/]*\.json|\.eslintrc[^/]*|\.npmrc|\.nvmrc|[^/]*\.config\.[cm]?[jt]s)$/i;
+
+function isCommandConfigFile(uriPath: string): boolean {
+	return COMMAND_CONFIG_FILE.test(path.posix.basename(uriPath));
 }
 
 // Pasted screenshots have no URI, so they get a synthetic, short id.
@@ -342,11 +358,15 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 			vscode.window.onDidChangeActiveTextEditor(syncContext),
 			vscode.window.onDidChangeTextEditorSelection(syncSelectionContext),
 			this.createGitIgnoreWatcher(),
+			this.createCommandConfigWatcher(),
 			vscode.workspace.onDidSaveTextDocument((document) => {
 				const savedUri = document.uri.toString();
 				const isGitIgnore = path.posix.basename(document.uri.path) === ".gitignore";
 				if (isGitIgnore) {
 					this.invalidateGitIgnoreRules();
+				} else if (isCommandConfigFile(document.uri.path)) {
+					// The saved file decides what the approved command text runs now.
+					this.approvals.clearCommandApprovals();
 				} else {
 					const reason = this.editorContext.getBlockedReason(savedUri);
 					if (reason === "size" || reason === "error") {
@@ -843,6 +863,39 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 	private createGitIgnoreWatcher(): vscode.Disposable {
 		const watcher = vscode.workspace.createFileSystemWatcher("**/.gitignore");
 		const invalidate = () => this.invalidateGitIgnoreRules();
+		return vscode.Disposable.from(
+			watcher,
+			watcher.onDidChange(invalidate),
+			watcher.onDidCreate(invalidate),
+			watcher.onDidDelete(invalidate),
+		);
+	}
+
+	/**
+	 * Config files also change without a save event: `git checkout`, agent edits
+	 * and terminal commands rewrite them on disk. The approvals are dropped for
+	 * every chat, because a missed reset is a hole and a redundant one is only a
+	 * repeat question.
+	 */
+	private createCommandConfigWatcher(): vscode.Disposable {
+		const watcher = vscode.workspace.createFileSystemWatcher(
+			"**/{package.json,package-lock.json,pnpm-lock.yaml,yarn.lock,Makefile,tsconfig*.json,jsconfig*.json,.eslintrc*,.npmrc,.nvmrc,*.config.*}",
+		);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const invalidate = (uri: vscode.Uri) => {
+			if (/(^|\/)(?:node_modules|\.git|dist|out|build)\//.test(uri.path)) {
+				return;
+			}
+			// The glob is broader than the approval set, so keep both checks.
+			if (!isCommandConfigFile(uri.path)) {
+				return;
+			}
+			// `npm install` rewrites the lockfile in bursts: coalesce them.
+			if (timer) {
+				clearTimeout(timer);
+			}
+			timer = setTimeout(() => this.approvals.clearCommandApprovals(), SELECTION_DEBOUNCE_MS);
+		};
 		return vscode.Disposable.from(
 			watcher,
 			watcher.onDidChange(invalidate),
@@ -1685,6 +1738,11 @@ export class BegetChatViewProvider implements vscode.WebviewViewProvider, vscode
 					args.agentStepTracker.onToolCall(event.id, event.name, event.args);
 				} else if (event.type === "tool_result") {
 					args.agentStepTracker.onToolResult(event.id, event.ok, event.content);
+					// An applied edit can rewrite scripts.test, Makefile or a config: the
+					// remembered command text no longer refers to the code the user approved.
+					if (event.ok && event.name === WRITE_TOOL_NAME) {
+						this.approvals.clearCommandApprovals(args.requestSessionId);
+					}
 				}
 				if (this.sessions.activeSession?.id !== args.requestSessionId) {
 					return;

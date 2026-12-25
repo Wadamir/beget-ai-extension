@@ -968,13 +968,21 @@
                 notice.textContent = t("permissionCommandWarning", "The command runs at the workspace root and is NOT limited by the file access rules: it can read any file the user can read (for example .env) and reach the network. Child environment variables are filtered by an allowlist.");
                 detail.appendChild(notice);
             }
-            // Commands are never remembered for the rest of the chat: an unchecked
-            // shell channel is exactly what the approval is supposed to block.
-            const oneTimeOnly = message.name === "run_command";
+            // The main process decides whether "allow all" is honoured: it says no
+            // for compound scripts and for anything the guard flagged, so the card
+            // must not offer a button whose answer would be silently downgraded.
+            const oneTimeOnly = message.name === "run_command" && !message.sessionApprovable;
+            // Mutually exclusive branches: the "asks again" and "may be remembered"
+            // texts can never show up together, even if the condition is edited later.
             if (oneTimeOnly) {
                 const notice = document.createElement("div");
                 notice.className = "tool-permission-notice";
                 notice.textContent = t("permissionCommandOneTime", "This decision applies to this command only: every new command asks again.");
+                detail.appendChild(notice);
+            } else if (message.name === "run_command" && message.sessionApprovable) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = t("permissionCommandSessionNotice", "If you allow it for this chat, exactly this command text will not ask again until the workspace files change.");
                 detail.appendChild(notice);
             }
             if (message.name === "run_command" && message.unlistedBinary) {

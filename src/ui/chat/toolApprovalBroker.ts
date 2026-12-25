@@ -1,8 +1,11 @@
 import type { ChatToolCall } from "../../services/begetAi";
 import type { AgentApprovalDecision } from "../../services/agentRunner";
 import { BUDGET_INCREASE_TOOL_NAME, RUN_COMMAND_TOOL_NAME } from "../../services/agentRunnerPure";
-import { assessCommand } from "../../services/commandGuardPure";
-import { MAX_AGENT_COMMAND_CHARS } from "../../config/limits";
+import {
+	assessCommand,
+	isReplayableCommand,
+	normalizeCommandText,
+} from "../../services/commandGuardPure";
 import type { ChatToWebviewMessage } from "./chatMessages";
 import { normalizeWorkspaceSubpath } from "../../utils/chatContextPure";
 
@@ -22,13 +25,26 @@ export interface PendingToolApproval {
 /**
  * Approvals that are never remembered for the rest of the chat.
  *
- * `run_command` is an arbitrary shell script (spawn with `shell: true`), so a
- * single "allow all" would hand the model an unbounded execution channel; the
- * budget tool mutates the limits, so it is one-time by definition. File tools
- * stay cacheable per path because every cached key is a concrete path and an
- * edit is previewed before it lands.
+ * The budget tool mutates the limits, so it is one-time by definition. File
+ * tools stay cacheable per path because every cached key is a concrete path and
+ * an edit is previewed before it lands.
+ *
+ * `run_command` is deliberately absent: the decision is made per call by
+ * `isReplayableCommand`, so the tool is no longer one-time *unconditionally*.
+ * - Why it used to be: a command is an arbitrary shell script and its text says
+ *   nothing about what it will do next time, so "allow all" was an unbounded
+ *   execution channel.
+ * - Why that is now too coarse: a plain, fully understood command (`npm test`,
+ *   `git status`) is a fixed piece of text, and re-asking for it on every step
+ *   trains the user to click through the card. Such a command may be remembered
+ *   for the rest of the chat, and only for that exact text.
+ * - Why it is still safe: the first call needs an explicit approval, the key is
+ *   the normalized text, the approval is dropped when config files that decide
+ *   what a command runs change (`clearCommandApprovals`), and anything the guard
+ *   flags (`warn`/`block`, a non-simple shape, an unlisted binary) keeps asking
+ *   on every single call.
  */
-const ONE_TIME_APPROVAL_TOOLS = new Set<string>([RUN_COMMAND_TOOL_NAME, BUDGET_INCREASE_TOOL_NAME]);
+const ONE_TIME_APPROVAL_TOOLS = new Set<string>([BUDGET_INCREASE_TOOL_NAME]);
 
 export class ToolApprovalBroker {
 	private readonly pendingApprovals = new Map<string, PendingToolApproval>();
@@ -50,11 +66,11 @@ export class ToolApprovalBroker {
 		const toolName = call.function.name;
 		// `run_command` has no path argument: the command text is what the user
 		// approves, so a stray `path` must never win over it - neither in the
-		// approval key nor in the card. The whole command is kept (the tool itself
-		// caps it at MAX_AGENT_COMMAND_CHARS), so the card shows exactly what runs.
+		// approval key nor in the card. The shared normalizer trims and caps the
+		// text in one place, so the key, the card and the guard cache agree.
 		const command =
 			toolName === RUN_COMMAND_TOOL_NAME && typeof args.command === "string"
-				? args.command.trim().slice(0, MAX_AGENT_COMMAND_CHARS)
+				? normalizeCommandText(args.command)
 				: "";
 		const relPath = command ? "" : (normalizeWorkspaceSubpath(args.path) ?? "");
 		const approvalKey = `${toolName}:${command || relPath}`;
@@ -70,11 +86,18 @@ export class ToolApprovalBroker {
 			toolName === RUN_COMMAND_TOOL_NAME && typeof args.command === "string"
 				? assessCommand(args.command)
 				: undefined;
+		// Raw text: the approval key is truncated, and a truncated
+		// `npm test && curl ...` must not look like a simple command.
+		const replayable =
+			toolName === RUN_COMMAND_TOOL_NAME && typeof args.command === "string"
+				? isReplayableCommand(args.command)
+				: false;
 		return await new Promise<AgentApprovalDecision>((resolve) => {
 			this.pendingApprovals.set(requestId, {
 				sessionId,
 				approvalKey,
-				cacheInSession: !ONE_TIME_APPROVAL_TOOLS.has(toolName),
+				cacheInSession:
+					!ONE_TIME_APPROVAL_TOOLS.has(toolName) && (toolName !== RUN_COMMAND_TOOL_NAME || replayable),
 				resolve,
 			});
 			this.postRequest({
@@ -97,6 +120,8 @@ export class ToolApprovalBroker {
 				// Shell syntax no pattern list can follow: stated apart from the
 				// verdict, the approval stays the only gate either way.
 				...(assessment?.shape === "complex" ? { complexShell: true } : {}),
+				// Tells the card that "allow for this chat" is actually honoured.
+				...(replayable ? { sessionApprovable: true } : {}),
 			});
 		});
 	}
@@ -175,5 +200,32 @@ export class ToolApprovalBroker {
 			return;
 		}
 		this.sessionApprovals.delete(sessionId);
+	}
+
+	/**
+	 * Drops remembered `run_command` approvals.
+	 *
+	 * A command approval is bound to the exact text, not to the code it runs:
+	 * editing package.json, a lockfile or a Makefile - or switching the workspace
+	 * with `git checkout` - makes the same text execute something else. File
+	 * tool approvals are untouched: they carry a concrete path and are re-checked
+	 * per request anyway.
+	 */
+	clearCommandApprovals(sessionId?: string): void {
+		const prefix = `${RUN_COMMAND_TOOL_NAME}:`;
+		const approvedSets =
+			sessionId === undefined
+				? [...this.sessionApprovals.values()]
+				: [this.sessionApprovals.get(sessionId)];
+		for (const approved of approvedSets) {
+			if (!approved) {
+				continue;
+			}
+			for (const key of [...approved]) {
+				if (key.startsWith(prefix)) {
+					approved.delete(key);
+				}
+			}
+		}
 	}
 }

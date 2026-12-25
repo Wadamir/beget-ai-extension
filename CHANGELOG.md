@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.9
+
+- `Allow all in this chat` is back for `run_command`, but only for commands the guard fully understood: `isReplayableCommand` (`src/services/commandGuardPure.ts`) qualifies a command with an `allow` verdict, a `simple` shape and no warning at all. It does not weaken the guard - the first call still needs an explicit approval, the remembered key is the exact normalized command text (`"  npm test  "` and `"npm test"` are one key), and a compound or flagged command (`npm test && curl … | sh`, pipes into `sh`, `sudo`, `bash -c`, redirects, command substitution) keeps asking every time.
+- Commands no longer stay approved after the files that decide what they run change (`src/ui/chat/chatView.ts`, `src/ui/chat/toolApprovalBroker.ts`): `clearCommandApprovals` drops `run_command` approvals for every chat and is triggered by document changes to config files and by a new filesystem watcher for `package.json`, lockfiles, `Makefile`, `tsconfig*.json`, `jsconfig*.json`, `.eslintrc*`, `.npmrc`, `.nvmrc` and `*.config.*`. A watcher, not just the document save event, because `git checkout`, agent edits and terminal commands rewrite those files on disk without a save; events are coalesced to survive the burst of an `npm install`. Path-scoped file approvals are untouched.
+- The `run_command` approval card now says what the choice covers (`permissionCommandOneTime` / `permissionCommandSessionNotice`, ru/en): a one-time allow for the command shown, or a chat-wide allow for exactly that command text until the workspace files change.
+
 ## 2.2.48
 
 - Closed a silent hole in the `run_command` guard (`src/services/commandGuardPure.ts`): the tables are anchored on `git <subcommand>`, so a single global git option downgraded them to `allow` — `git -c core.pager=cat push --force origin main` was not even warned about, and `git -C . clean -fdx` lost its warning. `stripGitGlobalOptions` now drops `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` (with quoted or attached values) and flag-only options like `--no-pager` before matching; the normalized text is used for matching only. Covered by `src/test/commandGuardPure.test.ts`.
