@@ -91,6 +91,12 @@ export class ToolApprovalBroker {
 				...(assessment?.warning === "destructive_command"
 					? { destructiveCommand: assessment.reason }
 					: {}),
+				...(assessment?.warning === "env_override" ? { envOverride: assessment.reason } : {}),
+				...(assessment?.warning === "file_write_redirect" ? { redirectTarget: assessment.reason } : {}),
+				...(assessment?.warning === "git_option" ? { gitOption: assessment.reason } : {}),
+				// Shell syntax no pattern list can follow: stated apart from the
+				// verdict, the approval stays the only gate either way.
+				...(assessment?.shape === "complex" ? { complexShell: true } : {}),
 			});
 		});
 	}

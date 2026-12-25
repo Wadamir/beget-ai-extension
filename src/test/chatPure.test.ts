@@ -3208,7 +3208,16 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	assert.match(rendererSource, /run_command: \["toolRunCommand", "Running command"\]/);
 	assert.match(rendererSource, /function resolveToolLabel\(toolName\)/);
 	assert.match(rendererSource, /name\.textContent = tool\.label;/);
-	assert.match(rendererSource, /className = "agent-step-tool"/);
+	// The raw tool name is not a header label any more: it lives in its own
+	// collapsed "Command" payload block placed before the arguments.
+	assert.doesNotMatch(rendererSource, /className = "agent-step-tool"/);
+	assert.match(rendererSource, /const commandText = readFileTarget/);
+	assert.match(rendererSource, /"agentStepCommand",\s*"Command",\s*commandText,/);
+	assert.match(rendererSource, /"agentStepCopyCommand",\s*"Copy command",/);
+	assert.ok(ruTranslations.agentStepCommand?.trim());
+	assert.ok(enTranslations.agentStepCommand?.trim());
+	assert.ok(ruTranslations.agentStepCopyCommand?.trim());
+	assert.ok(enTranslations.agentStepCopyCommand?.trim());
 	assert.match(rendererSource, /className = "agent-steps"/);
 	assert.match(rendererSource, /renderAgentSteps\(metadata\)/);
 	assert.match(rendererSource, /renderAgentSteps,/);
@@ -3237,6 +3246,19 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	assert.match(rendererSource, /const AGENT_STEP_HINT_MAX_CHARS = 80;/);
 	assert.match(rendererSource, /className = "agent-step-hint"/);
 	assert.match(rendererSource, /hint\.textContent = hintText;/);
+	// A read_file hint shows the bare file name plus the line range, while the
+	// hover title and the "Command" block keep the full workspace path.
+	assert.match(rendererSource, /function resolveReadFileTarget\(args\)/);
+	assert.match(rendererSource, /function formatReadFileTarget\(target\)/);
+	assert.match(rendererSource, /function formatReadFileHint\(target\)/);
+	assert.match(
+		rendererSource,
+		/const name = target\.path\.split\(\/\[\\\\\/\]\/\)\.pop\(\) \|\| target\.path;/,
+	);
+	assert.match(rendererSource, /return `\$\{name\} \$\{from\} \.\.\. \$\{end\}`;/);
+	assert.match(rendererSource, /hintTitle = formatReadFileTarget\(readFileTarget\);/);
+	assert.match(rendererSource, /hint\.title = hintTitle;/);
+	assert.match(rendererSource, /const commandText = readFileTarget/);
 	// The hint is derived from whitelisted argument keys and never from markup.
 	assert.match(rendererSource, /for \(const key of AGENT_STEP_HINT_KEYS\)/);
 	assert.match(rendererSource, /return shortenStepHint\(text\.split\(\/\\r\?\\n\/, 1\)\[0\]\);/);

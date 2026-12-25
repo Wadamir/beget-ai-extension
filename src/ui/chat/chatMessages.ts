@@ -113,6 +113,14 @@ export type ChatToWebviewMessage =
 			unlistedBinary?: string;
 			/** Destructive command label (rm -r, git clean, download), shown as a warning. */
 			destructiveCommand?: string;
+			/** Environment variable an inline prefix sets to change what executes. */
+			envOverride?: string;
+			/** File a redirect writes to, which the path policies do not cover. */
+			redirectTarget?: string;
+			/** Repository-overriding git option (--git-dir/--work-tree). */
+			gitOption?: string;
+			/** Set when the script uses shell syntax the pattern guard cannot follow. */
+			complexShell?: boolean;
 	  }
 	| { type: "modelsUpdated"; models: ModelDefinition[]; activeModel: string }
 	| ({ type: "limitsUpdated" } & ChatLimits)

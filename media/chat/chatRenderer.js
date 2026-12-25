@@ -356,6 +356,60 @@
             return `${text.slice(0, AGENT_STEP_HINT_MAX_CHARS - 1)}…`;
         }
 
+        // A read_file call may address a whole file, an explicit [startLine, endLine]
+        // pair or a "path:12-30" suffix. Only the resolved file path, the line range
+        // and the display name are needed by the header, so the parse is kept here.
+        function resolveReadFileTarget(args) {
+            const text = typeof args === "string" ? args.trim() : "";
+            if (!text) return null;
+            let parsed;
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                return null;
+            }
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+            const rawPath = typeof parsed.path === "string" ? parsed.path.trim() : "";
+            if (!rawPath) return null;
+            let path = rawPath;
+            let startLine = typeof parsed.startLine === "number" ? Math.floor(parsed.startLine) : undefined;
+            let endLine = typeof parsed.endLine === "number" ? Math.floor(parsed.endLine) : undefined;
+            // An inline "path:start-end" suffix is the alternative notation; explicit
+            // argument fields win over it when both are present.
+            const suffix = rawPath.match(/^(.*?):(\d+)(?:-(\d+))?$/);
+            if (suffix && suffix[1]) {
+                path = suffix[1];
+                if (startLine === undefined) startLine = Number.parseInt(suffix[2], 10);
+                if (endLine === undefined) endLine = Number.parseInt(suffix[3] || suffix[2], 10);
+            }
+            if (startLine !== undefined && startLine < 1) startLine = undefined;
+            if (endLine !== undefined && endLine < 1) endLine = undefined;
+            return { path, startLine, endLine };
+        }
+
+        // The full target keeps the "path:start-end" notation used by tool calls, so
+        // it can be copied straight back into a follow up call.
+        function formatReadFileTarget(target) {
+            if (!target) return "";
+            const start = target.startLine;
+            const end = target.endLine;
+            if (start === undefined && end === undefined) return target.path;
+            if (start !== undefined && start === end) return `${target.path}:${start}`;
+            return `${target.path}:${start ?? 1}-${end ?? ""}`;
+        }
+
+        // The collapsed header shows the file name only: the workspace path is long
+        // and repeated, so it moves into the hover title and the "Command" block.
+        function formatReadFileHint(target) {
+            const name = target.path.split(/[\\/]/).pop() || target.path;
+            const start = target.startLine;
+            const end = target.endLine;
+            if (start === undefined && end === undefined) return name;
+            const from = start ?? 1;
+            if (end === undefined || end === from) return `${name} ${from}`;
+            return `${name} ${from} ... ${end}`;
+        }
+
         // Whitelisted argument keys win; anything else falls back to the first
         // line of the raw payload, which covers non JSON tool arguments.
         function extractStepHint(args) {
@@ -433,14 +487,6 @@
             name.className = "agent-step-name";
             name.textContent = tool.label;
             title.appendChild(name);
-            // The raw tool name stays visible for localized titles, so the step can
-            // still be matched against logs without switching the language.
-            if (tool.localized) {
-                const toolName = document.createElement("span");
-                toolName.className = "agent-step-tool";
-                toolName.textContent = String(step.name || "");
-                title.appendChild(toolName);
-            }
             // A repeated call id is a retry: the step is reopened in place and the
             // header says so, so retries cost no extra slot of the step budget.
             const attempt = Number(step.attempt);
@@ -452,16 +498,26 @@
             }
             // Text only: the hint comes from tool arguments, never from markup.
             let hintText = extractStepHint(step.args);
+            let hintTitle = hintText;
+            // read_file narrows the hint down to the file name plus the line range;
+            // the full workspace path is the hover title of that same hint.
+            const readFileTarget =
+                String(step.name || "") === "read_file" ? resolveReadFileTarget(step.args) : null;
+            if (readFileTarget) {
+                hintText = formatReadFileHint(readFileTarget);
+                hintTitle = formatReadFileTarget(readFileTarget);
+            }
             // A diagnostics run without a path checks the whole project, so the
             // collapsed header says so instead of staying empty.
             if (!hintText && String(step.name || "") === "get_diagnostics") {
                 hintText = t("toolHintWorkspace", "whole project");
+                hintTitle = hintText;
             }
             if (hintText) {
                 const hint = document.createElement("span");
                 hint.className = "agent-step-hint";
                 hint.textContent = hintText;
-                hint.title = hintText;
+                hint.title = hintTitle;
                 title.appendChild(hint);
             }
             const statusLabel = document.createElement("span");
@@ -491,6 +547,26 @@
             meta.appendChild(statusLabel);
             header.append(title, meta);
             row.appendChild(header);
+            // The raw tool name is not part of the header: it sits in its own
+            // collapsed "Command" block, so the step still maps to logs while the
+            // title stays a short localized action.
+            const toolName = typeof step.name === "string" ? step.name.trim() : "";
+            if (toolName) {
+                // read_file repeats its target in the command block: the header only
+                // keeps the file name, so the full workspace path lives here.
+                const commandText = readFileTarget
+                    ? `${toolName} ${formatReadFileTarget(readFileTarget)}`
+                    : toolName;
+                row.appendChild(
+                    createStepPayload(
+                        "agentStepCommand",
+                        "Command",
+                        commandText,
+                        "agentStepCopyCommand",
+                        "Copy command",
+                    ),
+                );
+            }
             const args = typeof step.args === "string" ? step.args.trim() : "";
             if (args) {
                 row.appendChild(
@@ -912,6 +988,34 @@
                 const notice = document.createElement("div");
                 notice.className = "tool-permission-notice";
                 notice.textContent = `${t("permissionDestructiveCommandWarning", "This command can delete or overwrite data. It is a warning, not a block: check that exactly the intended files are affected before allowing it.")} (${t("permissionDestructiveCommandReason", "Reason")}: ${String(message.destructiveCommand)})`;
+                detail.appendChild(notice);
+            }
+            // A redirect reaches the filesystem past the file path policies.
+            if (message.name === "run_command" && message.redirectTarget) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = `${t("permissionRedirectWarning", "The command redirects output to a file. The file access rules cover only the file tools, so the write uses your permissions and can change any file.")} (${t("permissionRedirectTargetLabel", "File")}: ${String(message.redirectTarget)})`;
+                detail.appendChild(notice);
+            }
+            // An inline VAR=value prefix changes what runs and bypasses the env filter.
+            if (message.name === "run_command" && message.envOverride) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = `${t("permissionEnvOverrideWarning", "This command sets an environment variable that changes what actually runs. The environment filter cannot see inline assignments: the shell sets them itself.")} (${String(message.envOverride)})`;
+                detail.appendChild(notice);
+            }
+            if (message.name === "run_command" && message.gitOption) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = `${t("permissionGitOptionWarning", "The command passes git options that point it at another repository or override its configuration.")} (${t("permissionGitOptionLabel", "Option")}: ${String(message.gitOption)})`;
+                detail.appendChild(notice);
+            }
+            // Shell syntax no pattern list can follow. The approval is the only gate,
+            // so the card says the guard gave up instead of implying it checked.
+            if (message.name === "run_command" && message.complexShell) {
+                const notice = document.createElement("div");
+                notice.className = "tool-permission-notice";
+                notice.textContent = t("permissionComplexShellWarning", "The command uses shell constructs (substitutions, subshells, wrappers) that the pattern guard cannot follow. Judge the whole command yourself.");
                 detail.appendChild(notice);
             }
             const actions = document.createElement("div");

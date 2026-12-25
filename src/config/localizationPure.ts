@@ -64,6 +64,16 @@ export const ruTranslations = {
 	permissionDestructiveCommandWarning:
 		"Команда может удалить или перезаписать данные. Это не блокировка, а предупреждение: проверьте, что удаляются именно нужные файлы, прежде чем разрешать.",
 	permissionDestructiveCommandReason: "Причина",
+	permissionEnvOverrideWarning:
+		"Команда задаёт переменную окружения, которая меняет то, что реально выполнится (например NODE_OPTIONS, npm_config_*, GIT_SSH_COMMAND). Фильтр окружения такие присваивания не видит: шелл выставляет их сам. Проверьте значение перед разрешением.",
+	permissionRedirectWarning:
+		"Команда перенаправляет вывод в файл. Правила доступа к файлам покрывают только файловые инструменты, поэтому запись идёт с вашими правами и может изменить любой файл.",
+	permissionGitOptionWarning:
+		"Команда передаёт git опции, подменяющие репозиторий или его конфигурацию. Это не блокировка, но убедитесь, что опции указывают туда, куда вы ожидаете.",
+	permissionComplexShellWarning:
+		"Команда использует конструкции шелла (подстановки, подоболочки, обёртки), которые проверка по шаблонам проследить не может. Оценивайте её целиком сами.",
+	permissionRedirectTargetLabel: "Файл",
+	permissionGitOptionLabel: "Опция",
 	permissionCommandOneTime:
 		"Решение действует только на эту команду: следующий запуск снова запросит подтверждение.",
 	permissionCommandLabel: "Команда",
@@ -83,6 +93,8 @@ export const ruTranslations = {
 	agentFinished: "Завершено",
 	agentFailed: "Ошибка",
 	agentSteps: "Шаги агента",
+	agentStepCommand: "Команда",
+	agentStepCopyCommand: "Скопировать команду",
 	agentStepArgs: "Аргументы",
 	agentStepResult: "Результат",
 	agentStepRunning: "Выполняется",
@@ -193,6 +205,16 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 	permissionDestructiveCommandWarning:
 		"This command can delete or overwrite data. It is a warning, not a block: check that exactly the intended files are affected before allowing it.",
 	permissionDestructiveCommandReason: "Reason",
+	permissionEnvOverrideWarning:
+		"This command sets an environment variable that changes what actually runs (for example NODE_OPTIONS, npm_config_*, GIT_SSH_COMMAND). The environment filter cannot see inline assignments: the shell sets them itself. Check the value before allowing it.",
+	permissionRedirectWarning:
+		"The command redirects output to a file. The file access rules cover only the file tools, so the write uses your permissions and can change any file.",
+	permissionGitOptionWarning:
+		"The command passes git options that point it at another repository or override its configuration. This is a warning, not a block: make sure the options point where you expect.",
+	permissionComplexShellWarning:
+		"The command uses shell constructs (substitutions, subshells, wrappers) that the pattern guard cannot follow. Judge the whole command yourself.",
+	permissionRedirectTargetLabel: "File",
+	permissionGitOptionLabel: "Option",
 	permissionCommandOneTime:
 		"This decision applies to this command only: the next run asks for approval again.",
 	permissionCommandLabel: "Command",
@@ -212,6 +234,8 @@ export const enTranslations: Record<WebviewTranslationKey, string> = {
 	agentFinished: "Finished",
 	agentFailed: "Failed",
 	agentSteps: "Agent steps",
+	agentStepCommand: "Command",
+	agentStepCopyCommand: "Copy command",
 	agentStepArgs: "Arguments",
 	agentStepResult: "Result",
 	agentStepRunning: "Running",
