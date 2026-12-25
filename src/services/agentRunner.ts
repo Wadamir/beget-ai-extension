@@ -531,6 +531,15 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 		return toolResult;
 	};
 
+	// Single place that bills and logs a model call, so totals can never diverge.
+	const recordUsage = (
+		label: string,
+		result: { usage?: TokenUsage; finishReason: string },
+	): void => {
+		totalUsage = addUsage(totalUsage, result.usage);
+		logUsage(options.log, label, result.usage, result.finishReason);
+	};
+
 	// Every exit path publishes the final answer the same way.
 	const finishRun = (answer: string): AgentRunResult => {
 		options.onEvent({ type: "assistant", text: answer, isFinal: true });
@@ -619,7 +628,8 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				}
 				continue;
 			}
-			logUsage(options.log, `iteration ${iteration + 1}`, result.usage, result.finishReason);
+			// Every iteration is billed, so accumulate usage before handling the response.
+			recordUsage(`iteration ${iteration + 1}`, result);
 
 			if (result.toolCalls.length === 0) {
 				const outcome = await handleAssistantAnswer(result);
@@ -800,8 +810,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 			...messages,
 			{ role: "user", content: FINAL_SUMMARY_PROMPT },
 		]);
-		totalUsage = addUsage(totalUsage, finalResult.usage);
-		logUsage(options.log, "final response", finalResult.usage, finalResult.finishReason);
+		recordUsage("final response", finalResult);
 		let finalAnswerContent = finalResult.content;
 		if (finalResult.finishReason === "length" && finalAnswerContent.trim()) {
 			const continuedResult = await chatFinal([
@@ -809,13 +818,7 @@ export async function runAgent(options: AgentRunOptions): Promise<AgentRunResult
 				{ role: "assistant", content: finalAnswerContent },
 				{ role: "user", content: CONTINUE_PROMPT },
 			]);
-			totalUsage = addUsage(totalUsage, continuedResult.usage);
-			logUsage(
-				options.log,
-				"continued final response",
-				continuedResult.usage,
-				continuedResult.finishReason,
-			);
+			recordUsage("continued final response", continuedResult);
 			finalAnswerContent = appendAnswerChunk(finalAnswerContent, continuedResult.content);
 			if (continuedResult.finishReason === "length") {
 				finalAnswerContent = markTruncatedAnswer(finalAnswerContent, TRUNCATION_MARKER());

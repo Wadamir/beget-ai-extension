@@ -213,6 +213,74 @@ test("runAgent exits through one tool-free final request when calls reach zero",
 	}
 });
 
+test("runAgent accumulates usage across every model call of the run", async () => {
+	const runAgent = loadRunAgentForTest();
+	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-test-"));
+	let chatCalls = 0;
+	const toolCallUsage = { promptTokens: 10, completionTokens: 1, totalTokens: 11 };
+	const answerUsage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
+	const service = {
+		chatWithTools: async (_messages: unknown[], options: { toolChoice?: "auto" | "none" }) => {
+			chatCalls += 1;
+			if (options.toolChoice === "auto" && chatCalls === 1) {
+				return {
+					content: "",
+					toolCalls: [
+						{
+							id: "read-1",
+							type: "function",
+							function: { name: "read_file", arguments: JSON.stringify({ path: "src/a.ts" }) },
+						},
+					],
+					finishReason: "tool_calls",
+					usage: toolCallUsage,
+				};
+			}
+			return {
+				content: "Final answer",
+				toolCalls: [],
+				finishReason: "stop",
+				usage: answerUsage,
+			};
+		},
+	};
+
+	try {
+		const result = (await runAgent({
+			service,
+			systemPrompt: "Test",
+			initialUserContent: "Run",
+			history: [],
+			workspaceFolder: { uri: { fsPath: workspacePath } },
+			gitIgnoreRules: [],
+			diffPreview: {},
+			pendingEdits: {},
+			signal: new AbortController().signal,
+			maxIterations: 3,
+			maxTokens: 4_000,
+			maxContextChars: 30_000,
+			maxReadChars: 100_000,
+			initialContextPaths: [],
+			log: () => undefined,
+			onEvent: () => undefined,
+			requestApproval: async () => "allow",
+			requestPathApproval: async () => true,
+		})) as {
+			answer: string;
+			usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+		};
+
+		assert.equal(result.answer, "Final answer");
+		assert.equal(chatCalls, 2);
+		// Both model calls of the run must be accumulated: 10 + 7, 1 + 3, 11 + 10.
+		assert.equal(result.usage?.promptTokens, 17);
+		assert.equal(result.usage?.completionTokens, 4);
+		assert.equal(result.usage?.totalTokens, 21);
+	} finally {
+		fs.rmSync(workspacePath, { recursive: true, force: true });
+	}
+});
+
 test("runAgent at the 64 iteration cap exits after 32 tool calls without approval", async () => {
 	const runAgent = loadRunAgentForTest();
 	const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-cap-test-"));
