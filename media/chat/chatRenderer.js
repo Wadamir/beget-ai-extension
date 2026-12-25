@@ -441,6 +441,15 @@
                 toolName.textContent = String(step.name || "");
                 title.appendChild(toolName);
             }
+            // A repeated call id is a retry: the step is reopened in place and the
+            // header says so, so retries cost no extra slot of the step budget.
+            const attempt = Number(step.attempt);
+            if (Number.isFinite(attempt) && attempt > 1) {
+                const retry = document.createElement("span");
+                retry.className = "agent-step-retry";
+                retry.textContent = `${t("agentStepRetry", "Retry")} #${attempt}`;
+                title.appendChild(retry);
+            }
             // Text only: the hint comes from tool arguments, never from markup.
             let hintText = extractStepHint(step.args);
             // A diagnostics run without a path checks the whole project, so the

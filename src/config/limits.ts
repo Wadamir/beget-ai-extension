@@ -78,9 +78,10 @@ export const TOOL_CALLS_PER_ITERATION = 2;
 export const AGENT_STEP_ARGS_MAX_CHARS = 2_000;
 export const AGENT_STEP_RESULT_MAX_CHARS = 4_000;
 // Total budget for the live step list in the webview: the list is re-rendered on
-// every tool event, so the accumulated payload is bounded as well; the oldest
-// steps are dropped first while the pending step is always kept.
-export const AGENT_STEPS_TOTAL_MAX_CHARS = 16_000;
+// every tool event, so the accumulated payload is bounded as well. Successful
+// steps are dropped first (oldest first), failed steps only as a last resort and
+// the pending step is always kept, so the errors of a run stay visible.
+export const AGENT_STEPS_TOTAL_MAX_CHARS = 32_000;
 // Storage budget for the step list persisted with the assistant message.
 // The session keeps every step (name, status, timing), but payloads are shortened
 // on save: with DEFAULT_MAX_MESSAGES_PER_SESSION messages x DEFAULT_TOOL_CALL_BUDGET

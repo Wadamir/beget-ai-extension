@@ -498,6 +498,16 @@ body.sessions-open .limit-actions {
     opacity: 0.75;
 }
 
+.agent-step-retry {
+    flex: 0 0 auto;
+    padding: 0 4px;
+    border: 1px solid var(--vscode-descriptionForeground);
+    border-radius: 4px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.85em;
+    opacity: 0.85;
+}
+
 .agent-step-hint {
     flex: 1 1 auto;
     min-width: 0;

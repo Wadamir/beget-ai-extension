@@ -42,7 +42,7 @@
     // per-step result limit when the placeholder is unavailable.
     const AGENT_STEPS_TOTAL_MAX_CHARS = readAgentStepLimitAttribute(
         "data-agent-steps-total-max-chars",
-        AGENT_STEP_RESULT_MAX_CHARS * 4,
+        AGENT_STEP_RESULT_MAX_CHARS * 8,
         "{{AGENT_STEPS_TOTAL_MAX_CHARS}}",
     );
     const MAX_VISIBLE_LINES = 11;

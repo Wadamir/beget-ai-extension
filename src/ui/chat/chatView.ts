@@ -128,30 +128,74 @@ function makePastedImageId(): string {
  *
  * Keeps one entry per tool call id (insertion order is the execution order),
  * bounds the payloads by AGENT_STEP_ARGS_MAX_CHARS / AGENT_STEP_RESULT_MAX_CHARS
- * and drops calls beyond DEFAULT_TOOL_CALL_BUDGET. The same step objects feed the
- * live webview events and the persisted assistant message metadata.
+ * and drops calls beyond DEFAULT_TOOL_CALL_BUDGET. A repeated id reopens its own
+ * step instead of adding one, so retries cost no extra budget. The same step
+ * objects feed the live webview events and the persisted assistant message
+ * metadata.
  */
 class AgentStepTracker {
-	private readonly steps = new Map<string, AgentStep>();
+	private readonly steps: AgentStep[] = [];
+
+	// A call id maps to exactly one step. A repeated call of a finished id reopens
+	// that very step, so a retry never takes an extra slot of the budget: it only
+	// bumps the attempt counter used by the "retry #N" header.
+	private findIndex(id: string): number {
+		for (let index = this.steps.length - 1; index >= 0; index -= 1) {
+			if (this.steps[index]?.id === id) {
+				return index;
+			}
+		}
+		return -1;
+	}
+
+	// Frees one slot for a new step: finished steps go first, oldest first, so a
+	// failed step survives as long as possible.
+	private makeRoom(): void {
+		if (this.steps.length < DEFAULT_TOOL_CALL_BUDGET) {
+			return;
+		}
+		let victim = this.steps.findIndex((step) => step.status === "ok");
+		if (victim < 0) {
+			victim = this.steps.findIndex((step) => step.status !== "running");
+		}
+		this.steps.splice(victim >= 0 ? victim : 0, 1);
+	}
 
 	onToolCall(id: string, name: string, args: string): AgentStep | undefined {
-		if (this.steps.size >= DEFAULT_TOOL_CALL_BUDGET) {
-			return undefined;
+		const boundedArgs = truncateStepPayloadText(args, AGENT_STEP_ARGS_MAX_CHARS);
+		const index = this.findIndex(id);
+		if (index >= 0) {
+			const existing = this.steps[index];
+			const reopened: AgentStep = {
+				...existing,
+				name,
+				args: boundedArgs,
+				status: "running",
+				attempt: (existing.attempt ?? 1) + 1,
+				startedAt: Date.now(),
+			};
+			// The previous attempt is replaced, so a stale result is never shown next
+			// to a running call.
+			delete reopened.result;
+			delete reopened.finishedAt;
+			this.steps[index] = reopened;
+			return { ...reopened };
 		}
-		const existing = this.steps.get(id);
+		this.makeRoom();
 		const step: AgentStep = {
 			id,
 			name,
-			args: truncateStepPayloadText(args, AGENT_STEP_ARGS_MAX_CHARS),
+			args: boundedArgs,
 			status: "running",
-			startedAt: existing?.startedAt ?? Date.now(),
+			startedAt: Date.now(),
 		};
-		this.steps.set(id, step);
-		return step;
+		this.steps.push(step);
+		return { ...step };
 	}
 
 	onToolResult(id: string, ok: boolean, content: string): AgentStep | undefined {
-		const existing = this.steps.get(id);
+		const index = this.findIndex(id);
+		const existing = index >= 0 ? this.steps[index] : undefined;
 		if (!existing) {
 			return undefined;
 		}
@@ -161,12 +205,12 @@ class AgentStepTracker {
 			result: truncateStepPayloadText(content, AGENT_STEP_RESULT_MAX_CHARS),
 			finishedAt: Date.now(),
 		};
-		this.steps.set(id, step);
-		return step;
+		this.steps[index] = step;
+		return { ...step };
 	}
 
 	snapshot(): AgentStep[] {
-		return [...this.steps.values()].map((step) => ({ ...step }));
+		return this.steps.map((step) => ({ ...step }));
 	}
 }
 

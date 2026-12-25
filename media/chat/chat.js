@@ -66,7 +66,7 @@
     let agentStatusElement = null;
     // Live step list for the running agent request: same shape as the persisted
     // metadata.agentSteps, so rendererApi.renderAgentSteps can be reused for it.
-    let liveAgentSteps = new Map();
+    let liveAgentSteps = [];
     let liveAgentStepsElement = null;
 
     // Hard character cut mirroring the host-side truncateStepPayloadText helper.
@@ -85,36 +85,75 @@
         return String(step.name || "").length + String(step.args || "").length + String(step.result || "").length;
     }
 
-    // Enforces the total budget of the live list: the newest steps win, the
-    // step that is currently being processed is never dropped.
+    // Enforces the total budget of the live list: successful steps are dropped
+    // first (oldest first), failed steps only as a last resort, and the step that
+    // is currently being processed is never dropped. Errors therefore stay in the
+    // bubble for the whole run.
     function trimLiveAgentSteps(keepId) {
         let total = 0;
-        for (const step of liveAgentSteps.values()) total += liveStepChars(step);
-        for (const id of [...liveAgentSteps.keys()]) {
+        for (const step of liveAgentSteps) total += liveStepChars(step);
+        const dropOrder = liveAgentSteps
+            .map((step, index) => ({ step, index }))
+            .sort((left, right) => {
+                const leftRank = left.step.status === "ok" ? 0 : 1;
+                const rightRank = right.step.status === "ok" ? 0 : 1;
+                return leftRank - rightRank || left.index - right.index;
+            });
+        for (const { step } of dropOrder) {
             if (total <= AGENT_STEPS_TOTAL_MAX_CHARS) break;
-            if (id === keepId) continue;
-            total -= liveStepChars(liveAgentSteps.get(id));
-            liveAgentSteps.delete(id);
+            if (step.id === keepId) continue;
+            const index = liveAgentSteps.indexOf(step);
+            if (index < 0) continue;
+            total -= liveStepChars(step);
+            liveAgentSteps.splice(index, 1);
         }
+    }
+
+    // A call id maps to exactly one step. A repeated call of a finished id reopens
+    // that very step, so a retry never takes an extra slot of the budget: it only
+    // bumps the attempt counter the header renders as "retry #N".
+    function findLiveStepIndex(id) {
+        for (let index = liveAgentSteps.length - 1; index >= 0; index -= 1) {
+            if (liveAgentSteps[index].id === id) return index;
+        }
+        return -1;
     }
 
     // Accumulates the live agentTool events into a renderable step list.
     function appendLiveAgentStep(message) {
         const id = String(message.id || "");
         if (!id) return;
-        const previous = liveAgentSteps.get(id);
-        const step = previous ? { ...previous } : { id, name: String(message.name || "") };
+        const index = findLiveStepIndex(id);
         if (message.phase === "call") {
-            step.name = String(message.name || "");
-            step.args = truncateLiveStepText(message.args, AGENT_STEP_ARGS_MAX_CHARS);
-            step.status = "running";
+            if (index < 0) {
+                liveAgentSteps.push({
+                    id,
+                    name: String(message.name || ""),
+                    args: truncateLiveStepText(message.args, AGENT_STEP_ARGS_MAX_CHARS),
+                    status: "running",
+                    startedAt: Date.now(),
+                });
+            } else {
+                // Reopened step: the previous attempt is replaced, the counter keeps
+                // the fact that the same call was issued again.
+                const step = liveAgentSteps[index];
+                step.name = String(message.name || "");
+                step.args = truncateLiveStepText(message.args, AGENT_STEP_ARGS_MAX_CHARS);
+                step.status = "running";
+                step.attempt = (Number(step.attempt) || 1) + 1;
+                step.startedAt = Date.now();
+                delete step.result;
+                delete step.finishedAt;
+            }
         } else {
+            if (index < 0) return;
+            const step = liveAgentSteps[index];
             step.status = message.ok ? "ok" : "error";
             step.result = truncateLiveStepText(message.content, AGENT_STEP_RESULT_MAX_CHARS);
+            step.finishedAt = Date.now();
         }
-        liveAgentSteps.set(id, step);
         trimLiveAgentSteps(id);
-        const details = rendererApi.renderAgentSteps({ agentSteps: [...liveAgentSteps.values()] });
+        const details = rendererApi.renderAgentSteps({ agentSteps: liveAgentSteps.slice() });
         if (!details) return;
         // The renderer rebuilds the list element on every tool event, so the
         // collapsed state has to be carried over explicitly. Only the first list of
@@ -185,7 +224,7 @@
     }
 
     function resetLiveAgentSteps() {
-        liveAgentSteps = new Map();
+        liveAgentSteps = [];
         clearAgentStatus();
         if (liveAgentStepsElement) {
             liveAgentStepsElement.remove();

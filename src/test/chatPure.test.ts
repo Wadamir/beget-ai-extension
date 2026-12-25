@@ -3313,7 +3313,7 @@ test("agent step localization keys exist and the renderer wires the step list", 
 
 	// The live step list is bounded by a total character budget mirrored through
 	// the webview template payload.
-	assert.equal(AGENT_STEPS_TOTAL_MAX_CHARS, 16_000);
+	assert.equal(AGENT_STEPS_TOTAL_MAX_CHARS, 32_000);
 	const htmlSource = readFileSync("media/chat/chat.html", "utf8");
 	assert.match(htmlSource, /data-agent-steps-total-max-chars="\{\{AGENT_STEPS_TOTAL_MAX_CHARS\}\}"/);
 	const builderSource = readFileSync("src/ui/chat/chatHtmlBuilder.ts", "utf8");
@@ -3323,6 +3323,29 @@ test("agent step localization keys exist and the renderer wires the step list", 
 	const chatSource = readFileSync("media/chat/chat.js", "utf8");
 	assert.match(chatSource, /function trimLiveAgentSteps\(keepId\)/);
 	assert.match(chatSource, /AGENT_STEPS_TOTAL_MAX_CHARS/);
+	// Successful steps are evicted first, so the errors of a run stay visible.
+	assert.match(chatSource, /const leftRank = left\.step\.status === "ok" \? 0 : 1;/);
+	assert.match(chatSource, /if \(step\.id === keepId\) continue;/);
+
+	// A retried call id reopens its own step instead of adding another one, so a
+	// retry costs no extra slot of the budget; only the attempt counter grows and
+	// the header labels it as a retry.
+	assert.match(chatSource, /function findLiveStepIndex\(id\)/);
+	assert.match(chatSource, /step\.attempt = \(Number\(step\.attempt\) \|\| 1\) \+ 1;/);
+	assert.doesNotMatch(chatSource, /liveAgentSteps\.filter\(\(step\) => step\.id === id\)/);
+	assert.match(rendererSource, /className = "agent-step-retry"/);
+	assert.match(rendererSource, /t\("agentStepRetry", "Retry"\)/);
+	assert.ok(ruTranslations.agentStepRetry?.trim());
+	assert.ok(enTranslations.agentStepRetry?.trim());
+	assert.match(cssSource, /\.agent-step-retry \{/);
+	// The host tracker reopens the step of the same id as well.
+	const viewSourceForRetry = readFileSync("src/ui/chat/chatView.ts", "utf8");
+	assert.match(viewSourceForRetry, /private findIndex\(id: string\): number \{/);
+	assert.match(viewSourceForRetry, /attempt: \(existing\.attempt \?\? 1\) \+ 1,/);
+	assert.match(
+		viewSourceForRetry,
+		/let victim = this\.steps\.findIndex\(\(step\) => step\.status === "ok"\);/,
+	);
 
 	// The transient status line must be reset together with the live step list,
 	// otherwise a stale label survives the request that produced it.

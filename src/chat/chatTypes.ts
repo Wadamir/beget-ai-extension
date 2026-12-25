@@ -33,6 +33,12 @@ export interface AgentStep {
 	/** Truncated tool output (AGENT_STEP_RESULT_MAX_CHARS). */
 	result?: string;
 	status: AgentStepStatus;
+	/**
+	 * 1-based attempt number of the tool call. Set to >= 2 when the runtime reuses
+	 * the id of an already finished call: the step is reopened in place, so the
+	 * retry never takes an extra slot of the step budget.
+	 */
+	attempt?: number;
 	/** Epoch milliseconds when the tool call was observed. */
 	startedAt: number;
 	/** Epoch milliseconds when the tool result was observed. */
