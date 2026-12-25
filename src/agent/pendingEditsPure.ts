@@ -1,7 +1,16 @@
+/**
+ * Larger change regions use the line histogram below: the quadratic LCS table is
+ * cut off so a big file rewrite cannot allocate tens of megabytes per edit.
+ */
+const LCS_MAX_MIDDLE_LINES = 400;
+
 export function countLineChanges(
 	original: string,
 	proposed: string,
 ): { addedLines: number; removedLines: number } {
+	if (original === proposed) {
+		return { addedLines: 0, removedLines: 0 };
+	}
 	const originalLines = original === "" ? [] : original.split(/\r\n|\r|\n/);
 	const proposedLines = proposed === "" ? [] : proposed.split(/\r\n|\r|\n/);
 	let prefixLength = 0;
@@ -27,20 +36,30 @@ export function countLineChanges(
 	const proposedMiddle = proposedLines.slice(prefixLength, proposedLines.length - suffixLength);
 	let middleUnchanged = 0;
 
-	if (originalMiddle.length <= 1500 && proposedMiddle.length <= 1500) {
-		const rows = originalMiddle.length + 1;
+	if (originalMiddle.length === 0 || proposedMiddle.length === 0) {
+		// One side is empty: nothing can be shared, and the LCS table would be wasted.
+		middleUnchanged = 0;
+	} else if (
+		originalMiddle.length <= LCS_MAX_MIDDLE_LINES &&
+		proposedMiddle.length <= LCS_MAX_MIDDLE_LINES
+	) {
+		// Two rolling rows instead of an (n+1)x(m+1) table: memory is O(m) rather
+		// than up to several megabytes per call.
 		const cols = proposedMiddle.length + 1;
-		const lcs = Array.from({ length: rows }, () => new Uint32Array(cols));
-
-		for (let i = 1; i < rows; i += 1) {
+		let previous = new Uint32Array(cols);
+		let current = new Uint32Array(cols);
+		for (let i = 1; i <= originalMiddle.length; i += 1) {
 			for (let j = 1; j < cols; j += 1) {
-				lcs[i][j] =
+				current[j] =
 					originalMiddle[i - 1] === proposedMiddle[j - 1]
-						? lcs[i - 1][j - 1] + 1
-						: Math.max(lcs[i - 1][j], lcs[i][j - 1]);
+						? previous[j - 1] + 1
+						: Math.max(previous[j], current[j - 1]);
 			}
+			const swap = previous;
+			previous = current;
+			current = swap;
 		}
-		middleUnchanged = lcs[originalMiddle.length][proposedMiddle.length];
+		middleUnchanged = previous[cols - 1];
 	} else {
 		const originalCounts = new Map<string, number>();
 		for (const line of originalMiddle) {

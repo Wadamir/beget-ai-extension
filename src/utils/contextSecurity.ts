@@ -11,6 +11,12 @@ export interface GitIgnoreRule {
 	 * name matches a single segment at any depth.
 	 */
 	anchored: boolean;
+	/**
+	 * Compiled matcher for `pattern`, built once by `parseGitIgnoreRules`.
+	 * Compiling per path turned `search_text`/`list_files` into
+	 * `O(files x ignored-paths x rules)` RegExp constructions.
+	 */
+	regex: RegExp;
 }
 
 const SENSITIVE_BASENAME_PATTERNS = [
@@ -193,6 +199,7 @@ export function parseGitIgnoreRules(content: string, baseDir = ""): GitIgnoreRul
 		rules.push({
 			baseDir: normalizedBase,
 			pattern: line,
+			regex: globToRegExp(line),
 			negated,
 			directoryOnly,
 			// A slash inside the pattern anchors it to the .gitignore directory.
@@ -275,21 +282,33 @@ export function isIgnoredByGitIgnore(relativePath: string, rules: GitIgnoreRule[
 			continue;
 		}
 
-		const regex = globToRegExp(rule.pattern);
-		const segments = candidate.split("/");
+		// The matcher is compiled once per rule by `parseGitIgnoreRules`.
+		const regex = rule.regex;
 		// A pattern that matches a directory also ignores everything below it, so
-		// ancestors are always tested, not only for directory-only rules.
-		const matchesAncestor = (): boolean =>
-			segments.some((_, index) => regex.test(segments.slice(0, index + 1).join("/")));
-		// Anchored patterns are tested against the whole relative path; bare names
-		// are tested against every segment, i.e. at any depth.
+		// ancestors are always tested, not only for directory-only rules. Prefixes
+		// are walked with `indexOf` to avoid a `slice().join()` per segment.
+		let ancestorMatch = false;
+		let separator = -1;
+		for (;;) {
+			separator = candidate.indexOf("/", separator + 1);
+			const ancestor = separator === -1 ? candidate : candidate.slice(0, separator);
+			if (regex.test(ancestor)) {
+				ancestorMatch = true;
+				break;
+			}
+			if (separator === -1) {
+				break;
+			}
+		}
+		// Anchored patterns are tested against the whole relative path (the last
+		// ancestor); bare names are tested against every segment, i.e. at any depth.
 		const matches = rule.anchored
-			? regex.test(candidate) || matchesAncestor()
-			: segments.some((segment) => regex.test(segment));
+			? ancestorMatch
+			: ancestorMatch || candidate.split("/").some((segment) => regex.test(segment));
 		if (!matches) {
 			continue;
 		}
-		if (rule.directoryOnly && !matchesAncestor()) {
+		if (rule.directoryOnly && !ancestorMatch) {
 			continue;
 		}
 		ignored = !rule.negated;

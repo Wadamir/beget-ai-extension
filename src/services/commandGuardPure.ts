@@ -27,6 +27,7 @@ import {
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
 } from "../config/limits";
 import { maskSecrets } from "../utils/contextSecurity";
+import { truncateWithUsage } from "../utils/textLimits";
 
 export interface ShellCommandResult {
 	exitCode: number | null;
@@ -225,16 +226,11 @@ export function clampCommandTimeout(input: unknown): number {
 		: DEFAULT_AGENT_COMMAND_TIMEOUT_SECONDS;
 }
 
-function truncate(text: string, limit: number): string {
-	return text.length > limit ? `${text.slice(0, limit)}\n…[truncated]` : text;
-}
-
 export function truncateCommandOutput(
 	text: string,
 	limit: number = MAX_AGENT_COMMAND_OUTPUT_CHARS,
 ): { content: string; charsConsumed: number } {
-	const content = truncate(text, limit);
-	return { content, charsConsumed: content.length };
+	return truncateWithUsage(text, limit);
 }
 
 // Renders the tool result text fed back to the model for one command run.

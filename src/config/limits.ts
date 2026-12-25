@@ -212,6 +212,16 @@ export const SEARCH_LINES_TIMEOUT_MS = 500;
 export const AGENT_SEARCH_TEXT_TIMEOUT_MS = 2500;
 
 // ---------------------------------------------------------------------------
+// Search worker short-circuit
+// Used by: utils/searchTextPure.ts (searchTextPackageWithTimeout) and
+// services/agentTools.ts (the `search_text` tool). A literal (non-regex)
+// query whose decoded payload is at most this size is scanned in the extension
+// host thread: no worker startup and no structured clone of the file set.
+// Regexes always run in the worker because they can hang.
+// ---------------------------------------------------------------------------
+export const MAX_MAIN_THREAD_SEARCH_CHARS = 1_000_000;
+
+// ---------------------------------------------------------------------------
 // Agent file discovery limit
 // Used by: services/agentTools.ts (find_files tool) - upper bound passed to
 // vscode.workspace.findFiles for a single tool invocation. Independent from

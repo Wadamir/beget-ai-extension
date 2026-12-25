@@ -21,6 +21,7 @@ import {
 	AGENT_SEARCH_TEXT_TIMEOUT_MS,
 	MAX_AGENT_COMMAND_CHARS,
 	MAX_AGENT_COMMAND_TIMEOUT_SECONDS,
+	MAX_MAIN_THREAD_SEARCH_CHARS,
 	MIN_AGENT_COMMAND_TIMEOUT_SECONDS,
 } from "../config/limits";
 import {
@@ -54,12 +55,15 @@ import { runShellCommand, buildRestrictedEnv } from "./shellRunner";
 import { getAgentConfirmEdits } from "../config/settings";
 import {
 	decodeSearchableText,
+	decodeTextSlice,
 	hasBacktrackingRisk,
 	MAX_READ_FILE_BYTES,
+	MAX_READ_RANGE_LINES,
 	MAX_SEARCH_FILE_BYTES,
 	searchTextPackageWithTimeout,
 	type SearchTextPackage,
 } from "../utils/searchTextPure";
+import { truncateText, truncateWithUsage } from "../utils/textLimits";
 import {
 	applyAppendText,
 	applySearchReplaceText,
@@ -349,10 +353,6 @@ export async function resolveSafeUri(
 	};
 }
 
-function truncate(text: string, limit: number): string {
-	return text.length > limit ? `${text.slice(0, limit)}\n…[truncated]` : text;
-}
-
 function accessDeniedResult(
 	reason: "outside" | "sensitive" | "denied" | "not_found" | "needsConfirm",
 	charsConsumed?: number,
@@ -371,11 +371,6 @@ function accessDeniedResult(
 						? "Access denied: this path requires confirmation."
 						: "Access denied: this path is protected.";
 	return { ok: false, content, charsConsumed, reason };
-}
-
-function truncateToolText(text: string, limit: number): { content: string; charsConsumed: number } {
-	const content = truncate(text, limit);
-	return { content, charsConsumed: content.length };
 }
 
 async function openTextDocument(uri: vscode.Uri): Promise<vscode.TextDocument | undefined> {
@@ -496,25 +491,30 @@ const readFile: AgentTool = {
 		} catch {
 			return { ok: false, content: "File not found." };
 		}
-		const decodedLines = decodeSearchableText(bytes);
-		if (!decodedLines) {
+		// Only the requested lines are materialized: the range is located by scanning
+		// for line breaks instead of splitting the whole (up to 2 MB) file.
+		const requestedFrom = Math.max(1, startLine ?? 1);
+		const decoded = decodeTextSlice(bytes, {
+			startLine: requestedFrom,
+			endLine,
+			maxLines: MAX_READ_RANGE_LINES,
+		});
+		if (!decoded) {
 			return { ok: false, content: "The file is binary." };
 		}
-		const lineCount = decodedLines.length;
+		const lineCount = decoded.lineCount;
 		if (lineCount === 0) {
 			return { ok: true, content: "", charsConsumed: 0 };
 		}
 		// A startLine past the end is a caller mistake: report the real length instead of the last line.
-		if ((startLine ?? 1) > lineCount) {
+		if (requestedFrom > lineCount) {
 			return {
 				ok: false,
 				content: `Invalid range: startLine ${startLine} is past the end of the file (${lineCount} lines).`,
 			};
 		}
-		const from = Math.max(1, Math.min(lineCount, startLine ?? 1));
-		// An omitted endLine means "read to the end of the file", never a single line.
-		const to = Math.max(from, Math.min(lineCount, endLine ?? lineCount));
-		const text = maskSecrets(decodedLines.slice(from - 1, to).join("\n"));
+		const from = Math.max(1, Math.min(lineCount, requestedFrom));
+		const text = maskSecrets(decoded.lines.join("\n"));
 		const renderedLines = text.split(/\r\n|\r|\n/);
 		const numbered = renderedLines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		const modifiedNote = context.userModifiedPaths.has(resolved.relPath)
@@ -524,7 +524,10 @@ const readFile: AgentTool = {
 			context.userModifiedPaths.delete(resolved.relPath);
 		}
 		// Bill exactly the characters the model sees, including line numbers and the note.
-		const content = truncate(`${modifiedNote}${numbered}`, Math.min(16_000, context.charsRemaining));
+		const content = truncateText(
+			`${modifiedNote}${numbered}`,
+			Math.min(16_000, context.charsRemaining),
+		);
 		return { ok: true, content, charsConsumed: content.length };
 	},
 };
@@ -596,7 +599,7 @@ const listFiles: AgentTool = {
 		}
 		return {
 			ok: true,
-			...truncateToolText(files.length ? files.join("\n") : "No files found.", 8_000),
+			...truncateWithUsage(files.length ? files.join("\n") : "No files found.", 8_000),
 		};
 	},
 };
@@ -716,6 +719,7 @@ const searchText: AgentTool = {
 			maxResults,
 			timeoutMs: AGENT_SEARCH_TEXT_TIMEOUT_MS,
 			signal: context.signal,
+			maxMainThreadChars: MAX_MAIN_THREAD_SEARCH_CHARS,
 		});
 		if (searchResult.status === "timeout") {
 			return {
@@ -752,7 +756,7 @@ const searchText: AgentTool = {
 			charsRemaining -= hitLength;
 		}
 		const body = hitLines.length ? hitLines.join("\n") : "No matches found.";
-		const limited = truncateToolText(
+		const limited = truncateWithUsage(
 			backtrackingRisk
 				? `Note: this pattern contains nested quantifiers and may time out on large files. Simplify the regex if the search is slow.\n${body}`
 				: body,
@@ -826,7 +830,7 @@ const getDiagnostics: AgentTool = {
 		}
 		return {
 			ok: true,
-			...truncateToolText(lines.length ? lines.join("\n") : "No problems found.", 8_000),
+			...truncateWithUsage(lines.length ? lines.join("\n") : "No problems found.", 8_000),
 		};
 	},
 };
