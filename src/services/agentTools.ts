@@ -444,6 +444,15 @@ const readFile: AgentTool = {
 				charsConsumed: 0,
 			};
 		}
+		if (startLine !== undefined && endLine !== undefined && endLine < startLine) {
+			return {
+				ok: false,
+				content: `Invalid range: endLine ${endLine} is before startLine ${startLine}.`,
+			};
+		}
+		if (context.charsRemaining <= 0) {
+			return { ok: false, content: "The agent read-character budget has been exhausted." };
+		}
 		let stat: vscode.FileStat;
 		try {
 			stat = await vscode.workspace.fs.stat(resolved.uri);
@@ -464,27 +473,31 @@ const readFile: AgentTool = {
 			return { ok: false, content: "The file is binary." };
 		}
 		const lineCount = decodedLines.length;
-		const from = Math.min(lineCount, startLine ?? 1);
-		const to = Math.min(lineCount, endLine ?? (startLine ? startLine : lineCount));
 		if (lineCount === 0) {
 			return { ok: true, content: "", charsConsumed: 0 };
 		}
-		const text = maskGitCredentials(decodedLines.slice(from - 1, to).join("\n"));
-		if (context.charsRemaining <= 0) {
-			return { ok: false, content: "The agent read-character budget has been exhausted." };
+		// A startLine past the end is a caller mistake: report the real length instead of the last line.
+		if ((startLine ?? 1) > lineCount) {
+			return {
+				ok: false,
+				content: `Invalid range: startLine ${startLine} is past the end of the file (${lineCount} lines).`,
+			};
 		}
-		const limit = Math.min(16_000, context.charsRemaining);
-		const limited = truncate(text, limit);
-		const charsConsumed = Math.min(text.length, limit);
-		const lines = limited.split(/\r\n|\r|\n/);
-		const numbered = lines.map((line, index) => `${from + index} | ${line}`).join("\n");
+		const from = Math.max(1, Math.min(lineCount, startLine ?? 1));
+		// An omitted endLine means "read to the end of the file", never a single line.
+		const to = Math.max(from, Math.min(lineCount, endLine ?? lineCount));
+		const text = maskGitCredentials(decodedLines.slice(from - 1, to).join("\n"));
+		const renderedLines = text.split(/\r\n|\r|\n/);
+		const numbered = renderedLines.map((line, index) => `${from + index} | ${line}`).join("\n");
 		const modifiedNote = context.userModifiedPaths.has(resolved.relPath)
 			? "[Note: this file was modified in the editor since the run started; showing updated contents]\n"
 			: "";
 		if (modifiedNote) {
 			context.userModifiedPaths.delete(resolved.relPath);
 		}
-		return { ok: true, content: `${modifiedNote}${numbered}`, charsConsumed };
+		// Bill exactly the characters the model sees, including line numbers and the note.
+		const content = truncate(`${modifiedNote}${numbered}`, Math.min(16_000, context.charsRemaining));
+		return { ok: true, content, charsConsumed: content.length };
 	},
 };
 

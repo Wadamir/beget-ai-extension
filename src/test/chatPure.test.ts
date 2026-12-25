@@ -2727,3 +2727,107 @@ test("agent step payloads stay identical when truncated twice", () => {
 	// Non-string payloads never leak "undefined" into the step list.
 	assert.equal(webviewTruncate(undefined as unknown as string, 10), "");
 });
+
+test("read_file treats a single startLine as an open range", async () => {
+	const base = mkdtempSync(join(tmpdir(), "beget-read-file-range-"));
+	const root = join(base, "root");
+	mkdirSync(root);
+	const fileLines = Array.from({ length: 40 }, (_value, index) => `line-${index + 1}`);
+	writeFileSync(join(root, "big.txt"), fileLines.join("\n"));
+	const uriFile = (fsPath: string) => ({
+		scheme: "file",
+		fsPath,
+		path: fsPath,
+		toString: () => `file://${fsPath}`,
+	});
+	// Path resolution always stats the target, so guard tests count content reads instead.
+	let readCalls = 0;
+	const vscodeStub = {
+		FileType: { Directory: 2, File: 1 },
+		Uri: {
+			file: uriFile,
+			joinPath: (baseUri: { fsPath: string }, ...segments: string[]) =>
+				uriFile(join(baseUri.fsPath, ...segments)),
+		},
+		workspace: {
+			textDocuments: [] as unknown[],
+			fs: {
+				stat: async (uri: { fsPath: string }) => {
+					const value = statSync(uri.fsPath);
+					return { type: value.isDirectory() ? 2 : 1, size: value.size };
+				},
+				readFile: async (uri: { fsPath: string }) => {
+					readCalls += 1;
+					return readFileSync(uri.fsPath);
+				},
+			},
+		},
+	};
+	try {
+		const tools = loadAgentToolsForTest(vscodeStub, "never");
+		const readFileTool = tools.find((tool) => tool.spec.name === "read_file")!;
+		const context = {
+			signal: new AbortController().signal,
+			workspaceFolder: { uri: uriFile(root), name: "root", index: 0 },
+			rootRealPath: realpathSync(root),
+			gitIgnoreRules: [],
+			charsRemaining: 10_000,
+			callsRemaining: 100,
+			log: () => {},
+			initialContextPaths: new Set<string>(),
+			userModifiedPaths: new Set<string>(),
+		} as unknown as import("../services/agentTools").AgentToolContext;
+
+		const openRange = await readFileTool.execute(
+			{ path: "big.txt", startLine: 35 },
+			context,
+			{} as never,
+		);
+		assert.equal(openRange.ok, true);
+		assert.match(openRange.content, /^35 \| line-35$/m);
+		assert.match(openRange.content, /^40 \| line-40$/m);
+		assert.doesNotMatch(openRange.content, /line-41/);
+		assert.equal(openRange.charsConsumed, openRange.content.length);
+
+		const closedRange = await readFileTool.execute(
+			{ path: "big.txt", startLine: 2, endLine: 4 },
+			context,
+			{} as never,
+		);
+		assert.equal(closedRange.ok, true);
+		assert.match(closedRange.content, /^2 \| line-2$/m);
+		assert.match(closedRange.content, /^4 \| line-4$/m);
+		assert.doesNotMatch(closedRange.content, /^5 \| line-5$/m);
+
+		const readsBeforeInvalid = readCalls;
+		const inverted = await readFileTool.execute(
+			{ path: "big.txt", startLine: 9, endLine: 3 },
+			context,
+			{} as never,
+		);
+		assert.equal(inverted.ok, false);
+		assert.match(inverted.content, /endLine 3 is before startLine 9/);
+		assert.equal(inverted.charsConsumed, undefined);
+
+		const exhaustedContext = { ...context, charsRemaining: 0 };
+		const exhausted = await readFileTool.execute(
+			{ path: "big.txt", startLine: 1 },
+			exhaustedContext,
+			{} as never,
+		);
+		assert.equal(exhausted.ok, false);
+		assert.match(exhausted.content, /budget has been exhausted/);
+		// Both guards must reject before the file contents are read.
+		assert.equal(readCalls, readsBeforeInvalid);
+
+		const pastEnd = await readFileTool.execute(
+			{ path: "big.txt", startLine: 41 },
+			context,
+			{} as never,
+		);
+		assert.equal(pastEnd.ok, false);
+		assert.match(pastEnd.content, /past the end of the file \(40 lines\)/);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
