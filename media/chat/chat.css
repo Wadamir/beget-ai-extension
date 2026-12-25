@@ -1636,8 +1636,8 @@ textarea::placeholder {
 }
 
 .thinking-body {
-    max-height: 140px;
-    overflow-y: auto;
+    /* max-height: 140px; */
+    /* overflow-y: auto; */
     padding: 6px 8px;
     border-top: 1px solid var(--vscode-panel-border);
     white-space: pre-wrap;

@@ -2,6 +2,13 @@ import * as vscode from "vscode";
 import { migrateLegacyContextTokens, normalizeAgentIterations } from "../utils/chatPure";
 import type { EditConfirmMode } from "../utils/pathPolicy";
 import {
+	DEFAULT_MODEL_CODE,
+	normalizeModelDefinitions,
+	pickExplicitSettingValue,
+	pickSettingValue,
+	type ModelDefinition,
+} from "./settingsPure";
+import {
 	DEFAULT_MAX_AGENT_ITERATIONS,
 	DEFAULT_MAX_AGENT_READ_CHARS,
 	DEFAULT_MAX_CHAT_HISTORY_CHARS,
@@ -25,13 +32,7 @@ import {
 	DEFAULT_TIMEOUT_SECONDS,
 } from "./limits";
 
-export interface ModelDefinition {
-	name: string;
-	code: string;
-	inputPrice?: number;
-	outputPrice?: number;
-	cachedInputPrice?: number;
-}
+export type { ModelDefinition } from "./settingsPure";
 
 export const REASONING_EFFORTS = ["auto", "low", "medium", "high"] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
@@ -41,20 +42,26 @@ export const API_KEY_SECRET = "begetAi.apiKey";
 export const BASE_SYSTEM_PROMPT =
 	"You are a senior software engineer. Give clear, concise answers and include code when useful.";
 
-function getGlobalSetting<T>(section: string, fallback: T): T {
+/**
+ * Resolves a setting through the shared precedence chain: workspace folder,
+ * workspace, global (including language overrides) and finally the contributed
+ * default from package.json. Falls back to `fallback` only when the property
+ * contributes no default at all.
+ */
+function getSetting<T>(section: string, fallback: T): T {
 	const inspected = vscode.workspace.getConfiguration("begetAi").inspect<T>(section);
-	if (inspected?.globalValue !== undefined) {
-		return inspected.globalValue;
-	}
-	if (inspected?.defaultValue !== undefined) {
-		return inspected.defaultValue;
-	}
-	return fallback;
+	const resolved = pickSettingValue(inspected);
+	return resolved === undefined ? fallback : resolved;
+}
+
+/** Same as getSetting but ignores the contributed default (migration checks). */
+function getExplicitSetting<T>(section: string): T | undefined {
+	return pickExplicitSettingValue(vscode.workspace.getConfiguration("begetAi").inspect<T>(section));
 }
 
 export function getBaseSystemPrompt(): string {
-	const globalValue = getGlobalSetting<string>("systemPrompt", BASE_SYSTEM_PROMPT).trim();
-	return globalValue || BASE_SYSTEM_PROMPT;
+	const configured = getSetting<string>("systemPrompt", BASE_SYSTEM_PROMPT).trim();
+	return configured || BASE_SYSTEM_PROMPT;
 }
 
 export function getSystemPrompt(baseInstruction: string): string {
@@ -67,81 +74,85 @@ export function getSystemPrompt(baseInstruction: string): string {
 }
 
 export function getApiUrl(): string {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<string>("apiUrl");
-	return inspected?.globalValue?.trim() || "https://api-llm.beget.com/v1";
+	return (
+		getSetting<string>("apiUrl", "https://api-llm.beget.com/v1").trim() ||
+		"https://api-llm.beget.com/v1"
+	);
 }
 
 export function getModel(_context?: vscode.ExtensionContext): string {
-	return getGlobalSetting("model", "deepseek-v4.1-flash-1017").trim();
+	return getSetting("model", DEFAULT_MODEL_CODE).trim();
 }
 
 export function getMaxTokens(): number {
-	const configured = getGlobalSetting("maxTokens", DEFAULT_MAX_TOKENS);
+	const configured = getSetting("maxTokens", DEFAULT_MAX_TOKENS);
 	return Number.isInteger(configured)
 		? Math.min(MAX_MAX_TOKENS, Math.max(MIN_MAX_TOKENS, configured))
 		: DEFAULT_MAX_TOKENS;
 }
 
+function clampContextTokens(value: number): number {
+	return Math.min(MAX_MAX_CONTEXT_TOKENS, Math.max(MIN_MAX_CONTEXT_TOKENS, value));
+}
+
 export function getMaxContextTokens(): number {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const contextTokensInspection = configuration.inspect<number>("maxContextTokens");
-	const configuredTokens = contextTokensInspection?.globalValue;
-	if (Number.isInteger(configuredTokens) && configuredTokens !== undefined) {
-		return Math.min(MAX_MAX_CONTEXT_TOKENS, Math.max(MIN_MAX_CONTEXT_TOKENS, configuredTokens));
+	const configuredTokens = getExplicitSetting<number>("maxContextTokens");
+	if (typeof configuredTokens === "number" && Number.isInteger(configuredTokens)) {
+		return clampContextTokens(configuredTokens);
 	}
 
-	const legacyInspection = configuration.inspect<number>("maxContextChars");
-	const legacyChars = legacyInspection?.globalValue;
-	if (Number.isInteger(legacyChars) && legacyChars !== undefined) {
+	// Legacy migration: any explicitly configured `maxContextChars` (global,
+	// workspace or folder level) still wins over the contributed default.
+	const legacyChars = getExplicitSetting<number>("maxContextChars");
+	if (typeof legacyChars === "number" && Number.isInteger(legacyChars)) {
 		return migrateLegacyContextTokens(legacyChars);
 	}
 
-	return getGlobalSetting("maxContextTokens", DEFAULT_MAX_CONTEXT_TOKENS);
+	return clampContextTokens(getSetting("maxContextTokens", DEFAULT_MAX_CONTEXT_TOKENS));
 }
 
 export function getMaxAgentIterations(): number {
-	const configured = getGlobalSetting("agent.maxIterations", DEFAULT_MAX_AGENT_ITERATIONS);
+	const configured = getSetting("agent.maxIterations", DEFAULT_MAX_AGENT_ITERATIONS);
 	return typeof configured === "number" && Number.isInteger(configured)
 		? Math.min(MAX_AGENT_ITERATIONS_SETTING, Math.max(MIN_AGENT_ITERATIONS, configured))
 		: DEFAULT_MAX_AGENT_ITERATIONS;
 }
 
 export function getMaxAgentReadChars(): number {
-	const configured = getGlobalSetting("agent.maxReadChars", DEFAULT_MAX_AGENT_READ_CHARS);
+	const configured = getSetting("agent.maxReadChars", DEFAULT_MAX_AGENT_READ_CHARS);
 	return Number.isInteger(configured)
 		? Math.min(MAX_AGENT_READ_CHARS, Math.max(MIN_AGENT_READ_CHARS, configured))
 		: DEFAULT_MAX_AGENT_READ_CHARS;
 }
 
 export function getMaxChatHistoryChars(): number {
-	const configured = getGlobalSetting("maxChatHistoryChars", DEFAULT_MAX_CHAT_HISTORY_CHARS);
+	const configured = getSetting("maxChatHistoryChars", DEFAULT_MAX_CHAT_HISTORY_CHARS);
 	return Number.isInteger(configured)
 		? Math.min(MAX_MAX_CHAT_HISTORY_CHARS, Math.max(MIN_MAX_CHAT_HISTORY_CHARS, configured))
 		: DEFAULT_MAX_CHAT_HISTORY_CHARS;
 }
 
 export function getMaxMessageChars(): number {
-	const configured = getGlobalSetting("maxMessageChars", DEFAULT_MAX_MESSAGE_CHARS);
+	const configured = getSetting("maxMessageChars", DEFAULT_MAX_MESSAGE_CHARS);
 	return Number.isInteger(configured)
 		? Math.min(MAX_MAX_MESSAGE_CHARS, Math.max(MIN_MAX_MESSAGE_CHARS, configured))
 		: DEFAULT_MAX_MESSAGE_CHARS;
 }
 
 export function getMaxChatSessions(): number {
-	const configured = getGlobalSetting("maxChatSessions", DEFAULT_MAX_CHAT_SESSIONS);
+	const configured = getSetting("maxChatSessions", DEFAULT_MAX_CHAT_SESSIONS);
 	return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_CHAT_SESSIONS;
 }
 
 export function getMaxMessagesPerSession(): number {
-	const configured = getGlobalSetting("maxMessagesPerSession", DEFAULT_MAX_MESSAGES_PER_SESSION);
+	const configured = getSetting("maxMessagesPerSession", DEFAULT_MAX_MESSAGES_PER_SESSION);
 	return Number.isInteger(configured) && configured > 0
 		? configured
 		: DEFAULT_MAX_MESSAGES_PER_SESSION;
 }
 
 export function getAgentConfirmEdits(): EditConfirmMode {
-	const configured = getGlobalSetting<EditConfirmMode>("agent.confirmEdits", "protected");
+	const configured = getSetting<EditConfirmMode>("agent.confirmEdits", "protected");
 	return configured === "never" || configured === "always" ? configured : "protected";
 }
 
@@ -151,7 +162,7 @@ export async function setMaxAgentIterations(maxIterations: number): Promise<void
 }
 
 export function getReasoningEffort(_context?: vscode.ExtensionContext): ReasoningEffort {
-	const configured = getGlobalSetting("reasoningEffort", "auto");
+	const configured = getSetting("reasoningEffort", "auto");
 	return (REASONING_EFFORTS as readonly string[]).includes(configured)
 		? (configured as ReasoningEffort)
 		: "auto";
@@ -177,21 +188,20 @@ export async function setMaxContextTokens(maxContextTokens: number): Promise<voi
 		return;
 	}
 
+	// Older builds contributed only the char-based setting, so the value is
+	// written back in characters. Writes always target the Global level.
 	await updateGlobalSetting("maxContextChars", maxContextTokens * 4);
 }
 
 export function getTimeoutSeconds(): number {
-	return vscode.workspace
-		.getConfiguration("begetAi")
-		.get<number>("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS);
+	return getSetting<number>("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS);
 }
 
 export function getModels(): ModelDefinition[] {
-	const configuration = vscode.workspace.getConfiguration("begetAi");
-	const inspected = configuration.inspect<ModelDefinition[]>("models");
-	return (
-		inspected?.globalValue ?? [{ name: "DeepSeek V4.1 Flash 1017", code: "deepseek-v4.1-flash-1017" }]
-	);
+	const inspected = vscode.workspace
+		.getConfiguration("begetAi")
+		.inspect<ModelDefinition[]>("models");
+	return normalizeModelDefinitions(pickSettingValue(inspected));
 }
 
 export async function saveModels(models: ModelDefinition[]): Promise<void> {
