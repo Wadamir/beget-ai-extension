@@ -7,9 +7,9 @@ import {
 import {
 	DEFAULT_MAX_CHAT_HISTORY_CHARS,
 	MAX_AGENT_ITERATIONS_CAP,
-	MAX_AGENT_ITERATIONS_SETTING,
 	MIN_AGENT_ITERATIONS,
 	MIN_BUDGET_INCREASE_TOKENS,
+	MAX_BUDGET_INCREASE_ITERATIONS,
 	MAX_BUDGET_INCREASE_TOKENS,
 	DEFAULT_BUDGET_INCREASE_TOKENS,
 	MAX_RESPONSE_TOKENS_CAP,
@@ -241,7 +241,10 @@ export function normalizeBudgetIncreaseArgs(args: Record<string, unknown>): {
 	return {
 		additionalIterations:
 			typeof iterations === "number" && Number.isFinite(iterations)
-				? Math.min(MAX_AGENT_ITERATIONS_SETTING, Math.max(MIN_AGENT_ITERATIONS, Math.floor(iterations)))
+				? Math.min(
+						MAX_BUDGET_INCREASE_ITERATIONS,
+						Math.max(MIN_AGENT_ITERATIONS, Math.floor(iterations)),
+					)
 				: 5,
 		additionalResponseTokens:
 			typeof tokens === "number" && Number.isFinite(tokens)

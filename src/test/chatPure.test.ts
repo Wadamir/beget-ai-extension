@@ -74,6 +74,7 @@ import {
 	joinAnswerSections,
 	limitAgentMessages,
 	markTruncatedAnswer,
+	MAX_ITERATIONS_CAP,
 	normalizeCacheKey,
 	normalizeRecentAgentHistory,
 	budgetIncreaseThreshold,
@@ -1903,10 +1904,12 @@ test("normalizeBudgetIncreaseArgs clamps and defaults budget values", () => {
 		normalizeBudgetIncreaseArgs({ additionalIterations: 2.9, additionalResponseTokens: 700 }),
 		{ additionalIterations: 2, additionalResponseTokens: 700 },
 	);
+	// A single increment is bounded by the hard run cap, not by the setting maximum.
 	assert.deepEqual(
 		normalizeBudgetIncreaseArgs({ additionalIterations: 99, additionalResponseTokens: 200 }),
-		{ additionalIterations: 32, additionalResponseTokens: 500 },
+		{ additionalIterations: MAX_ITERATIONS_CAP, additionalResponseTokens: 500 },
 	);
+	assert.ok(MAX_ITERATIONS_CAP > MAX_AGENT_ITERATIONS_SETTING);
 	assert.deepEqual(normalizeBudgetIncreaseArgs({}), {
 		additionalIterations: 5,
 		additionalResponseTokens: 2_000,

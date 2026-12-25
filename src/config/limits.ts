@@ -117,13 +117,15 @@ export const MAX_MAX_CONTEXT_TOKENS = 250_000;
 // Used by: services/agentTools.ts (JSON schema minimum/maximum of the tool
 // input) and services/agentRunnerPure.ts (request validation, token retry
 // ceiling via TOKEN_RETRY_MAX_TOKENS).
-// MAX_BUDGET_INCREASE_ITERATIONS intentionally reuses the setting maximum so a
-// single escalation cannot exceed the configured iteration cap.
+// MAX_BUDGET_INCREASE_ITERATIONS bounds a single increment, so it uses the hard
+// run cap (MAX_AGENT_ITERATIONS_CAP, the ceiling applyBudgetIncrease clamps to)
+// and not MAX_AGENT_ITERATIONS_SETTING, which only bounds the default setting
+// value. The effective total is still capped by applyBudgetIncrease.
 // ---------------------------------------------------------------------------
 export const MIN_BUDGET_INCREASE_TOKENS = 500;
 export const MAX_BUDGET_INCREASE_TOKENS = 100_000;
 export const DEFAULT_BUDGET_INCREASE_TOKENS = 2_000;
-export const MAX_BUDGET_INCREASE_ITERATIONS = MAX_AGENT_ITERATIONS_SETTING;
+export const MAX_BUDGET_INCREASE_ITERATIONS = MAX_AGENT_ITERATIONS_CAP;
 
 // ---------------------------------------------------------------------------
 // Agent shell command tool (`run_command`)
